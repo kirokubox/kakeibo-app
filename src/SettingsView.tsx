@@ -386,6 +386,7 @@ export function SettingsView({ settings, initialCategoryPage = null, persistence
 
         <section className="card settings-group">
           <h2>このアプリについて</h2>
+          <p>アクセス数を数えるため、Cloudflare Web Analytics を使っています。Cookieは使わず、入力したデータは送りません。</p>
           <div className="setting-list">
             <SettingRow label="バージョン" value={APP_VERSION} />
           </div>
