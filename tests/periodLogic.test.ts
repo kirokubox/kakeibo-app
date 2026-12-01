@@ -4,7 +4,6 @@ import { addDays, weekdayOf } from "../src/dateUtils.js";
 import {
   addMonths,
   calendarCells,
-  dayHeading,
   groupByDay,
   monthRange,
   summarize,
@@ -140,5 +139,4 @@ test("週の支出の棒：7日分、月曜から", () => {
 });
 
 test("日の見出し", () => {
-  assert.deepEqual(dayHeading("2026-10-25"), { day: 25, weekday: "日曜日", yearMonth: "2026.10" });
 });

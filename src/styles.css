@@ -683,7 +683,7 @@ button.home-card:active { background: var(--kb-surface-2); }
 .outlook-table { border-collapse: collapse; font-size: var(--kb-fs-s); font-variant-numeric: tabular-nums; min-width: 100%; }
 .outlook-table th, .outlook-table td { padding: 8px 10px; text-align: right; white-space: nowrap; border-bottom: 1px solid var(--kb-line); vertical-align: top; }
 .outlook-table thead th { color: var(--kb-text-2); font-size: var(--kb-fs-xs); font-weight: 600; }
-.outlook-table .row-head { position: sticky; left: 0; z-index: 1; background: var(--kb-surface); text-align: left; color: var(--kb-text-2); font-weight: 600; font-size: var(--kb-fs-xs); white-space: normal; min-width: 92px; box-shadow: 1px 0 0 var(--kb-line); }
+.outlook-table .row-head { position: sticky; left: 0; z-index: 1; background: var(--kb-surface); text-align: left; color: var(--kb-text-2); font-weight: 600; font-size: var(--kb-fs-xs); white-space: nowrap; min-width: 7.5em; box-shadow: 1px 0 0 var(--kb-line); }
 .outlook-table .col-sub, .outlook-table .cell-sub { display: block; margin-top: 2px; color: var(--kb-text-3); font-size: 0.6875rem; font-weight: 400; }
 .outlook-table .cell-sub.caution { color: var(--kb-warning); }
 .outlook-table .total-row td, .outlook-table .total-row th { font-weight: 700; border-top: 1px solid var(--kb-line-strong); }
@@ -818,3 +818,10 @@ button.home-card:active { background: var(--kb-surface-2); }
 
 .check-row { display: flex; align-items: center; gap: var(--kb-space-2); color: var(--kb-text-2); font-size: var(--kb-fs-s); padding: var(--kb-space-1) 0; }
 .check-row input { width: 18px; height: 18px; }
+
+/* 押したときだけ出す説明（v1.1.0） */
+.info-note { display: flex; flex-direction: column; align-items: flex-start; gap: var(--kb-space-2); margin-top: var(--kb-space-2); }
+.info-toggle { display: inline-flex; align-items: center; gap: 6px; border: 0; background: transparent; padding: 4px 0; color: var(--kb-text-2); font-size: var(--kb-fs-s); }
+.info-mark { display: inline-flex; align-items: center; justify-content: center; width: 16px; height: 16px; border: 1px solid currentColor; border-radius: 50%; font-size: 0.6875rem; font-weight: 700; font-style: italic; line-height: 1; }
+.info-body { color: var(--kb-text-2); font-size: var(--kb-fs-s); line-height: 1.6; }
+.info-list { margin: 0; padding-left: 1.2em; display: flex; flex-direction: column; gap: 4px; }

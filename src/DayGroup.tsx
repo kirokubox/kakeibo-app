@@ -1,6 +1,5 @@
-import { dayHeading } from "./periodLogic";
 import type { DayGroup as DayGroupData } from "./periodLogic";
-import { weekdayOf } from "./dateUtils";
+import { formatDateJa, weekdayOf } from "./dateUtils";
 import { formatYen } from "./money";
 import { TxRow } from "./TxRow";
 import type { Category, Id, Transaction } from "./types";
@@ -20,14 +19,14 @@ interface Props {
 
 /** 1日分のまとまり：見出し（日付・曜日・その日の収入と支出）と、その日の明細の行 */
 export function DayGroup({ group, accountNames, categories, onSelect, balances, hideSums, plannedAfter }: Props) {
-  const h = dayHeading(group.date);
   const wd = weekdayOf(group.date);
   const tone = wd === 0 ? "sun" : wd === 6 ? "sat" : "";
   return (
     <section className="day-group">
       <h3 className="day-head">
         <span className={`day-title ${tone}`}>
-          {h.day} {h.weekday} <span className="day-ym">{h.yearMonth}</span>
+          {/* 「11月25日（水）」。ほかのアプリと同じ書き方（v1.1.0。以前は らくな家計簿の「25 水曜日 2026.11」） */}
+          {formatDateJa(group.date)}
         </span>
         {!hideSums && (
           <span className="day-sums">

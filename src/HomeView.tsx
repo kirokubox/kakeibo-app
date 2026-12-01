@@ -1,4 +1,5 @@
 import { useMemo, useState } from "react";
+import { InfoNote } from "./InfoNote";
 import type { ReactNode } from "react";
 import { AdjustSheet } from "./AdjustSheet";
 import type { EntryMode } from "./EntryView";
@@ -196,7 +197,7 @@ export function HomeView({ tabBar, today, version, settings, onOpenSettings, onA
                     </li>
                   ))}
                 </ul>
-                <p className="field-hint list-intro">カードで使った時点で使える額から引いているので、使える額には影響しません。</p>
+                <div className="list-intro"><InfoNote label="使える額との関係">カードで使った時点で使える額から引いているので、引き落としの日に使える額は減りません。</InfoNote></div>
               </section>
             )}
 

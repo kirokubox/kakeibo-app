@@ -1,4 +1,5 @@
 import { useMemo, useState } from "react";
+import { InfoNote } from "./InfoNote";
 import type { ReactNode } from "react";
 import { calcUsable, isFirstUse } from "./budgetLogic";
 import { useBudgetBundle } from "./budgetStore";
@@ -133,13 +134,16 @@ export function OutlookView({ tabBar, today, version, settings, onOpenSettings, 
             <div className="table-scroll">
               <OutlookTable columns={outlook.columns} />
             </div>
-            <p className="field-hint outlook-note">
-              変動費の見込みは、直近の終わった{outlook.averagedPeriods > 0 ? `${outlook.averagedPeriods}区切り` : "区切り"}の平均です
-              {outlook.averagedPeriods === 0 ? "（まだ数えられる区切りがないので「—」。0円として計算しています）" : ""}。今の区切りは、平均から今の区切りでもう使った分（{formatYen(outlook.currentSpent)}）を引いた残りで数えています。
-              給料の見込みは、給料明細のひな形の手取り（前回の金額）です。支給する月を「毎年」にしたひな形（賞与など）は、その月だけ入れます。「毎月変わる」にした行（残業代など）は入れていません。予定収入（見込み）は期末の見込みに足していますが、使える額・予算には入れていません。カードの引き落としは参考の行で、期末の見込みには入れていません。
-            </p>
-            <p className="field-hint outlook-note">先の日付の明細は、その日付が入る区切りの収入・出費に入ります。予定収入・予定出費は、指定した月が入る区切りに入ります。どちらも、実際の日が来るまでは資産の残高を動かしません。</p>
-            <p className="field-hint outlook-note">3か月より先は、予定出費・年1回や半年ごとの繰り返し・賞与を入れると違いが出ます。</p>
+            <InfoNote label="見通しの見方">
+              <ul className="info-list">
+                <li>期首＝区切りのはじめの使える資産。期末＝期首＋収入−出費の見込み。</li>
+                <li>変動費＝直近の終わった{outlook.averagedPeriods > 0 ? `${outlook.averagedPeriods}区切り` : "区切り"}の平均{outlook.averagedPeriods === 0 ? "（まだ無いので0円で計算）" : ""}。今の区切りは、もう使った{formatYen(outlook.currentSpent)}を引いた残り。</li>
+                <li>収入＝給料明細のひな形の手取り（前回の金額）。賞与は支給する月だけ。「毎月変わる」の行は入れていません。</li>
+                <li>予定収入は期末に足しますが、使える額・予算には入れません。</li>
+                <li>カード引き落としは参考です。使った時点で引いているので、期末には入れていません。</li>
+                <li>先の日付の明細・予定は、その日が入る区切りに入ります。3か月より先は、予定出費・年1回の繰り返し・賞与で変わります。</li>
+              </ul>
+            </InfoNote>
           </section>
         )}
 
@@ -209,9 +213,7 @@ function OutlookTable({ columns }: { columns: OutlookColumn[] }) {
       <tbody>
         <tr>
           <th scope="row" className="row-head">
-            期のはじめの
-            <br />
-            使える資産
+            期首
           </th>
           {columns.map((c) => (
             <td key={c.start}>{formatYen(c.openAssets)}</td>
@@ -219,7 +221,7 @@ function OutlookTable({ columns }: { columns: OutlookColumn[] }) {
         </tr>
         <tr>
           <th scope="row" className="row-head">
-            ＋入る予定の収入
+            ＋収入
           </th>
           {columns.map((c) => (
             <td key={c.start}>{formatYen(c.income)}</td>
@@ -236,8 +238,6 @@ function OutlookTable({ columns }: { columns: OutlookColumn[] }) {
         <tr>
           <th scope="row" className="row-head">
             ＋予定収入
-            <br />
-            （見込み）
           </th>
           {columns.map((c) => (
             <td key={c.start} className="cell-ref">
@@ -258,7 +258,7 @@ function OutlookTable({ columns }: { columns: OutlookColumn[] }) {
         </tr>
         <tr>
           <th scope="row" className="row-head">
-            −変動費の見込み
+            −変動費
           </th>
           {columns.map((c) => (
             <td key={c.start}>{c.variable === null ? "—" : formatYen(c.variable)}</td>
@@ -266,20 +266,18 @@ function OutlookTable({ columns }: { columns: OutlookColumn[] }) {
         </tr>
         <tr className="total-row">
           <th scope="row" className="row-head">
-            ＝期末の見込み
+            ＝期末
           </th>
           {columns.map((c) => (
             <td key={c.start} className={c.belowFund ? "caution" : undefined}>
               {formatYen(c.closing)}
-              {c.belowFund && <span className="cell-sub caution">生活防衛資金を下回る見込み</span>}
+              {c.belowFund && <span className="cell-sub caution">防衛資金より下</span>}
             </td>
           ))}
         </tr>
         <tr className="ref-row">
           <th scope="row" className="row-head">
-            （参考）カードの引き落とし
-            <br />
-            使える額には影響しない
+            カード引き落とし
           </th>
           {columns.map((c) => (
             <td key={c.start}>{c.cardDebit > 0 ? formatYen(c.cardDebit) : "—"}</td>
@@ -287,7 +285,7 @@ function OutlookTable({ columns }: { columns: OutlookColumn[] }) {
         </tr>
         <tr className="net-row">
           <th scope="row" className="row-head">
-            収入−出費
+            収支
           </th>
           {columns.map((c) => (
             <td key={c.start} className={c.net < 0 ? "caution" : undefined}>

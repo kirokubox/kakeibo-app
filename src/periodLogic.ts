@@ -159,16 +159,8 @@ export function weekExpenseBars(transactions: readonly Transaction[], weekStart:
   });
 }
 
-const WEEKDAY_LONG = ["日曜日", "月曜日", "火曜日", "水曜日", "木曜日", "金曜日", "土曜日"];
-
 export function weekdayShort(date: string): string {
   return WEEKDAY_SHORT[weekdayOf(date)];
-}
-
-/** 日ごとの見出し：25 日曜日 2026.10 */
-export function dayHeading(date: string): { day: number; weekday: string; yearMonth: string } {
-  const [y, m, d] = date.split("-").map(Number);
-  return { day: d, weekday: WEEKDAY_LONG[weekdayOf(date)], yearMonth: `${y}.${pad(m)}` };
 }
 
 /** 狭い場所用：10/12(月) */

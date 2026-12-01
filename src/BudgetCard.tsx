@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { InfoNote } from "./InfoNote";
 import type { ReactNode } from "react";
 import { ConfirmSheet } from "./BottomSheet";
 import type { BudgetFigure } from "./budgetLogic";
@@ -187,7 +188,7 @@ export function WeekCard({ week, bars, topCategories, figure, today, hasData, on
           )}
           <DayBars bars={bars} today={today} />
           <TopCategories label="今週多かったもの" categories={topCategories} />
-          <span className="home-hint">使った額は明細の日付で数えます。今週内の先の日付は今週に入り、来週以降は入りません。</span>
+          <InfoNote label="数え方">使った額は明細の日付で数えます。今週内の先の日付は今週に入り、来週以降は入りません。</InfoNote>
           {limitText && <span className="home-limit">{limitText}</span>}
         </>
       )}

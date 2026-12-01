@@ -428,6 +428,8 @@ export function EntryView({ mode, today, simpleMode = false, showToast, onChange
 
   /** 選んだ項目の次の、まだ空いている項目へ進む。金額のあとだけ内容へ（選び直しでキーボードが勝手に出ないように） */
   const advance = (from: "account" | "category" | "amount", d: EntryDraft) => {
+    // 資産がまだ空なら、先に資産へ戻す（v1.1.0。本人 2026-12-01「収入に変えたら資産入力してないのに次に進むの良くない」）
+    if (from !== "account" && !d.accountId) return openPanel("account");
     if (from === "account" && !d.categoryId) return openPanel("category");
     if ((from === "account" || from === "category") && d.amount === null) return openPad(d.amount);
     if (from === "amount" && d.content.trim() === "") return focusContent();
@@ -517,7 +519,8 @@ export function EntryView({ mode, today, simpleMode = false, showToast, onChange
       if (type !== "income") setSettlesTxId(null);
       setDecided(null);
       setError(null);
-      setPanel("category");
+      // 資産が空のまま分類へ飛ばない（v1.1.0）
+      setPanel(nd.accountId ? "category" : "account");
     }
     contentRef.current?.blur();
     memoRef.current?.blur();
@@ -1300,7 +1303,7 @@ export function EntryView({ mode, today, simpleMode = false, showToast, onChange
                   ref={memoRef}
                   className="entry-input memo-input"
                   rows={1}
-                  placeholder={isTransfer ? "自由に書けます" : "人の名前・作品名など"}
+                  placeholder={isTransfer ? "自由に書けます" : "誰と・何のため など"}
                   value={curMemo}
                   onFocus={() => {
                     setMemoFocused(true);
