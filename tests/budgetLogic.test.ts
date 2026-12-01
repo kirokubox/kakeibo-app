@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { defaultSettings } from "../src/constants.js";
 import {
+  cappedBudget,
   backupNotice,
   calcUsable,
   daysLeftUntilPayday,
@@ -449,4 +450,11 @@ test("月の中の週ごとの使った額：週の区切りと月の始まり�
   assert.equal(weeks[weeks.length - 1].end, "2026-11-24");
   assert.equal(weeks[weeks.length - 1].amount, 500);
   assert.equal(weeks.reduce((s, w) => s + w.amount, 0), 3500);
+});
+
+test("自分で決める予算は、使い切れる上限より大きければ上限に合わせる（v1.2.0）", () => {
+  assert.deepEqual(cappedBudget(60000, 40000), { budget: 40000, capped: true });
+  assert.deepEqual(cappedBudget(60000, 80000), { budget: 60000, capped: false });
+  assert.deepEqual(cappedBudget(60000, null), { budget: 60000, capped: false });
+  assert.deepEqual(cappedBudget(60000, -100), { budget: 0, capped: true });
 });

@@ -148,7 +148,7 @@ function TopCategories({ label, categories }: { label: string; categories: Array
 
 /** 一番大きい数字のカード(今週)。設定 homeMainFigure で「あと◯円」か「使った額」を大きく出す */
 export function WeekCard({ week, bars, topCategories, figure, today, hasData, onRecalc, limitText, manual, switcher, simple = false }: Common & { week: BudgetFigure; bars: BarProps["bars"]; topCategories: Array<{ id: string | null; name: string; amount: number }>; figure: HomeMainFigure; today: string; hasData: boolean; /** かんたん表示：予算の決め直しの「…」を出さない */ simple?: boolean }) {
-  const budget = week.snapshot?.amount ?? null;
+  const budget = week.budget;
   return (
     <section className="card home-card main-card" aria-label="今週">
       <CardHead switcher={switcher} label="今週" period={periodLabel(week.start, week.end)} menu={!simple && <RecalcMenu label="今週の予算" onRecalc={onRecalc} manual={manual} />} />
@@ -189,7 +189,7 @@ export function WeekCard({ week, bars, topCategories, figure, today, hasData, on
           <DayBars bars={bars} today={today} />
           <TopCategories label="今週多かったもの" categories={topCategories} />
           <InfoNote label="数え方">使った額は明細の日付で数えます。今週内の先の日付は今週に入り、来週以降は入りません。</InfoNote>
-          {limitText && <span className="home-limit">{limitText}</span>}
+          {week.capped ? <span className="home-limit">給料日までに使える額に合わせました</span> : limitText && <span className="home-limit">{limitText}</span>}
         </>
       )}
     </section>
@@ -198,7 +198,7 @@ export function WeekCard({ week, bars, topCategories, figure, today, hasData, on
 
 /** 今月の予算のカード */
 export function MonthCard({ month, hasData, onRecalc, onOpenPayroll, limitText, manual, switcher, today }: Common & { month: BudgetFigure & { weeks?: Array<{ start: string; end: string; amount: number }>; topCategories?: Array<{ id: string | null; name: string; amount: number }> }; hasData: boolean; today: string }) {
-  const budget = month.snapshot?.amount ?? null;
+  const budget = month.budget;
   return (
     <section className={`card home-card${switcher ? " main-card" : ""}`} aria-label="今月の予算">
       <CardHead switcher={switcher} label="今月の予算" period={periodLabel(month.start, month.end)} menu={<RecalcMenu label="今月の予算" onRecalc={onRecalc} manual={manual} />} />
@@ -231,7 +231,7 @@ export function MonthCard({ month, hasData, onRecalc, onOpenPayroll, limitText, 
           </span>
           {month.weeks && month.weeks.length > 0 && <WeekBars weeks={month.weeks} today={today} />}
           {month.topCategories && <TopCategories label="今月多かったもの" categories={month.topCategories} />}
-          {limitText && <span className="home-limit">{limitText}</span>}
+          {month.capped ? <span className="home-limit">給料日までに使える額に合わせました</span> : limitText && <span className="home-limit">{limitText}</span>}
         </>
       )}
     </section>

@@ -259,7 +259,7 @@ export default function App() {
     if (tab === "outlook") {
       return (
         <div className="app">
-          <OutlookView tabBar={tabBar} today={today} version={dataVersion} settings={settings} onOpenSettings={() => setShowSettings(true)} onAdd={openNew} onChanged={bump} />
+          <OutlookView tabBar={tabBar} today={today} version={dataVersion} settings={settings} onOpenSettings={() => setShowSettings(true)} onAdd={openNew} onOpenEntry={openEntry} onChanged={bump} />
           {overlays}
         </div>
       );

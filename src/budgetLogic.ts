@@ -703,6 +703,19 @@ export interface BudgetFigure {
   spent: number;
   /** 予算 − 使った額（予算が決まっていなければ null）。マイナスならこえている */
   remaining: number | null;
+  /** 画面に出す予算（予算が決まっていなければ null）。自分で決める予算が使い切れる上限より大きいときは上限（v1.2.0） */
+  budget: number | null;
+  /** budget を使い切れる上限に合わせたか */
+  capped: boolean;
+}
+
+/**
+ * 自分で決める予算を、使い切れる上限で抑える（v1.2.0。本人 2026-12-01「この値段より給料日までに使える額が少なくなってきたら
+ * 給料日までに使える額で予算が組まれるのが自然」）。上限が無ければ予算のまま。
+ */
+export function cappedBudget(amount: number, cap: number | null): { budget: number; capped: boolean } {
+  if (cap === null || cap >= amount) return { budget: amount, capped: false };
+  return { budget: Math.max(0, cap), capped: true };
 }
 
 /** はじめて使う状態か：資産も明細もない（削除済みは数えない）。ホームの「はじめに」と、内訳・見通しの数字を隠すかの判定 */
@@ -765,6 +778,12 @@ export function summarizeHome(data: BudgetData, snapshots: readonly BudgetSnapsh
 
   const manual = isManualBudget(s);
   const period = paydayPeriodOf(today, s);
+  const limit = manual ? autoLimits(data, s, today, usable, monthSpan, monthSpent) : null;
+  // 週の上限：今週もう使った額 ＋ 今日からの週の残りの日数ぶん（給料日までの1日あたり）
+  const weekDaysLeft = Math.min(daysBetween(today, weekSpan.end) + 1, usable.days);
+  const weekCap = limit ? weekSpent + Math.floor((Math.max(0, usable.usable) * weekDaysLeft) / usable.days) : null;
+  const weekFig = weekSnap ? cappedBudget(weekSnap.amount, weekCap) : null;
+  const monthFig = monthSnap ? cappedBudget(monthSnap.amount, limit ? limit.month : null) : null;
   const salaryPending = today >= period.start && !salaryEntered(data, period) && txs.length > 0 ? period.start : null;
 
   return {
@@ -777,7 +796,9 @@ export function summarizeHome(data: BudgetData, snapshots: readonly BudgetSnapsh
       snapshot: weekSnap,
       waiting: !manual && !weekSnap && weekWaitingForSalary(data, s, weekSpan.start),
       spent: weekSpent,
-      remaining: weekSnap ? weekSnap.amount - weekSpent : null,
+      remaining: weekFig ? weekFig.budget - weekSpent : null,
+      budget: weekFig ? weekFig.budget : null,
+      capped: weekFig?.capped ?? false,
       bars: variableByDay(txs, weekSpan.start, spanDays(weekSpan), spentMap),
       topCategories: variableCategoryTotals(txs, data.categories, weekSpan, spentMap).slice(0, 3),
     },
@@ -787,14 +808,16 @@ export function summarizeHome(data: BudgetData, snapshots: readonly BudgetSnapsh
       snapshot: monthSnap,
       waiting: !manual && !monthSnap && monthWaitingForSalary(data, s, today),
       spent: monthSpent,
-      remaining: monthSnap ? monthSnap.amount - monthSpent : null,
+      remaining: monthFig ? monthFig.budget - monthSpent : null,
+      budget: monthFig ? monthFig.budget : null,
+      capped: monthFig?.capped ?? false,
       weeks: variableByWeek(txs, monthRangeNow, s.weekStart ?? "monday", spentMap),
       topCategories: variableCategoryTotals(txs, data.categories, monthRangeNow, spentMap).slice(0, 3),
     },
     reserveTotal: usable.reserveTotal,
     salaryPending,
     manual,
-    limit: manual ? autoLimits(data, s, today, usable, monthSpan, monthSpent) : null,
+    limit,
   };
 }
 

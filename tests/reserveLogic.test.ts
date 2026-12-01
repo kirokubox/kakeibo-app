@@ -81,14 +81,17 @@ test("取り置きの作成のチェック(名前・重複・目標額・使う�
   assert.ok(validateReserveDraft({ name: "車検", targetAmount: null, targetMonth: "2027-13" }, list));
 });
 
-test("取り置きから払う：支出に合わせて「使った」を作る(立替を除く、残高まで)", () => {
+test("取り置きから払う：支出に合わせて「使った」を作る(立替があっても全額、残高まで。v1.2.0)", () => {
   const moves = [move("a", "r1", "assign", 10000)];
-  // 立替 1,000円を除いた 5,000円
+  // 立替 1,000円があっても、取り置きからは全額 6,000円を引く（立替分は未回収の立替として残る）
   const t = tx("t1", { amount: 6000, reserveId: "r1", reimbursement: { counterparty: "テスト花子", amount: 1000 }, date: "2026-10-12" });
   const created = planSpendSync(t, moves, T1, makeBase);
   assert.equal(created.length, 1);
   assert.equal(created[0].kind, "spend");
-  assert.equal(created[0].amount, 5000);
+  assert.equal(created[0].amount, 6000);
+  // 全額を立て替えても取り置きが減る（以前は 0円で減らなかった）
+  const all = planSpendSync(tx("t3", { amount: 8000, reserveId: "r1", reimbursement: { counterparty: "テスト会社", amount: 8000 } }), moves, T1, makeBase);
+  assert.equal(all[0].amount, 8000);
   assert.equal(created[0].txId, "t1");
   assert.equal(created[0].reserveId, "r1");
   assert.equal(created[0].date, "2026-10-12");

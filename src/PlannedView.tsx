@@ -18,6 +18,8 @@ interface Props {
   /** いまの使える額（取り置きに入れるときの案内に使う） */
   usable: number | null;
   onChanged: () => void;
+  /** 「払った」：予定出費の名前・金額・取り置きを入れた入力画面を開く（v1.2.0） */
+  onPay: (p: PlannedExpense) => void;
   showToast: ShowToast;
 }
 
@@ -27,7 +29,7 @@ export const PLANNED_INTRO = "先の月に出ていくと分かっている出�
 type Sheet = { kind: "assign"; planned: PlannedExpense; reserve: Reserve } | { kind: "menu"; planned: PlannedExpense } | { kind: "edit"; planned: PlannedExpense | null } | { kind: "done"; planned: PlannedExpense } | { kind: "delete"; planned: PlannedExpense } | null;
 
 /** 見通しタブの「予定出費」：一覧・追加・直す・済みにする・削除 */
-export function PlannedView({ bundle, today, usable, onChanged, showToast }: Props) {
+export function PlannedView({ bundle, today, usable, onChanged, showToast, onPay }: Props) {
   const [sheet, setSheet] = useState<Sheet>(null);
 
   /** 「この予定のために取っておく」：結んだ取り置きがなければ作って結び、そのまま「入れる」を開く。あれば「入れる」を開くだけ */
@@ -97,6 +99,10 @@ export function PlannedView({ bundle, today, usable, onChanged, showToast }: Pro
           onSetAside={() => void setAside(sheet.planned)}
           onEdit={() => setSheet({ kind: "edit", planned: sheet.planned })}
           onDone={() => setSheet({ kind: "done", planned: sheet.planned })}
+          onPay={() => {
+            setSheet(null);
+            onPay(sheet.planned);
+          }}
           onReopen={() => {
             saveRecord("plannedExpenses", reopenPlanned(sheet.planned))
               .then(() => {
@@ -179,6 +185,7 @@ function PlannedMenu({
   onSetAside,
   onEdit,
   onDone,
+  onPay,
   onReopen,
   onDelete,
   onClose,
@@ -187,6 +194,7 @@ function PlannedMenu({
   onSetAside: () => void;
   onEdit: () => void;
   onDone: () => void;
+  onPay: () => void;
   onReopen: () => void;
   onDelete: () => void;
   onClose: () => void;
@@ -212,9 +220,14 @@ function PlannedMenu({
               <span className="choice-label">済みを取り消す</span>
             </button>
           ) : (
-            <button type="button" className="choice" onClick={onDone}>
-              <span className="choice-label">済みにする</span>
-            </button>
+            <>
+              <button type="button" className="choice" onClick={onPay}>
+                <span className="choice-label">払った（明細を入れる）</span>
+              </button>
+              <button type="button" className="choice" onClick={onDone}>
+                <span className="choice-label">入れた明細から選んで済みにする</span>
+              </button>
+            </>
           )}
         </li>
         <li>

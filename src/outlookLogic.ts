@@ -1,4 +1,5 @@
 // 見通しの表のロジック（画面から切り離した純粋なロジック）。
+import { outstandingGroups, outstandingSummary } from "./reimburseLogic.js";
 // 給料日ごとの区切りで、3か月・6か月・1年（12列）先までの「期のはじめの使える資産 → 期末の見込み」を出す。
 // 正本：172_家計簿_実装指示_段階6 §8、初期仕様 §6（その区切りの給料でその区切りをまかなえるか。前借りの見え方にしない）
 import { computeBalancesUntil, summarizeAccounts } from "./accountLogic.js";
@@ -53,6 +54,8 @@ export interface OutlookColumn {
   /** 予定収入（見込み）。期末の見込みに足す（使える額・予算には入れない） */
   plannedIncome: number;
   plannedIncomeItems: PlannedIncome[];
+  /** 未回収の立替（返ってくる予定のお金。v1.2.0）。今の区切りにだけ入れ、期末の見込みに足す。予定収入に同じ額を入れなくてよい */
+  reimbIncome: number;
   /** カードの引き落とし（参考。使える額・期末の見込みには影響しない。カードで使った時点で引いているため） */
   cardDebit: number;
 }
@@ -173,6 +176,7 @@ export function buildOutlook(data: OutlookData, s: BudgetSettings, today: string
   const statuses = plannedStatuses(planned, reserveBalances(data.reserveMoves.filter((m) => m.deletedAt === null)));
   const { average, periods } = averageVariable(data, today, s);
   const spentMap = spendByTx(data.reserveMoves);
+  const reimbOutstanding = outstandingSummary(outstandingGroups(txs)).total;
 
   const spans = futurePeriods(today, s, months);
   const currentSpent = variableSpent(txs, spans[0], spentMap);
@@ -203,7 +207,8 @@ export function buildOutlook(data: OutlookData, s: BudgetSettings, today: string
     const plannedReserved = plannedItems.reduce((a, p) => a + p.covered, 0);
     // 今の区切りは、平均から「もう使った分」を引いた残り（使った分はすでに資産から減っているため）
     const variable = average === null ? null : i === 0 ? Math.max(0, average - currentSpent) : average;
-    const net = income + plannedIncome - fixed - plannedSum - (variable ?? 0);
+    const reimbIncome = i === 0 ? reimbOutstanding : 0;
+    const net = income + plannedIncome + reimbIncome - fixed - plannedSum - (variable ?? 0);
     const closing = open + net;
     columns.push({
       start: span.start,
@@ -221,6 +226,7 @@ export function buildOutlook(data: OutlookData, s: BudgetSettings, today: string
       plannedItems,
       plannedIncome,
       plannedIncomeItems: incomeItems,
+      reimbIncome,
       cardDebit,
     });
     open = closing;

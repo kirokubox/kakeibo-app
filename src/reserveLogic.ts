@@ -2,7 +2,6 @@
 // 取り置き = 先の出費のために、使える額から先に外しておくお金。残高 = 入れた − 戻した − 使った。
 import { isMonthKey } from "./dateUtils.js";
 import { formatYen, isYen } from "./money.js";
-import { reimbAmountOf } from "./reimburseLogic.js";
 import type { Base, Id, Reserve, ReserveMove, ReserveMoveKind, Transaction } from "./types.js";
 
 export const RESERVE_KIND_LABELS: Record<ReserveMoveKind, string> = { assign: "入れた", release: "戻した", spend: "使った" };
@@ -108,7 +107,9 @@ export function newMove(base: Base, reserveId: Id, kind: ReserveMoveKind, amount
 
 /**
  * 支出1件に合わせて「使った」の出し入れを直す計画。書き込む出し入れを返す（消すものは deletedAt を入れて返す）。
- *  - 取り置きから払う支出：額 = 支出 − 立替、ただし取り置きの残高まで（こえた分は普通の変動費として数える）。日付は支出の日付
+ *  - 取り置きから払う支出：額 = 支出の全額（立替があっても全額。v1.2.0）、ただし取り置きの残高まで（こえた分は普通の変動費として数える）。日付は支出の日付
+ *    以前は 支出 − 立替 だったため、全額を立て替えると取り置きが減らなかった（本人 2026-12-01）。
+ *    立替分は「未回収の立替」として残り、返金は使える額へ戻る（取り置きには戻さない）
  *  - 取り置きを外した・支出でなくなった・削除した：その支出の「使った」を消す
  */
 export function planSpendSync(tx: Transaction, moves: readonly ReserveMove[], now: string, makeBase: () => Base): ReserveMove[] {
@@ -116,8 +117,7 @@ export function planSpendSync(tx: Transaction, moves: readonly ReserveMove[], no
   const out: ReserveMove[] = [];
   let rest = existing;
   if (tx.deletedAt === null && tx.type === "expense" && tx.reserveId) {
-    const net = Math.max(0, tx.amount - reimbAmountOf(tx));
-    const amount = Math.min(net, balanceOf(tx.reserveId, moves, tx.id));
+    const amount = Math.min(tx.amount, balanceOf(tx.reserveId, moves, tx.id));
     if (amount > 0) {
       const keep = existing[0];
       if (keep) {

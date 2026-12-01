@@ -1,4 +1,5 @@
 import { useMemo, useState } from "react";
+import type { EntryMode } from "./EntryView";
 import { InfoNote } from "./InfoNote";
 import type { ReactNode } from "react";
 import { calcUsable, isFirstUse } from "./budgetLogic";
@@ -25,6 +26,8 @@ interface Props {
   settings: Settings;
   onOpenSettings: () => void;
   onAdd: (date: string) => void;
+  /** 予定出費の「払った」から、内容を入れた入力画面を開く（v1.2.0） */
+  onOpenEntry: (mode: EntryMode) => void;
   onChanged: () => void;
 }
 
@@ -39,7 +42,7 @@ function signed(n: number): string {
 }
 
 /** 見通しタブ：給料日ごとの3〜6か月の表、予定出費、取り置き */
-export function OutlookView({ tabBar, today, version, settings, onOpenSettings, onAdd, onChanged }: Props) {
+export function OutlookView({ tabBar, today, version, settings, onOpenSettings, onAdd, onOpenEntry, onChanged }: Props) {
   const [months, setMonths] = useState<OutlookMonths>(readMonths);
   const [page, setPage] = useState<{ openId: Id | null; adding: boolean } | null>(null);
   const [addingReserve, setAddingReserve] = useState(false);
@@ -140,6 +143,7 @@ export function OutlookView({ tabBar, today, version, settings, onOpenSettings, 
                 <li>変動費＝直近の終わった{outlook.averagedPeriods > 0 ? `${outlook.averagedPeriods}区切り` : "区切り"}の平均{outlook.averagedPeriods === 0 ? "（まだ無いので0円で計算）" : ""}。今の区切りは、もう使った{formatYen(outlook.currentSpent)}を引いた残り。</li>
                 <li>収入＝給料明細のひな形の手取り（前回の金額）。賞与は支給する月だけ。「毎月変わる」の行は入れていません。</li>
                 <li>予定収入は期末に足しますが、使える額・予算には入れません。</li>
+                <li>立替の戻り＝まだ返ってきていない立替。今の区切りの期末に足します（予定収入に同じ額を入れなくて大丈夫です）。</li>
                 <li>カード引き落としは参考です。使った時点で引いているので、期末には入れていません。</li>
                 <li>先の日付の明細・予定は、その日が入る区切りに入ります。3か月より先は、予定出費・年1回の繰り返し・賞与で変わります。</li>
               </ul>
@@ -147,7 +151,7 @@ export function OutlookView({ tabBar, today, version, settings, onOpenSettings, 
           </section>
         )}
 
-        {bundle && <PlannedView bundle={bundle} today={today} usable={usableNow} onChanged={changed} showToast={showToast} />}
+        {bundle && <PlannedView bundle={bundle} today={today} usable={usableNow} onChanged={changed} showToast={showToast} onPay={(p) => onOpenEntry({ kind: "new", date: today, type: "expense", prefill: { content: p.name, amount: p.amount, ...(p.reserveId ? { reserveId: p.reserveId } : {}) }, plannedId: p.id })} />}
         {bundle && <PlannedIncomeView bundle={bundle} today={today} onChanged={changed} showToast={showToast} />}
 
         {bundle && (
@@ -245,6 +249,18 @@ function OutlookTable({ columns }: { columns: OutlookColumn[] }) {
             </td>
           ))}
         </tr>
+        {columns.some((c) => c.reimbIncome > 0) && (
+          <tr>
+            <th scope="row" className="row-head">
+              ＋立替の戻り
+            </th>
+            {columns.map((c) => (
+              <td key={c.start} className="cell-ref">
+                {c.reimbIncome > 0 ? formatYen(c.reimbIncome) : "—"}
+              </td>
+            ))}
+          </tr>
+        )}
         <tr>
           <th scope="row" className="row-head">
             −予定出費

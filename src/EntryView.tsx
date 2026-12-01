@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { markPlannedDone } from "./plannedLogic";
 import { AccountPanel } from "./AccountPanel";
 import { AmountPad } from "./AmountPad";
 import { evaluate, formatExpr, pressKey, startPad } from "./calculator";
@@ -40,7 +41,7 @@ import { applyReimbFields, checkReimbWithin, isSettleCategory, outstandingGroups
 import type { OutstandingItem, Reimb } from "./reimburseLogic";
 import { getReimburseSet } from "./reimburseStore";
 import { ReservePicker } from "./ReservePicker";
-import { afterSpendOffer, balanceOf, netPayAmount, newMove, overflowOf, planSpendSync } from "./reserveLogic";
+import { afterSpendOffer, balanceOf, newMove, overflowOf, planSpendSync } from "./reserveLogic";
 import {
   applyRepeatEdit,
   buildRecurring,
@@ -88,7 +89,9 @@ export type EntryMode =
       type?: EntryType;
       transfer?: { draft: TransferDraft; focus: TransferFocus };
       /** 内容・金額・資産を入れた状態で開く（カードの明細CSVの「支出として入れる」） */
-      prefill?: { content?: string; amount?: number; accountId?: Id };
+      prefill?: { content?: string; amount?: number; accountId?: Id; reserveId?: Id };
+      /** 予定出費の「払った」から開いたとき（v1.2.0）。保存したら、この予定出費をその明細で済みにする */
+      plannedId?: Id;
     }
   | { kind: "edit"; tx: Transaction }
   | { kind: "copy"; tx: Transaction; today: string }
@@ -207,7 +210,7 @@ export function EntryView({ mode, today, simpleMode = false, showToast, onChange
   const [settlesTxId, setSettlesTxId] = useState<Id | null>(init.settlesTxId);
   const [reimburseSet, setReimburseSet] = useState<Transaction[]>([]);
   // 取り置きから払う
-  const [reserveId, setReserveId] = useState<Id | null>(() => (mode.kind === "edit" && mode.tx.type === "expense" ? (mode.tx.reserveId ?? null) : null));
+  const [reserveId, setReserveId] = useState<Id | null>(() => (mode.kind === "edit" && mode.tx.type === "expense" ? (mode.tx.reserveId ?? null) : mode.kind === "new" ? (mode.prefill?.reserveId ?? null) : null));
   const [initialReserveId, setInitialReserveId] = useState<Id | null>(() => (mode.kind === "edit" && mode.tx.type === "expense" ? (mode.tx.reserveId ?? null) : null));
   const [reserves, setReserves] = useState<Reserve[]>([]);
   const [reserveMoves, setReserveMoves] = useState<ReserveMove[]>([]);
@@ -372,7 +375,7 @@ export function EntryView({ mode, today, simpleMode = false, showToast, onChange
   const reserveRow = !isTransfer && !isRecLike && !isFavMode && draft.type === "expense" && (openReserves.length > 0 || reserveId !== null);
   const selectedReserve = reserveId ? reserves.find((r) => r.id === reserveId) : undefined;
   const reserveAvailable = reserveId ? balanceOf(reserveId, reserveMoves, existing?.id) : 0;
-  const reserveOver = reserveRow && reserveId && draft.amount !== null ? overflowOf(netPayAmount(draft.amount, reimb), reserveAvailable) : 0;
+  const reserveOver = reserveRow && reserveId && draft.amount !== null ? overflowOf(draft.amount, reserveAvailable) : 0;
 
   // ---- パネルの出し入れと自動で次へ ----
 
@@ -763,12 +766,25 @@ export function EntryView({ mode, today, simpleMode = false, showToast, onChange
         saved = record;
       }
       if (saved) noteTransactionChanged(saved);
+      // 予定出費の「払った」から入れた明細なら、その予定出費を済みにする（v1.2.0。明細を選び直す手間をなくす）
+      let plannedDoneToast = "";
+      if (saved && mode.kind === "new" && mode.plannedId) {
+        try {
+          const p = (await getAll("plannedExpenses")).find((x) => x.id === mode.plannedId && x.deletedAt === null);
+          if (p && p.doneAt === undefined) {
+            await saveRecord("plannedExpenses", markPlannedDone(p, saved.id, nowIso()));
+            plannedDoneToast = `・「${p.name}」を済みにしました`;
+          }
+        } catch {
+          plannedDoneToast = "・予定出費は済みにできませんでした（見通しで済みにしてください）";
+        }
+      }
       const offer = saved ? await reserveOfferToast(saved).catch(() => null) : null;
       const fromId = isTransfer ? t.fromId : d.accountId;
       if (fromId) writePref(PREF_LAST_ACCOUNT, fromId);
       onChanged();
       if (!andContinue) {
-        if (offer) showToast(`${offer.text}${repeatToast}`, 8000, offer.action);
+        if (offer) showToast(`${offer.text}${repeatToast}${plannedDoneToast}`, 8000, offer.action);
         else if (existing && saved && !repeat) {
           // 既存の明細・振替を直したとき（v0.15.0）：5秒のあいだ「元に戻す」で直す前の内容に戻せる（削除の元に戻すと同じ形）。
           // 戻した内容も新しい変更として書く（updatedAt は保存のたびに今になる）
@@ -786,7 +802,7 @@ export function EntryView({ mode, today, simpleMode = false, showToast, onChange
                 .catch((e) => showToast(e instanceof Error ? e.message : "元に戻せませんでした"));
             },
           });
-        } else showToast(repeatToast && !saved ? repeatToast : `保存しました${repeatToast}`);
+        } else showToast(repeatToast && !saved ? repeatToast : `保存しました${repeatToast}${plannedDoneToast}`);
         onClose();
         return;
       }
