@@ -7,22 +7,25 @@ import { debitDueNotices, upcomingCardDebits } from "./cardDebitLogic";
 import { BudgetSwitchCard } from "./BudgetCard";
 import { backupNotice, summarizeHome } from "./budgetLogic";
 import { recalcBudget, useBudgetBundle } from "./budgetStore";
-import { formatMonthDayWeekday } from "./dateUtils";
+import { formatMonthDayWeekday, formatMonthJa, nowIso } from "./dateUtils";
 import { Fab } from "./Fab";
 import { Icon } from "./Icon";
 import { formatYen } from "./money";
 import { OutstandingView } from "./OutstandingView";
 import { ReservesView } from "./ReservesView";
+import { BottomSheet } from "./BottomSheet";
+import { newMove, overdueReserves, postponeReserve } from "./reserveLogic";
+import { newBase, saveRecord, saveStores } from "./storage";
 import { SearchView } from "./SearchView";
 import { estimatedTransactions } from "./recurrence";
-import { outstandingGroups, outstandingSummary } from "./reimburseLogic";
+import { outstandingGroups, outstandingSummary, returnEntryPrefill } from "./reimburseLogic";
 import { isReviewDue } from "./subscriptionLogic";
 import { prepareCardDebitOn } from "./transferLogic";
 import { useToast } from "./Toast";
 import { TxRow } from "./TxRow";
 import { UsableCard } from "./UsableCard";
 import { WelcomeCard } from "./WelcomeCard";
-import type { Id, Settings, Transaction } from "./types";
+import type { Id, Reserve, Settings, Transaction } from "./types";
 
 interface Props {
   tabBar: ReactNode;
@@ -54,6 +57,9 @@ type Page = "home" | "reserves" | "outstanding" | "search";
 export function HomeView({ tabBar, today, version, settings, onOpenSettings, onAdd, onEdit, onOpenEntry, onOpenPayroll, onGoEntries, onGoAssets, onGoCategories, onGoSummary, onChanged }: Props) {
   const [page, setPage] = useState<Page>("home");
   const [adjusting, setAdjusting] = useState<Transaction | null>(null);
+  // 使う月を過ぎた取り置きの「戻す／延ばす」（v1.4.0）
+  const [overdue, setOverdue] = useState<{ reserve: Reserve; balance: number } | null>(null);
+  const [reserveOpenId, setReserveOpenId] = useState<Id | null>(null);
   const [toast, showToast] = useToast();
   const { bundle, error } = useBudgetBundle(version, { settings, today });
 
@@ -71,6 +77,7 @@ export function HomeView({ tabBar, today, version, settings, onOpenSettings, onA
   const debits = useMemo(() => (bundle ? upcomingCardDebits(bundle, today) : []), [bundle, today]);
   const dueNotices = useMemo(() => (bundle ? debitDueNotices(bundle, today) : []), [bundle, today]);
   const estimated = useMemo(() => estimatedTransactions(bundle?.transactions ?? []), [bundle]);
+  const overdueList = useMemo(() => (bundle ? overdueReserves(bundle.reserves, bundle.reserveMoves, today) : []), [bundle, today]);
 
   const recalc = (kind: "week" | "month") => async () => {
     try {
@@ -88,14 +95,14 @@ export function HomeView({ tabBar, today, version, settings, onOpenSettings, onA
   };
 
   if (page === "reserves" && bundle && summary) {
-    return <ReservesView bundle={bundle} today={today} usable={summary.usable.usable} onBack={() => setPage("home")} onChanged={onChanged} showToast={showToast} />;
+    return <ReservesView bundle={bundle} today={today} usable={summary.usable.usable} initialOpenId={reserveOpenId} onBack={() => { setReserveOpenId(null); setPage("home"); }} onChanged={onChanged} showToast={showToast} />;
   }
   // ホームの右上の虫めがね（v0.19.0。本人「ホームの右上にも虫眼鏡出してほしい」）。明細タブと同じ検索
   if (page === "search") return <SearchView today={today} version={version} onBack={() => setPage("home")} onEdit={onEdit} onChanged={onChanged} />;
   if (page === "outstanding") {
     return (
       <>
-        <OutstandingView version={version} onBack={() => setPage("home")} onOpen={onEdit} />
+        <OutstandingView version={version} onBack={() => setPage("home")} onOpen={onEdit} onReturn={(item) => onOpenEntry({ kind: "new", date: today, type: "income", prefill: returnEntryPrefill(item) })} />
         {toast}
       </>
     );
@@ -119,6 +126,13 @@ export function HomeView({ tabBar, today, version, settings, onOpenSettings, onA
           label: "引き落としを記録",
           run: () => onOpenEntry({ kind: "new", date: d.date, transfer: prepareCardDebitOn(card, bundle.accounts.filter((a) => a.deletedAt === null), d.amount, d.date) }),
         },
+      });
+    }
+    for (const o of overdueList) {
+      notices.push({
+        key: `reserve-${o.reserve.id}`,
+        text: `取り置き「${o.reserve.name}」の使う月（${formatMonthJa(o.reserve.targetMonth ?? "")}）を過ぎました。残り${formatYen(o.balance)}`,
+        action: { label: "戻す・延ばす", run: () => setOverdue(o) },
       });
     }
     if (summary.salaryPending) {
@@ -267,6 +281,39 @@ export function HomeView({ tabBar, today, version, settings, onOpenSettings, onA
           onChanged={onChanged}
           onClose={() => setAdjusting(null)}
         />
+      )}
+      {overdue && (
+        <BottomSheet title={`取り置き「${overdue.reserve.name}」`} onClose={() => setOverdue(null)}>
+          <p className="sheet-message">使う月（{formatMonthJa(overdue.reserve.targetMonth ?? "")}）を過ぎています。残りは{formatYen(overdue.balance)}です。</p>
+          <ul className="choice-list">
+            <li>
+              <button type="button" className="choice" onClick={() => {
+                const o = overdue;
+                saveStores({ reserveMoves: [newMove(newBase(), o.reserve.id, "release", o.balance, today)], reserves: [{ ...o.reserve, closedAt: nowIso() }] })
+                  .then(() => { setOverdue(null); onChanged(); showToast(`「${o.reserve.name}」の残りを使える額に戻して、閉じました`); })
+                  .catch((e) => showToast(e instanceof Error ? e.message : "保存できませんでした"));
+              }}>
+                <span className="choice-label">残りを使える額に戻して閉じる</span>
+              </button>
+            </li>
+            <li>
+              <button type="button" className="choice" onClick={() => {
+                const o = overdue;
+                const next = postponeReserve(o.reserve, today);
+                saveRecord("reserves", next)
+                  .then(() => { setOverdue(null); onChanged(); showToast(`「${o.reserve.name}」の使う月を${formatMonthJa(next.targetMonth ?? "")}にしました`); })
+                  .catch((e) => showToast(e instanceof Error ? e.message : "保存できませんでした"));
+              }}>
+                <span className="choice-label">使う月を来月に延ばす</span>
+              </button>
+            </li>
+            <li>
+              <button type="button" className="choice" onClick={() => { setReserveOpenId(overdue.reserve.id); setOverdue(null); setPage("reserves"); }}>
+                <span className="choice-label">取り置きを開く（月を選び直す・一部だけ戻す）</span>
+              </button>
+            </li>
+          </ul>
+        </BottomSheet>
       )}
       {toast}
     </>

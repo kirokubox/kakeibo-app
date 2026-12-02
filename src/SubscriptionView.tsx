@@ -5,7 +5,9 @@ import { ruleLabel } from "./recurrence";
 import { formatYen } from "./money";
 import { getAll, newBase, saveStores } from "./storage";
 import {
+  ACTIVE_MONTHS,
   REVIEW_INTERVAL_DAYS,
+  activeSubscriptions,
   continuedAfterCancel,
   endRecurringBeforeNext,
   findMatchingRecurrings,
@@ -22,6 +24,8 @@ import type { Id, Recurring, SubscriptionDecision, SubscriptionReview, Transacti
 
 interface Props {
   transactions: readonly Transaction[];
+  /** 繰り返し（v1.4.0）：繰り返しの単位でまとめ、まだ明細の無いサブスクの繰り返しも出す。「やめる」で終わりにする */
+  recurrings: readonly Recurring[];
   reviews: readonly SubscriptionReview[];
   today: string;
   showToast: ShowToast;
@@ -34,20 +38,29 @@ function dateWithYear(d: string): string {
 }
 
 /** サブスク見直し：サブスクの分類の一覧で、3か月に1回「続ける／やめる」を記録する */
-export function SubscriptionView({ transactions, reviews, today, showToast, onChanged }: Props) {
+export function SubscriptionView({ transactions, recurrings, reviews, today, showToast, onChanged }: Props) {
   const [busy, setBusy] = useState(false);
   /** 「やめる」を押したとき、同じ内容の繰り返しが見つかった：終わりにするか聞く */
   const [asking, setAsking] = useState<{ content: string; amount: number; recs: Recurring[]; endThem: boolean } | null>(null);
-  const summaries = useMemo(() => summarizeSubscriptions(transactions), [transactions]);
+  const summaries = useMemo(() => summarizeSubscriptions(transactions, recurrings, today), [transactions, recurrings, today]);
   const decisions = useMemo(() => latestDecisions(reviews), [reviews]);
   const continued = useMemo(() => new Map(continuedAfterCancel(reviews, transactions).map((c) => [c.key, c])), [reviews, transactions]);
+  // 一覧は今払っているものだけ（v1.4.0）。やめたもの・3か月以上払っていないものは出さない（データは消さない）
+  const shown = useMemo(() => activeSubscriptions(summaries, decisions, new Set(continued.keys()), today), [summaries, decisions, continued, today]);
+  const recById = useMemo(() => new Map(recurrings.map((r) => [r.id, r])), [recurrings]);
   const last = lastReviewDate(reviews);
   const due = isReviewDue(reviews, transactions, today);
-  const monthly = monthlyTotal(summaries, decisions, today);
+  const monthly = monthlyTotal(shown, decisions, today);
 
-  /** 「やめる」：同じ内容・同じ分類の、終わっていない繰り返しがあれば聞く。なければそのまま記録 */
-  const askCancel = async (content: string, amount: number, categoryId: Id | undefined) => {
+  /** 「やめる」：繰り返しの単位のものは、その繰り返しをそのまま終わりにする（v1.4.0）。
+   *  内容でまとめたものは、同じ内容・同じ分類の終わっていない繰り返しがあれば聞く。なければそのまま記録 */
+  const askCancel = async (content: string, amount: number, categoryId: Id | undefined, recurringId?: Id) => {
     if (busy) return;
+    const rec = recurringId ? recById.get(recurringId) : undefined;
+    if (rec) {
+      await decide(content, amount, "cancel", [rec]);
+      return;
+    }
     try {
       const recs = findMatchingRecurrings(await getAll("recurrings"), content, categoryId, today);
       if (recs.length > 0) {
@@ -82,27 +95,33 @@ export function SubscriptionView({ transactions, reviews, today, showToast, onCh
     <section className="card summary-section" aria-label="サブスク見直し">
       <h2>サブスク見直し</h2>
       <p className="muted small">
-        サブスクの分類の支出を、内容ごとにまとめています。{REVIEW_INTERVAL_DAYS}日（3か月）に1回、続けるかやめるかを記録します。
+        サブスクの分類の支出を、繰り返しから作ったものは繰り返しごと、それ以外は内容ごとにまとめています。{REVIEW_INTERVAL_DAYS}日（3か月）に1回、続けるかやめるかを記録します。
         {last ? `最後の見直し：${dateWithYear(last)}。` : "まだ見直していません。"}
       </p>
       {due && <p className="payroll-note review-due">サブスクを見直す時期です</p>}
       {summaries.length === 0 ? (
         <p className="empty-note">サブスクの分類の明細はまだありません。</p>
+      ) : shown.length === 0 ? (
+        <p className="empty-note">今払っているサブスクはありません。</p>
       ) : (
         <>
           <p className="field-hint">毎月続いているものの合計の目安：{formatYen(monthly)}／年換算 {formatYen(monthly * 12)}（やめると記録したものは除く）</p>
+          <p className="field-hint">今払っているものだけを出しています（やめると記録したもの・最後の支払いから{ACTIVE_MONTHS}か月以上たったものは出しません。明細は残ります）。</p>
           <ul className="list sub-list">
-            {summaries.map((s) => {
+            {shown.map((s) => {
               const d = decisions.get(s.key);
               const cont = continued.get(s.key);
               return (
-                <li key={s.key} className={`sub-row${d?.decision === "cancel" && !cont ? " dim" : ""}`}>
+                <li key={s.groupId} className={`sub-row${d?.decision === "cancel" && !cont ? " dim" : ""}`}>
                   <div className="sub-head">
                     <span className="list-name">{s.content}</span>
                     <span className="list-amount">{formatYen(s.amount)}</span>
                   </div>
                   <p className="list-sub">
-                    {s.monthly ? (isStale(s.lastDate, today) ? "毎月だった（最近は払っていない）" : "毎月") : "毎月ではない"}・最後に払った日 {dateWithYear(s.lastDate)}・{s.count}回
+                    {s.count === 0
+                      ? `${s.monthly ? "毎月" : "繰り返し"}・まだ明細なし`
+                      : `${s.monthly ? (isStale(s.lastDate, today) ? "毎月だった（最近は払っていない）" : "毎月") : "毎月ではない"}・最後に払った日 ${dateWithYear(s.lastDate)}・${s.count}回`}
+                    {s.nextDate ? `・次は ${dateWithYear(s.nextDate)}` : ""}
                     {d ? `・${dateWithYear(d.reviewedAt)}に「${d.decision === "keep" ? "続ける" : "やめる"}」` : ""}
                   </p>
                   {cont && <p className="field-error">やめると決めたのに続いています（決めた日 {dateWithYear(cont.decidedAt)}、最後の支払い {dateWithYear(cont.lastDate)}）。解約できているか確かめてください。</p>}
@@ -110,7 +129,7 @@ export function SubscriptionView({ transactions, reviews, today, showToast, onCh
                     <button type="button" className={`chip${d?.decision === "keep" ? " on" : ""}`} aria-pressed={d?.decision === "keep"} disabled={busy} onClick={() => void decide(s.content, s.amount, "keep")}>
                       続ける
                     </button>
-                    <button type="button" className={`chip${d?.decision === "cancel" ? " on" : ""}`} aria-pressed={d?.decision === "cancel"} disabled={busy} onClick={() => void askCancel(s.content, s.amount, s.categoryId)}>
+                    <button type="button" className={`chip${d?.decision === "cancel" ? " on" : ""}`} aria-pressed={d?.decision === "cancel"} disabled={busy} onClick={() => void askCancel(s.content, s.amount, s.categoryId, s.recurringId)}>
                       やめる
                     </button>
                   </div>

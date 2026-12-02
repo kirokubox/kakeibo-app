@@ -100,6 +100,11 @@ export interface OutstandingItem {
   remaining: number; // 残り
 }
 
+/** 未回収の立替の「返ってきた」（v1.4.0）：返金の入力画面に入れておく値。収入・一時収入＞立替返金・内容は相手・金額は残り・返金した立替はその立替 */
+export function returnEntryPrefill(item: Pick<OutstandingItem, "tx" | "remaining">): { content: string; amount: number; categoryId: Id; settlesTxId: Id } {
+  return { content: item.tx.reimbursement?.counterparty ?? "", amount: item.remaining, categoryId: SETTLE_CATEGORY_ID, settlesTxId: item.tx.id };
+}
+
 export interface OutstandingGroup {
   counterparty: string;
   remaining: number; // 相手ごとの残りの合計

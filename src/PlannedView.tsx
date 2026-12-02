@@ -4,7 +4,7 @@ import type { BudgetBundle } from "./budgetStore";
 import { formatMonthJa, nowIso } from "./dateUtils";
 import { formatYen } from "./money";
 import { shortDate } from "./periodLogic";
-import { doneCandidates, isPlannedDone, markPlannedDone, planSetAside, plannedStatuses, reopenPlanned, sortPlanned, validatePlannedDraft } from "./plannedLogic";
+import { doneCandidates, isPlannedDone, visiblePlanned, markPlannedDone, planSetAside, plannedStatuses, reopenPlanned, sortPlanned, validatePlannedDraft } from "./plannedLogic";
 import { ReserveMoveSheet } from "./ReserveDetailView";
 import { balanceOf, newMove, reserveBalances, splitReserves } from "./reserveLogic";
 import { newBase, saveRecord, saveStores } from "./storage";
@@ -22,6 +22,9 @@ interface Props {
   onPay: (p: PlannedExpense) => void;
   showToast: ShowToast;
 }
+
+/** 取り置きの選択欄で「新しく作る」を表す値（v1.4.0） */
+const NEW_RESERVE = "__new__";
 
 /** 予定出費の一覧の上の説明 */
 export const PLANNED_INTRO = "先の月に出ていくと分かっている出費。「取っておく」で、今のうちから使える額から外しておけます";
@@ -47,7 +50,8 @@ export function PlannedView({ bundle, today, usable, onChanged, showToast, onPay
       showToast(e instanceof Error ? e.message : "保存できませんでした");
     }
   };
-  const active = useMemo(() => sortPlanned(bundle.plannedExpenses.filter((p) => p.deletedAt === null)), [bundle.plannedExpenses]);
+  // 済みのものは、その月が終わったら一覧から外す（v1.4.0）
+  const active = useMemo(() => sortPlanned(visiblePlanned(bundle.plannedExpenses.filter((p) => p.deletedAt === null), today)), [bundle.plannedExpenses, today]);
   const statuses = useMemo(
     () => plannedStatuses(active, reserveBalances(bundle.reserveMoves)),
     [active, bundle.reserveMoves],
@@ -135,9 +139,10 @@ export function PlannedView({ bundle, today, usable, onChanged, showToast, onPay
           bundle={bundle}
           today={today}
           showToast={showToast}
-          onDone={() => {
-            setSheet(null);
+          onDone={(created) => {
             onChanged();
+            // 取り置きも一緒に作ったら、そのまま「入れる」を開く（「この予定のために取っておく」と同じ流れ）
+            setSheet(created ? { kind: "assign", planned: created.planned, reserve: created.reserve } : null);
           }}
           onClose={() => setSheet(null)}
         />
@@ -252,7 +257,7 @@ function PlannedEditor({
   bundle: BudgetBundle;
   today: string;
   showToast: ShowToast;
-  onDone: () => void;
+  onDone: (created?: { planned: PlannedExpense; reserve: Reserve }) => void;
   onClose: () => void;
 }) {
   const [name, setName] = useState(planned?.name ?? "");
@@ -271,7 +276,17 @@ function PlannedEditor({
     setBusy(true);
     try {
       const next: PlannedExpense = { ...(planned ?? { ...newBase(), name: "", month: "", amount: 0 }), name: name.trim(), month, amount };
-      if (reserveId) next.reserveId = reserveId;
+      if (reserveId === NEW_RESERVE) {
+        // 取り置きもまとめて作る（v1.4.0）：同じ名前・金額・月の1回きりの取り置きを作って結ぶ。データの形は今までと同じ（別の記録のまま）
+        const plan = planSetAside({ ...next, reserveId: undefined }, bundle.reserves, newBase());
+        if (plan.kind === "create") {
+          await saveStores({ reserves: [plan.reserve], plannedExpenses: [plan.planned] });
+          showToast(`${planned ? "予定出費を更新" : "予定出費を追加"}して、取り置き「${plan.reserve.name}」を作りました`);
+          onDone({ planned: plan.planned, reserve: plan.reserve });
+          return;
+        }
+      }
+      if (reserveId && reserveId !== NEW_RESERVE) next.reserveId = reserveId;
       else delete next.reserveId;
       await saveRecord("plannedExpenses", next);
       showToast(planned ? "予定出費を更新しました" : "予定出費を追加しました");
@@ -307,13 +322,18 @@ function PlannedEditor({
           </label>
           <select id="planned-reserve" className="text-input" value={reserveId} onChange={(e) => setReserveId(e.target.value)}>
             <option value="">結ばない</option>
+            {!planned?.reserveId && <option value={NEW_RESERVE}>新しく作る（同じ名前・金額で取り置く）</option>}
             {choices.map((r) => (
               <option key={r.id} value={r.id}>
                 {r.name}
               </option>
             ))}
           </select>
-          <p className="field-hint">結ぶと、取り置きの残高ぶんは足りない額から引かれます。</p>
+          <p className="field-hint">
+            {reserveId === NEW_RESERVE
+              ? "保存すると、同じ名前・金額・月の取り置きを作って結び、入れる額を聞きます。「払った」で使い切ると、予定出費は済み・取り置きは閉じます。"
+              : "結ぶと、取り置きの残高ぶんは足りない額から引かれます。"}
+          </p>
         </div>
         {touched && error && (
           <p className="field-error" role="alert">

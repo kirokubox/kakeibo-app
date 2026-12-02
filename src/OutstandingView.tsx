@@ -9,7 +9,7 @@ import { getReimburseSet } from "./reimburseStore";
 import type { Transaction } from "./types";
 
 /** 相手ごとの未回収の一覧（相手の合計と、その中の明細。古い順） */
-export function OutstandingList({ groups, onPick }: { groups: OutstandingGroup[]; onPick: (item: OutstandingItem) => void }) {
+export function OutstandingList({ groups, onPick, onReturn }: { groups: OutstandingGroup[]; onPick: (item: OutstandingItem) => void; /** 「返ってきた」（v1.4.0）。渡したときだけ各行に出す */ onReturn?: (item: OutstandingItem) => void }) {
   return (
     <div className="outstanding-groups">
       {groups.map((g) => (
@@ -20,7 +20,7 @@ export function OutstandingList({ groups, onPick }: { groups: OutstandingGroup[]
           </h2>
           <ul className="list">
             {g.items.map((item) => (
-              <li key={item.tx.id}>
+              <li key={item.tx.id} className={onReturn ? "outstanding-row" : undefined}>
                 <button type="button" className="list-row" onClick={() => onPick(item)}>
                   <span className="list-main">
                     <span className="list-name">{item.tx.content || "（内容なし）"}</span>
@@ -30,6 +30,11 @@ export function OutstandingList({ groups, onPick }: { groups: OutstandingGroup[]
                   </span>
                   <span className="list-amount">残り {formatYen(item.remaining)}</span>
                 </button>
+                {onReturn && (
+                  <button type="button" className="secondary-btn small return-btn" onClick={() => onReturn(item)} aria-label={`${g.counterparty}の「${item.tx.content || "内容なし"}」が返ってきた`}>
+                    返ってきた
+                  </button>
+                )}
               </li>
             ))}
           </ul>
@@ -39,8 +44,8 @@ export function OutstandingList({ groups, onPick }: { groups: OutstandingGroup[]
   );
 }
 
-/** 未回収の立替の一覧（資産タブから開く画面）。明細を押すとその支出の編集を開く */
-export function OutstandingView({ version, onBack, onOpen }: { version: number; onBack: () => void; onOpen: (tx: Transaction) => void }) {
+/** 未回収の立替の一覧（資産タブ・ホームから開く画面）。明細を押すとその支出の編集を開く。「返ってきた」で返金の入力を開く（v1.4.0） */
+export function OutstandingView({ version, onBack, onOpen, onReturn }: { version: number; onBack: () => void; onOpen: (tx: Transaction) => void; onReturn?: (item: OutstandingItem) => void }) {
   const [set, setSet] = useState<Transaction[] | null>(null);
   useEffect(() => {
     let cancelled = false;
@@ -72,7 +77,7 @@ export function OutstandingView({ version, onBack, onOpen }: { version: number; 
             <p className="muted small">
               {summary.count}件 {formatYen(summary.total)}
             </p>
-            <OutstandingList groups={groups} onPick={(item) => onOpen(item.tx)} />
+            <OutstandingList groups={groups} onPick={(item) => onOpen(item.tx)} onReturn={onReturn} />
           </>
         )}
       </main>

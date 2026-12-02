@@ -49,6 +49,7 @@
     "src/csvImport.ts",
     "src/cardDebitLogic.ts",
     "tests/fixtures.ts",
+    "tests/v140.test.ts",
     "tests/dateUtils.test.ts",
     "tests/money.test.ts",
     "tests/seedCategories.test.ts",

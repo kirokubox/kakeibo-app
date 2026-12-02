@@ -545,7 +545,7 @@ export function SummaryView({ tabBar, today, weekStart, settings, version, onOpe
         )}
 
         {visible("subscription") && data && txs && (
-          <SubscriptionView transactions={txs} reviews={data.subscriptionReviews} today={today} showToast={showToast} onChanged={onChanged} />
+          <SubscriptionView transactions={txs} recurrings={data.recurrings} reviews={data.subscriptionReviews} today={today} showToast={showToast} onChanged={onChanged} />
         )}
         <section className="card summary-section" aria-label="表示する項目"><button type="button" className="setting-row" onClick={() => setShowSections((current) => !current)}><span className="setting-label">表示する項目</span><Icon name="chevron-right" size={18} /></button>{showSections && <div className="summary-section-choices">{SUMMARY_SECTIONS.map(([key, label]) => <button key={key} type="button" className="setting-row" aria-pressed={visible(key)} onClick={() => toggleSection(key)}><span className="setting-label">{label}</span><span className="setting-value">{visible(key) ? "オン" : "オフ"}</span></button>)}</div>}</section>
         <div className="fab-space" aria-hidden="true" />

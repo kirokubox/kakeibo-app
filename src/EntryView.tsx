@@ -89,7 +89,7 @@ export type EntryMode =
       type?: EntryType;
       transfer?: { draft: TransferDraft; focus: TransferFocus };
       /** 内容・金額・資産を入れた状態で開く（カードの明細CSVの「支出として入れる」） */
-      prefill?: { content?: string; amount?: number; accountId?: Id; reserveId?: Id };
+      prefill?: { content?: string; amount?: number; accountId?: Id; reserveId?: Id; categoryId?: Id; settlesTxId?: Id };
       /** 予定出費の「払った」から開いたとき（v1.2.0）。保存したら、この予定出費をその明細で済みにする */
       plannedId?: Id;
     }
@@ -108,7 +108,7 @@ export type EntryMode =
 export function entryKey(mode: EntryMode): string {
   switch (mode.kind) {
     case "new":
-      return `new-${mode.date}-${mode.transfer ? "t" : ""}-${mode.prefill?.content ?? ""}-${mode.prefill?.amount ?? ""}`;
+      return `new-${mode.date}-${mode.transfer ? "t" : ""}-${mode.prefill?.content ?? ""}-${mode.prefill?.amount ?? ""}-${mode.prefill?.settlesTxId ?? ""}`;
     case "recurring":
       return `rec-${mode.rec.id}`;
     case "recurringNew":
@@ -173,10 +173,12 @@ function initialState(mode: EntryMode, today: string): FormState {
         ...(mode.prefill?.content !== undefined ? { content: mode.prefill.content } : {}),
         ...(mode.prefill?.amount !== undefined ? { amount: mode.prefill.amount } : {}),
         ...(mode.prefill?.accountId !== undefined ? { accountId: mode.prefill.accountId } : {}),
+        ...(mode.prefill?.categoryId !== undefined ? { categoryId: mode.prefill.categoryId } : {}),
       },
       tdraft: mode.transfer ? mode.transfer.draft : emptyTransferDraft(mode.date),
       reimb: null,
-      settlesTxId: null,
+      // 未回収の立替の「返ってきた」から開いたとき（v1.4.0）：返金した立替を選んだ状態にする
+      settlesTxId: mode.prefill?.settlesTxId ?? null,
     };
   }
   const date = mode.kind === "copy" ? mode.today : mode.tx.date;
@@ -615,7 +617,7 @@ export function EntryView({ mode, today, simpleMode = false, showToast, onChange
   };
 
   /**
-   * 1回きりの取り置きから払ったときの案内（トーストのボタン）。残りがあれば「戻して閉じる」、使い切ったら「閉じる」。
+   * 1回きりの取り置きから払ったときの案内（トーストのボタン）。残りがあれば「戻して閉じる」、使い切ったら自動で閉じて「元に戻す」（v1.4.0）。
    * 前から同じ取り置きで払っていた明細を直しただけのときは出さない。
    */
   const reserveOfferToast = async (record: Transaction): Promise<{ text: string; action: ToastAction } | null> => {
@@ -645,13 +647,22 @@ export function EntryView({ mode, today, simpleMode = false, showToast, onChange
         },
       };
     }
+    // 使い切った1回きりの取り置きは自動で閉じる（v1.4.0。本人と決めた。閉じ忘れで一覧が古いもので埋まらないように）。
+    // 出し入れの履歴は残る。すぐなら「元に戻す」で開いたままにできる
+    try {
+      await saveRecord("reserves", { ...reserve, closedAt: nowIso() });
+    } catch {
+      return { text: `保存しました。「${reserve.name}」を使い切りました`, action: { label: "閉じる", onClick: () => { saveRecord("reserves", { ...reserve, closedAt: nowIso() }).then(() => done(`「${reserve.name}」を閉じました`)).catch(fail); } } };
+    }
     return {
-      text: `保存しました。「${reserve.name}」を使い切りました`,
+      text: `保存しました。「${reserve.name}」を使い切ったので閉じました`,
       action: {
-        label: "閉じる",
+        label: "元に戻す",
         onClick: () => {
-          saveRecord("reserves", { ...reserve, closedAt: nowIso() })
-            .then(() => done(`「${reserve.name}」を閉じました`))
+          const reopened = { ...reserve };
+          delete reopened.closedAt;
+          saveRecord("reserves", reopened)
+            .then(() => done(`「${reserve.name}」を開いたままにしました`))
             .catch(fail);
         },
       },
@@ -773,7 +784,9 @@ export function EntryView({ mode, today, simpleMode = false, showToast, onChange
           const p = (await getAll("plannedExpenses")).find((x) => x.id === mode.plannedId && x.deletedAt === null);
           if (p && p.doneAt === undefined) {
             await saveRecord("plannedExpenses", markPlannedDone(p, saved.id, nowIso()));
-            plannedDoneToast = `・「${p.name}」を済みにしました`;
+            // 取り置きと同じ名前（まとめて作ったもの）なら、名前をくり返さない（トーストが長くなりすぎるため。v1.4.0）
+            const sameName = saved.type === "expense" && saved.reserveId !== undefined && reserves.some((r) => r.id === saved!.reserveId && r.name === p.name);
+            plannedDoneToast = sameName ? "。予定出費も済みにしました" : `・「${p.name}」を済みにしました`;
           }
         } catch {
           plannedDoneToast = "・予定出費は済みにできませんでした（見通しで済みにしてください）";

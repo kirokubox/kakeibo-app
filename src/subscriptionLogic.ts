@@ -24,7 +24,14 @@ export function subscriptionKey(content: string): string {
 }
 
 export interface SubscriptionSummary {
+  /** 内容の鍵（「続ける／やめる」の記録はこれで引く） */
   key: string;
+  /** 一覧の1行の目印（v1.4.0）。繰り返しから作った明細は繰り返しの単位、それ以外は内容の単位 */
+  groupId: string;
+  /** 繰り返しから作った明細のまとまり（v1.4.0）。「やめる」でこの繰り返しを終わりにする */
+  recurringId?: Id;
+  /** 繰り返しの次の予定日（終わっていない繰り返しだけ） */
+  nextDate?: string;
   /** 一覧に出す名前（いちばん新しい支払いの内容） */
   content: string;
   /** 直近の金額 */
@@ -55,22 +62,40 @@ function isMonthly(dates: readonly string[]): boolean {
   return true;
 }
 
-/** サブスクの分類の明細を内容ごとにまとめる。最後に払った日が新しい順 */
-export function summarizeSubscriptions(txs: readonly Transaction[]): SubscriptionSummary[] {
+function isSubscriptionRecurring(r: Recurring): boolean {
+  return r.deletedAt === null && r.template.type === "expense" && r.template.categoryId !== undefined && SUBSCRIPTION_CATEGORY_IDS.includes(r.template.categoryId);
+}
+
+/**
+ * サブスクの分類の明細をまとめる。最後に払った日が新しい順。
+ * v1.4.0：繰り返しから作った明細（`recurringId`）は内容の文字ではなく繰り返しの単位でまとめる。
+ * サブスクの分類の繰り返しで、まだ明細が無いもの（これから払う）も入れる（recurrings と today を渡したとき）。
+ */
+export function summarizeSubscriptions(txs: readonly Transaction[], recurrings: readonly Recurring[] = [], today?: string): SubscriptionSummary[] {
   const groups = new Map<string, Transaction[]>();
   for (const t of txs) {
     if (!isSubscriptionTx(t)) continue;
-    const key = subscriptionKey(t.content);
-    const list = groups.get(key);
+    const groupId = t.recurringId ? `rec:${t.recurringId}` : `content:${subscriptionKey(t.content)}`;
+    const list = groups.get(groupId);
     if (list) list.push(t);
-    else groups.set(key, [t]);
+    else groups.set(groupId, [t]);
   }
+  const recById = new Map(recurrings.filter((r) => r.deletedAt === null).map((r) => [r.id, r]));
+  const nextOf = (id: Id | undefined) => {
+    const r = id ? recById.get(id) : undefined;
+    return r && today ? nextOccurrence(r, today)?.date : undefined;
+  };
   const out: SubscriptionSummary[] = [];
-  for (const [key, list] of groups) {
+  for (const [groupId, list] of groups) {
     list.sort(byDateAsc);
     const last = list[list.length - 1];
+    const recurringId = groupId.startsWith("rec:") ? groupId.slice(4) : undefined;
+    const nextDate = nextOf(recurringId);
     out.push({
-      key,
+      key: subscriptionKey(last.content),
+      groupId,
+      ...(recurringId ? { recurringId } : {}),
+      ...(nextDate ? { nextDate } : {}),
       content: last.content.trim() || "（内容なし）",
       amount: last.amount,
       lastDate: last.date,
@@ -79,6 +104,26 @@ export function summarizeSubscriptions(txs: readonly Transaction[]): Subscriptio
       monthly: isMonthly(list.map((t) => t.date)),
       ...(last.categoryId ? { categoryId: last.categoryId } : {}),
     });
+  }
+  if (today) {
+    for (const r of recurrings) {
+      if (!isSubscriptionRecurring(r) || groups.has(`rec:${r.id}`)) continue;
+      const next = nextOccurrence(r, today);
+      if (!next) continue;
+      out.push({
+        key: subscriptionKey(r.template.content),
+        groupId: `rec:${r.id}`,
+        recurringId: r.id,
+        nextDate: next.date,
+        content: r.template.content.trim() || "（内容なし）",
+        amount: r.template.amount,
+        lastDate: "",
+        firstDate: "",
+        count: 0,
+        monthly: r.rule.every === "month",
+        ...(r.template.categoryId ? { categoryId: r.template.categoryId } : {}),
+      });
+    }
   }
   return out.sort((a, b) => (a.lastDate < b.lastDate ? 1 : a.lastDate > b.lastDate ? -1 : a.key < b.key ? -1 : 1));
 }
@@ -166,7 +211,7 @@ export function continuedAfterCancel(reviews: readonly SubscriptionReview[], txs
   const out: ContinuedCancel[] = [];
   for (const s of summarizeSubscriptions(txs)) {
     const d = decisions.get(s.key);
-    if (d && d.decision === "cancel" && s.lastDate > d.reviewedAt) out.push({ key: s.key, content: s.content, decidedAt: d.reviewedAt, lastDate: s.lastDate });
+    if (d && d.decision === "cancel" && s.lastDate !== "" && s.lastDate > d.reviewedAt) out.push({ key: s.key, content: s.content, decidedAt: d.reviewedAt, lastDate: s.lastDate });
   }
   return out;
 }
@@ -182,7 +227,9 @@ export function monthlyTotal(summaries: readonly SubscriptionSummary[], decision
   let sum = 0;
   for (const s of summaries) {
     const d = decisions.get(s.key);
-    if (s.monthly && !isStale(s.lastDate, today) && !(d && d.decision === "cancel")) sum += s.amount;
+    // まだ明細の無い繰り返し（lastDate が空）は、これから払うので「最近は払っていない」にしない
+    const stale = s.lastDate === "" ? !s.nextDate : isStale(s.lastDate, today);
+    if (s.monthly && !stale && !(d && d.decision === "cancel")) sum += s.amount;
   }
   return sum;
 }
@@ -208,4 +255,24 @@ export function endRecurringBeforeNext(rec: Recurring, today: string): Recurring
   const next = nextOccurrence(rec, today);
   if (!next) return null;
   return { ...rec, endDate: addDays(next.date, -1) };
+}
+
+// ---- 一覧に出すもの（v1.4.0） ----
+
+/** 最後の支払いからこの月数以上たったものは一覧から外す */
+export const ACTIVE_MONTHS = 3;
+
+/**
+ * 今払っているものだけ（v1.4.0）。データは消さない（明細はずっと残る）。外すもの：
+ * - 「やめる」にしたもの（やめたのに支払いが続いているものは、気づけるよう出したまま）
+ * - 最後の支払いから3か月以上たったもの（終わっていない繰り返しがあるものは出す）
+ */
+export function activeSubscriptions(summaries: readonly SubscriptionSummary[], decisions: ReadonlyMap<string, LatestDecision>, continuedKeys: ReadonlySet<string>, today: string): SubscriptionSummary[] {
+  const cutoff = `${addMonths(today.slice(0, 7), -ACTIVE_MONTHS)}-${today.slice(8, 10)}`;
+  return summaries.filter((s) => {
+    const d = decisions.get(s.key);
+    if (d && d.decision === "cancel" && !continuedKeys.has(s.key)) return false;
+    if (s.nextDate) return true;
+    return s.lastDate !== "" && s.lastDate > cutoff;
+  });
 }

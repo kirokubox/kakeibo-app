@@ -1,6 +1,7 @@
 // 取り置きのロジック（画面から切り離した純粋なロジック）。
 // 取り置き = 先の出費のために、使える額から先に外しておくお金。残高 = 入れた − 戻した − 使った。
 import { isMonthKey } from "./dateUtils.js";
+import { addMonths } from "./periodLogic.js";
 import { formatYen, isYen } from "./money.js";
 import type { Base, Id, Reserve, ReserveMove, ReserveMoveKind, Transaction } from "./types.js";
 
@@ -192,4 +193,26 @@ export function moveHistory(reserveId: Id, moves: readonly ReserveMove[]): Reser
   return moves
     .filter((m) => m.deletedAt === null && m.reserveId === reserveId)
     .sort((a, b) => b.date.localeCompare(a.date) || b.createdAt.localeCompare(a.createdAt) || b.id.localeCompare(a.id));
+}
+
+// ---- 1回きりの取り置きの片付け（v1.4.0） ----
+
+/** 1回きりの取り置きを使い切ったら（残高0）自動で閉じるか。くり返し使う・閉じている・残りがあるものは閉じない */
+export function shouldAutoClose(reserve: Reserve, balanceAfter: number): boolean {
+  return afterSpendOffer(reserve, balanceAfter)?.kind === "close";
+}
+
+/** 使う月を過ぎて残高がある1回きりの取り置き（ホームのお知らせ。使う月の古い順） */
+export function overdueReserves(reserves: readonly Reserve[], moves: readonly ReserveMove[], today: string): Array<{ reserve: Reserve; balance: number }> {
+  const month = today.slice(0, 7);
+  const balances = reserveBalances(moves);
+  return reserves
+    .filter((r) => r.deletedAt === null && !r.closedAt && !r.repeat && r.targetMonth !== undefined && r.targetMonth < month && (balances.get(r.id) ?? 0) > 0)
+    .sort((a, b) => (a.targetMonth ?? "").localeCompare(b.targetMonth ?? "") || a.createdAt.localeCompare(b.createdAt))
+    .map((reserve) => ({ reserve, balance: balances.get(reserve.id) ?? 0 }));
+}
+
+/** 「月を延ばす」：使う月を今月の翌月にする（過ぎた月から1か月ずつ延ばすと、何度も押すことになるため） */
+export function postponeReserve(reserve: Reserve, today: string): Reserve {
+  return { ...reserve, targetMonth: addMonths(today.slice(0, 7), 1) };
 }

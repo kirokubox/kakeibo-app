@@ -826,3 +826,8 @@ button.home-card:active { background: var(--kb-surface-2); }
 .info-body { color: var(--kb-text-2); font-size: var(--kb-fs-s); line-height: 1.6; }
 .info-list { margin: 0; padding-left: 1.2em; display: flex; flex-direction: column; gap: 4px; }
 .comparison-range { margin: calc(-1 * var(--kb-space-1)) 0 var(--kb-space-2); }
+/* v1.4.0：未回収の立替の「返ってきた」 */
+.outstanding-row { display: flex; align-items: center; gap: var(--kb-space-2); padding-right: var(--kb-space-3); }
+.outstanding-row .list-row { flex: 1; min-width: 0; }
+.return-btn { flex: none; white-space: nowrap; }
+.return-btn { min-height: 40px; padding: 0 var(--kb-space-3); font-size: var(--kb-fs-s); }

@@ -9,7 +9,7 @@ import { KebabMenu } from "./KebabMenu";
 import { formatYen } from "./money";
 import { byOrder, changedOrders, moveInOrder } from "./orderUtils";
 import { OutstandingView } from "./OutstandingView";
-import { outstandingGroups, outstandingSummary } from "./reimburseLogic";
+import { outstandingGroups, outstandingSummary, returnEntryPrefill } from "./reimburseLogic";
 import { getReimburseSet } from "./reimburseStore";
 import { getAll, saveRecords } from "./storage";
 import { useToast } from "./Toast";
@@ -189,7 +189,7 @@ export function AssetsView({ tabBar, today, version, onOpenSettings, onEdit, onO
   if (page === "outstanding") {
     return (
       <div className="app">
-        <OutstandingView version={version} onBack={() => setMode({ page: "list" })} onOpen={onEdit} />
+        <OutstandingView version={version} onBack={() => setMode({ page: "list" })} onOpen={onEdit} onReturn={(item) => onOpenEntry({ kind: "new", date: today, type: "income", prefill: returnEntryPrefill(item) })} />
         {overlay}
         {toast}
       </div>

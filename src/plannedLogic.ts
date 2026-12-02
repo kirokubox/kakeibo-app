@@ -31,6 +31,12 @@ export interface PlannedStatus {
 }
 
 /** 一覧の並び：月の順、同じ月は作った順 */
+/** 一覧に出す予定出費（v1.4.0）：済みのものは、その月が終わったら出さない（データは消さない。明細は残る） */
+export function visiblePlanned<T extends PlannedExpense>(list: readonly T[], today: string): T[] {
+  const month = today.slice(0, 7);
+  return list.filter((p) => !isPlannedDone(p) || p.month >= month);
+}
+
 export function sortPlanned<T extends PlannedExpense>(list: readonly T[]): T[] {
   return [...list].sort((a, b) => a.month.localeCompare(b.month) || a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id));
 }
