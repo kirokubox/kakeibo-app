@@ -29,7 +29,7 @@ const NEW_RESERVE = "__new__";
 /** 予定出費の一覧の上の説明 */
 export const PLANNED_INTRO = "先の月に出ていくと分かっている出費。「取っておく」で、今のうちから使える額から外しておけます";
 
-type Sheet = { kind: "assign"; planned: PlannedExpense; reserve: Reserve } | { kind: "menu"; planned: PlannedExpense } | { kind: "edit"; planned: PlannedExpense | null } | { kind: "done"; planned: PlannedExpense } | { kind: "delete"; planned: PlannedExpense } | null;
+type Sheet = { kind: "assign"; planned: PlannedExpense; reserve: Reserve; created?: boolean } | { kind: "menu"; planned: PlannedExpense } | { kind: "edit"; planned: PlannedExpense | null } | { kind: "done"; planned: PlannedExpense } | { kind: "delete"; planned: PlannedExpense } | null;
 
 /** 見通しタブの「予定出費」：一覧・追加・直す・済みにする・削除 */
 export function PlannedView({ bundle, today, usable, onChanged, showToast, onPay }: Props) {
@@ -123,6 +123,7 @@ export function PlannedView({ bundle, today, usable, onChanged, showToast, onPay
       {sheet?.kind === "assign" && (
         <ReserveMoveSheet
           kind="assign"
+          created={sheet.created ? { name: sheet.reserve.name, amount: sheet.planned.amount } : undefined}
           balance={balanceOf(sheet.reserve.id, bundle.reserveMoves)}
           usable={usable}
           onSave={async (amount) => {
@@ -142,7 +143,7 @@ export function PlannedView({ bundle, today, usable, onChanged, showToast, onPay
           onDone={(created) => {
             onChanged();
             // 取り置きも一緒に作ったら、そのまま「入れる」を開く（「この予定のために取っておく」と同じ流れ）
-            setSheet(created ? { kind: "assign", planned: created.planned, reserve: created.reserve } : null);
+            setSheet(created ? { kind: "assign", planned: created.planned, reserve: created.reserve, created: true } : null);
           }}
           onClose={() => setSheet(null)}
         />
@@ -281,7 +282,7 @@ function PlannedEditor({
         const plan = planSetAside({ ...next, reserveId: undefined }, bundle.reserves, newBase());
         if (plan.kind === "create") {
           await saveStores({ reserves: [plan.reserve], plannedExpenses: [plan.planned] });
-          showToast(`${planned ? "予定出費を更新" : "予定出費を追加"}して、取り置き「${plan.reserve.name}」を作りました`);
+          // 通知は出さない（続けて開くシートの見出しと説明に同じことが出る。通知が金額の欄に重なったため。v1.4.2）
           onDone({ planned: plan.planned, reserve: plan.reserve });
           return;
         }

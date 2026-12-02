@@ -259,11 +259,14 @@ interface MoveProps {
   usable: number | null;
   onSave: (amount: number) => Promise<void>;
   onClose: () => void;
+  /** 予定出費と一緒に取り置きを作った直後に開くとき（v1.4.2）：取り置きの名前・最初に入れておく額。
+   *  このときはテンキーを自動で開かない（保存した直後に「金額」のテンキーだけが見え、予定出費の入力が残ったように見えたため） */
+  created?: { name: string; amount: number };
 }
 
 /** 入れる・戻すの金額を入れるシート（予定出費の「この予定のために取っておく」からも使う） */
-export function ReserveMoveSheet({ kind, balance, usable, onSave, onClose }: MoveProps) {
-  const [amount, setAmount] = useState<number | null>(null);
+export function ReserveMoveSheet({ kind, balance, usable, onSave, onClose, created }: MoveProps) {
+  const [amount, setAmount] = useState<number | null>(created ? created.amount : null);
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState("");
   const error = kind === "assign" ? validateAssign(amount) : validateRelease(amount, balance);
@@ -282,9 +285,13 @@ export function ReserveMoveSheet({ kind, balance, usable, onSave, onClose }: Mov
   };
 
   return (
-    <BottomSheet title={kind === "assign" ? "取り置きに入れる" : "使える額に戻す"} onClose={onClose}>
-      <p className="sheet-message">{kind === "assign" ? "使える額から、この金額を外します。" : `戻せるのは残高の${formatYen(balance)}までです。`}</p>
-      <YenInput value={amount} onChange={setAmount} autoFocus ariaLabel="金額" />
+    <BottomSheet title={created ? `取り置き「${created.name}」に入れる` : kind === "assign" ? "取り置きに入れる" : "使える額に戻す"} onClose={onClose}>
+      <p className="sheet-message">
+        {created
+          ? "予定出費と一緒に取り置きを作りました。今いくら入れますか（あとで入れてもかまいません）。入れた額は使える額から外れます。"
+          : kind === "assign" ? "使える額から、この金額を外します。" : `戻せるのは残高の${formatYen(balance)}までです。`}
+      </p>
+      <YenInput value={amount} onChange={setAmount} autoFocus={!created} ariaLabel="金額" />
       {kind === "release" && (
         <div className="sheet-inline">
           <button type="button" className="secondary-btn" onClick={() => setAmount(balance)}>
@@ -304,7 +311,7 @@ export function ReserveMoveSheet({ kind, balance, usable, onSave, onClose }: Mov
       ) : null}
       <div className="sheet-actions">
         <button type="button" className="secondary-btn" onClick={onClose}>
-          やめる
+          {created ? "あとで入れる" : "やめる"}
         </button>
         <button type="button" className="primary-btn" disabled={busy || error !== null} onClick={() => void save()}>
           {kind === "assign" ? "入れる" : "戻す"}
