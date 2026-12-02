@@ -20,6 +20,7 @@ import {
   assetTrend,
   categoryBreakdown,
   comparableBreakdown,
+  comparisonRangeLabel,
   categoryDifference,
   categoryTransactions,
   categoryTrend,
@@ -30,6 +31,7 @@ import {
   periodAround,
   paydayUsableTrend,
   pieSlices,
+  previousComparisonRange,
   shiftSummaryPeriod,
   savingsRate,
   summaryRange,
@@ -106,11 +108,15 @@ export function SummaryView({ tabBar, today, weekStart, settings, version, onOpe
   const breakdown = useMemo(() => (txs && categories ? categoryBreakdown(txs, categories, kind, range, applied) : null), [txs, categories, kind, range.start, range.end, applied]); // eslint-disable-line react-hooks/exhaustive-deps
   const comparisons = useMemo(() => {
     if (!txs || !categories || (period.kind !== "month" && period.kind !== "year")) return null;
-    // 比べる期間に記録が無いときは null（差を出さない）
-    const previous = comparableBreakdown(txs, categories, kind, summaryRange(shiftSummaryPeriod(period, -1), weekStart), applied);
-    const lastYear = period.kind === "month" ? comparableBreakdown(txs, categories, kind, summaryRange(shiftSummaryPeriod(period, -12), weekStart), applied) : null;
-    return previous || lastYear ? { previous, lastYear } : null;
-  }, [txs, categories, kind, period, weekStart, applied]);
+    // v1.3.0：今日を含む月・年は、前の期間を同じ日まで切って比べる（範囲の計算は summaryLogic）。前年同月差はなくした。
+    // 比べる期間（切ったあとの範囲）に記録が無いときは null（差を出さない）
+    const target = previousComparisonRange(period, today, weekStart);
+    if (!target) return null;
+    const previous = comparableBreakdown(txs, categories, kind, target.range, applied);
+    return previous ? { previous, range: target.range, sameDay: target.sameDay } : null;
+  }, [txs, categories, kind, period, weekStart, applied, today]);
+  // 比べている範囲の一言（今の期間を見ているときだけ。分類の一覧の見出しの下と、分類を押した先に1回だけ）
+  const comparisonNote = comparisons?.sameDay && (period.kind === "month" || period.kind === "year") ? comparisonRangeLabel(period.kind, comparisons.range) : null;
   const tags = useMemo(() => (txs ? tagBreakdown(txs, range) : null), [txs, range.start, range.end]); // eslint-disable-line react-hooks/exhaustive-deps
   const tagMonths = useMemo(() => (txs ? tagTrend(txs, endMonth) : []), [txs, endMonth]);
   const weekBars = useMemo(() => (txs && data ? weekBudgetBars(data.budgetSnapshots, txs, today, spend, 12, weekStart) : []), [txs, data, today, spend, weekStart]);
@@ -279,8 +285,8 @@ export function SummaryView({ tabBar, today, weekStart, settings, version, onOpe
           {comparisons && (
             <section className="card summary-section" aria-label="分類の前の期間との比較">
               <h2>前の期間との比較</h2>
-              {comparisons.previous && <p>前{period.kind === "month" ? "月" : "年"}との差：{formatYen(categoryDifference(sum, categoryAmount(comparisons.previous.rows, step.id)))}</p>}
-              {comparisons.lastYear && <p>前年同月との差：{formatYen(categoryDifference(sum, categoryAmount(comparisons.lastYear.rows, step.id)))}</p>}
+              <p>前{period.kind === "month" ? "月" : "年"}との差：{formatYen(categoryDifference(sum, categoryAmount(comparisons.previous.rows, step.id)))}</p>
+              {comparisonNote && <p className="muted small comparison-range">{comparisonNote}</p>}
             </section>
           )}
           {kids.length > 0 && (
@@ -369,6 +375,7 @@ export function SummaryView({ tabBar, today, weekStart, settings, version, onOpe
         {visible("category") && breakdown && categories && (
           <section className="card summary-section" aria-label="分類別">
             <h2>分類別</h2>
+            {comparisonNote && breakdown.rows.length > 0 && <p className="muted small comparison-range">{comparisonNote}</p>}
             <div className="segmented" role="group" aria-label="支出か収入か">
               {(["expense", "income"] as const).map((k) => (
                 <button key={k} type="button" className={`seg${kind === k ? " on" : ""}`} aria-pressed={kind === k} onClick={() => setKind(k)}>
@@ -559,11 +566,9 @@ function categoryAmount(rows: readonly CategoryRow[], id: Id | null): number {
   return rows.flatMap((r) => r.children ?? []).find((r) => r.id === id)?.amount ?? 0;
 }
 
-function CategoryList({ rows, onPick, comparisons, periodKind }: { rows: readonly CategoryRow[]; onPick: (r: CategoryRow) => void; comparisons?: { previous: CategoryBreakdown | null; lastYear: CategoryBreakdown | null } | null; periodKind?: SummaryPeriodKind }) {
-  const differences = (r: CategoryRow) => [
-    comparisons?.previous ? `前${periodKind === "month" ? "月" : "年"}差 ${formatYen(categoryDifference(r.amount, categoryAmount(comparisons.previous.rows, r.id)))}` : null,
-    comparisons?.lastYear ? `前年同月差 ${formatYen(categoryDifference(r.amount, categoryAmount(comparisons.lastYear.rows, r.id)))}` : null,
-  ].filter((x): x is string => x !== null).join("・");
+function CategoryList({ rows, onPick, comparisons, periodKind }: { rows: readonly CategoryRow[]; onPick: (r: CategoryRow) => void; comparisons?: { previous: CategoryBreakdown } | null; periodKind?: SummaryPeriodKind }) {
+  // 差は「前月差（前年差）」の1つだけ（v1.3.0で前年同月差をなくした）
+  const differences = (r: CategoryRow) => comparisons ? `前${periodKind === "month" ? "月" : "年"}差 ${formatYen(categoryDifference(r.amount, categoryAmount(comparisons.previous.rows, r.id)))}` : "";
   return (
     <ul className="list cat-list">
       {rows.map((r) => (

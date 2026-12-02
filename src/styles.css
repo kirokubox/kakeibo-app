@@ -825,3 +825,4 @@ button.home-card:active { background: var(--kb-surface-2); }
 .info-mark { display: inline-flex; align-items: center; justify-content: center; width: 16px; height: 16px; border: 1px solid currentColor; border-radius: 50%; font-size: 0.6875rem; font-weight: 700; font-style: italic; line-height: 1; }
 .info-body { color: var(--kb-text-2); font-size: var(--kb-fs-s); line-height: 1.6; }
 .info-list { margin: 0; padding-left: 1.2em; display: flex; flex-direction: column; gap: 4px; }
+.comparison-range { margin: calc(-1 * var(--kb-space-1)) 0 var(--kb-space-2); }

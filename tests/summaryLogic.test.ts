@@ -6,6 +6,7 @@ import {
   categoryBreakdown,
   categoryDifference,
   comparableBreakdown,
+  comparisonRangeLabel,
   hasKindRecords,
   categoryColors,
   categoryTransactions,
@@ -14,6 +15,7 @@ import {
   lastMonths,
   monthBudgetBars,
   periodAround,
+  previousComparisonRange,
   paydayUsableTrend,
   pieSlices,
   shiftSummaryPeriod,
@@ -321,4 +323,49 @@ test("比べる期間に記録が無いときは差を出さない（その分�
   // 消した明細は数えない
   assert.equal(hasKindRecords([{ ...txs[1], deletedAt: T0 }], "expense", SEP), false);
   assert.equal(hasKindRecords(txs, "expense", OCT), true);
+});
+
+// ---- v1.3.0：前の期間との差を「同じ日まで」で比べる ----
+
+test("今月を見ているとき、前月は同じ日まで（12/2なら11/1〜11/2）", () => {
+  const r = previousComparisonRange(periodAround("month", "2026-12-02"), "2026-12-02");
+  assert.deepEqual(r, { range: { start: "2026-11-01", end: "2026-11-02" }, sameDay: true });
+  assert.equal(comparisonRangeLabel("month", r!.range), "前月：11/1〜11/2（今月と同じ日まで）");
+});
+
+test("前月に同じ日が無いときは前月の末日まで（3/31・5/31・うるう年の2月）", () => {
+  assert.deepEqual(previousComparisonRange(periodAround("month", "2026-03-31"), "2026-03-31")?.range, { start: "2026-02-01", end: "2026-02-28" });
+  assert.deepEqual(previousComparisonRange(periodAround("month", "2028-03-31"), "2028-03-31")?.range, { start: "2028-02-01", end: "2028-02-29" });
+  assert.deepEqual(previousComparisonRange(periodAround("month", "2026-05-31"), "2026-05-31")?.range, { start: "2026-04-01", end: "2026-04-30" });
+  // 1月は前の年の12月と比べる
+  assert.deepEqual(previousComparisonRange(periodAround("month", "2027-01-15"), "2027-01-15")?.range, { start: "2026-12-01", end: "2026-12-15" });
+});
+
+test("今年を見ているとき、去年は1/1〜同じ日まで。去年に2/29が無ければ2/28まで", () => {
+  const r = previousComparisonRange(periodAround("year", "2026-12-02"), "2026-12-02");
+  assert.deepEqual(r, { range: { start: "2025-01-01", end: "2025-12-02" }, sameDay: true });
+  assert.equal(comparisonRangeLabel("year", r!.range), "前年：2025年1/1〜12/2（今年と同じ日まで）");
+  assert.deepEqual(previousComparisonRange(periodAround("year", "2028-02-29"), "2028-02-29")?.range, { start: "2027-01-01", end: "2027-02-28" });
+  // うるう年の翌年の2/28に見たら、うるう年の2/28まで（2/29は入れない）
+  assert.deepEqual(previousComparisonRange(periodAround("year", "2029-02-28"), "2029-02-28")?.range, { start: "2028-01-01", end: "2028-02-28" });
+});
+
+test("今日を含まない期間（過去の月・年）は、前の期間をまるごと比べる", () => {
+  assert.deepEqual(previousComparisonRange(periodAround("month", "2026-11-10"), "2026-12-02"), { range: { start: "2026-10-01", end: "2026-10-31" }, sameDay: false });
+  assert.deepEqual(previousComparisonRange(periodAround("year", "2025-06-01"), "2026-12-02"), { range: { start: "2024-01-01", end: "2024-12-31" }, sameDay: false });
+});
+
+test("週・任意の期間は差を出さない（null）", () => {
+  assert.equal(previousComparisonRange(periodAround("week", "2026-12-02"), "2026-12-02"), null);
+  assert.equal(previousComparisonRange({ kind: "custom", anchor: "", customStart: "2026-11-01", customEnd: "2026-12-02" }, "2026-12-02"), null);
+});
+
+test("同じ日までに切った範囲に記録が無ければ差を出さない（comparableBreakdown が null）", () => {
+  const cats = [category("food")];
+  const rows = [tx("late", { date: "2026-11-20", amount: 3000, categoryId: "food" })];
+  const r = previousComparisonRange(periodAround("month", "2026-12-02"), "2026-12-02")!;
+  assert.equal(comparableBreakdown(rows, cats, "expense", r.range), null);
+  // 12月が終わってから12月を見ると、11月まるごとと比べるので差が出る
+  const whole = previousComparisonRange(periodAround("month", "2026-12-15"), "2027-01-05")!;
+  assert.notEqual(comparableBreakdown(rows, cats, "expense", whole.range), null);
 });

@@ -43,6 +43,31 @@ export function shiftSummaryPeriod(p: SummaryPeriod, n: number): SummaryPeriod {
   return { ...p, customStart: addDays(r.start, days * n), customEnd: addDays(r.end, days * n) };
 }
 
+/** 前の期間と比べるときの、比べる側の範囲（v1.3.0）。月・年だけ（週・任意は差を出さないので null）。
+ *  今日を含む期間を見ているときは、前の期間を「同じ日まで」で切る（キロクカレンダーの「今期と同じ経過時間まで」と同じ考え方）：
+ *  - 月：今月が 12/1〜12/2 なら前月は 11/1〜11/2。前月に同じ日が無ければ前月の末日まで（3/31に見たら2月は2/28か2/29まで）
+ *  - 年：今年が 1/1〜12/2 なら去年も 1/1〜12/2。去年に2/29が無ければ2/28まで
+ *  今日を含まない期間（過去の月・年）は、前の期間をまるごと比べる */
+export function previousComparisonRange(p: SummaryPeriod, today: string, weekStart: WeekStart = "monday"): { range: DateRange; sameDay: boolean } | null {
+  if (p.kind !== "month" && p.kind !== "year") return null;
+  const prev = summaryRange(shiftSummaryPeriod(p, -1), weekStart);
+  if (!inRange(today, summaryRange(p, weekStart))) return { range: prev, sameDay: false };
+  const prevLast = prev.end;
+  const sameDate = p.kind === "month" ? `${prev.start.slice(0, 8)}${today.slice(8, 10)}` : `${prev.start.slice(0, 5)}${today.slice(5, 10)}`;
+  // 前の期間に同じ日が無いとき（31日・2/29）は、その月の末日に寄せる
+  const monthEnd = monthRange(sameDate.slice(0, 7)).end;
+  const end = sameDate > monthEnd ? monthEnd : sameDate;
+  return { range: { start: prev.start, end: end > prevLast ? prevLast : end }, sameDay: true };
+}
+
+/** 比べている範囲の一言（例：前月：11/1〜11/2（今月と同じ日まで）／前年：2025年1/1〜12/2（今年と同じ日まで）） */
+export function comparisonRangeLabel(kind: "month" | "year", range: DateRange): string {
+  const md = (date: string) => `${Number(date.slice(5, 7))}/${Number(date.slice(8, 10))}`;
+  return kind === "month"
+    ? `前月：${md(range.start)}〜${md(range.end)}（今月と同じ日まで）`
+    : `前年：${Number(range.start.slice(0, 4))}年${md(range.start)}〜${md(range.end)}（今年と同じ日まで）`;
+}
+
 /** 期間の種類を切り替えるときの基準の日：今の期間に今日が入っていれば今日、なければ今の期間の初め */
 export function switchDay(p: SummaryPeriod, today: string, weekStart: WeekStart = "monday"): string {
   const r = summaryRange(p, weekStart);
