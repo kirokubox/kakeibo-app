@@ -831,3 +831,6 @@ button.home-card:active { background: var(--kb-surface-2); }
 .outstanding-row .list-row { flex: 1; min-width: 0; }
 .return-btn { flex: none; white-space: nowrap; }
 .return-btn { min-height: 40px; padding: 0 var(--kb-space-3); font-size: var(--kb-fs-s); }
+/* v1.4.1：お知らせの右のボタンを縦に折り返さない（スマホで「戻す・延ばす」が4行に割れた。本人のスクショ 2026-12-02） */
+.payroll-note > span { flex: 1; min-width: 0; }
+.payroll-note .text-btn { flex: none; white-space: nowrap; padding: 0 var(--kb-space-2); }
