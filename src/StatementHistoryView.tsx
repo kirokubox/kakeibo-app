@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { ConfirmSheet } from "./BottomSheet";
-import { formatMonthDayWeekday } from "./dateUtils";
+import { formatDateJa } from "./dateUtils";
 import { Icon } from "./Icon";
 import { formatYen } from "./money";
 import { planUndo, statementHistory, statementItems } from "./reconcileLogic";
@@ -75,7 +75,7 @@ export function StatementHistoryView({ card, accounts, version, showToast, onBac
         <button type="button" className="icon-btn" aria-label="戻る" onClick={() => (open ? setOpenId(null) : onBack())}>
           <Icon name="chevron-left" size={22} />
         </button>
-        <h1 className="topbar-title">{open ? `${open.paymentDate} の照合` : `${card.name}の照合の履歴`}</h1>
+        <h1 className="topbar-title">{open ? `${formatDateJa(open.paymentDate)} の照合` : `${card.name}の照合の履歴`}</h1>
       </header>
       <main className="content">
         {loadError && (
@@ -95,7 +95,7 @@ export function StatementHistoryView({ card, accounts, version, showToast, onBac
                 <li key={s.id}>
                   <button type="button" className="list-row" onClick={() => setOpenId(s.id)}>
                     <span className="list-main">
-                      <span className="list-name">{s.paymentDate}</span>
+                      <span className="list-name">{formatDateJa(s.paymentDate)}</span>
                       <span className="list-sub">
                         明細 {(txs ? statementItems(s.id, txs) : []).length}件・差額 {s.diff === 0 ? "なし" : `${s.diff > 0 ? "＋" : "−"}${formatYen(Math.abs(s.diff))}`}
                       </span>
@@ -114,7 +114,7 @@ export function StatementHistoryView({ card, accounts, version, showToast, onBac
               <p className="summary-label">請求額</p>
               <p className="summary-main">{formatYen(open.actualAmount)}</p>
               <p className="list-sub">
-                請求の日付 {open.paymentDate}（{formatMonthDayWeekday(open.paymentDate)}）・差額 {open.diff === 0 ? "なし" : `${open.diff > 0 ? "＋" : "−"}${formatYen(Math.abs(open.diff))}`}
+                請求の日付 {formatDateJa(open.paymentDate)}・差額 {open.diff === 0 ? "なし" : `${open.diff > 0 ? "＋" : "−"}${formatYen(Math.abs(open.diff))}`}
               </p>
             </section>
             <section className="card list-card">
@@ -142,7 +142,7 @@ export function StatementHistoryView({ card, accounts, version, showToast, onBac
       {undoing && open && (
         <ConfirmSheet
           title="照合を取り消す"
-          message={`${open.paymentDate} の照合（請求額 ${formatYen(open.actualAmount)}）を取り消して、明細${items.length}件を照合していない状態に戻します。引き落としの振替は残します。`}
+          message={`${formatDateJa(open.paymentDate)} の照合（請求額 ${formatYen(open.actualAmount)}）を取り消して、明細${items.length}件を照合していない状態に戻します。引き落としの振替は残します。`}
           confirmLabel="取り消す"
           danger
           busy={busy}

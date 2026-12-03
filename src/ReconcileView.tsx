@@ -16,7 +16,7 @@ import {
   splitLeftoverTxs,
 } from "./csvImport";
 import type { ColumnMap, CsvRow, MatchResult } from "./csvImport";
-import { formatMonthDayWeekday, isLocalDate } from "./dateUtils";
+import { formatDateJa, formatMonthDayWeekday, isLocalDate } from "./dateUtils";
 import type { EntryMode } from "./EntryView";
 import { Icon } from "./Icon";
 import { formatYen } from "./money";
@@ -405,7 +405,7 @@ export function ReconcileView({ card, accounts, today, version, showToast, onBac
       {confirming && requested !== null && (
         <BottomSheet title="照合を確定する" onClose={() => !busy && setConfirming(false)}>
           <p className="sheet-message">
-            請求額 {formatYen(requested)}、明細 {checkedTxs.length}件（請求の日付 {paymentDate}）を照合済みにします。
+            請求額 {formatYen(requested)}、明細 {checkedTxs.length}件（請求の日付 {formatDateJa(paymentDate)}）を照合済みにします。
             {adjustDiff && diff !== 0 && diff !== null ? ` 差額 ${signed(diff)} は残高修正として記録します。` : ""}
           </p>
           {existingTransfer && (
@@ -416,7 +416,7 @@ export function ReconcileView({ card, accounts, today, version, showToast, onBac
           {payAcc ? (
             <label className="check">
               <input type="checkbox" checked={createDebit} onChange={(e) => setDebitChoice(e.target.checked)} />
-              引き落としの振替を作る（{payAcc.name} → {card.name}、{paymentDate}、{formatYen(requested)}）
+              引き落としの振替を作る（{payAcc.name} → {card.name}、{formatDateJa(paymentDate)}、{formatYen(requested)}）
             </label>
           ) : (
             <p className="field-hint">引き落とし口座が見つからないため、振替は作れません。</p>

@@ -14,6 +14,8 @@ import { BottomSheet, ChoiceSheet, ConfirmSheet } from "./BottomSheet";
 import { Icon } from "./Icon";
 import { KebabMenu } from "./KebabMenu";
 import { formatYen } from "./money";
+import { NumberSheet } from "./NumberSheet";
+import { validatePayday } from "./settingsLogic";
 import { getAllData, newBase, saveRecord, softDelete } from "./storage";
 import type { Account, AccountGroup, HolidayShift } from "./types";
 import { YenInput } from "./YenInput";
@@ -50,7 +52,7 @@ export function AccountEditor({ account, accounts, balance, onBack, onDone }: Pr
 
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
-  const [sheet, setSheet] = useState<null | "pay" | "hideConfirm" | "delete" | { blocked: string }>(null);
+  const [sheet, setSheet] = useState<null | "pay" | "day" | "hideConfirm" | "delete" | { blocked: string }>(null);
 
   const isCard = group === "card";
   const banks = accounts.filter((a) => a.deletedAt === null && a.group === "bank" && a.id !== account?.id);
@@ -217,22 +219,10 @@ export function AccountEditor({ account, accounts, balance, onBack, onDone }: Pr
                 <label className="field-label" htmlFor="acc-day">
                   引き落とし日
                 </label>
-                <div className="yen-input">
-                  <span className="unit">毎月</span>
-                  <input
-                    id="acc-day"
-                    className="text-input yen-field day-field"
-                    type="text"
-                    inputMode="numeric"
-                    autoComplete="off"
-                    value={day === null ? "" : String(day)}
-                    onChange={(e) => {
-                      const digits = e.target.value.replace(/[^0-9]/g, "").slice(0, 2);
-                      setDay(digits === "" ? null : Number(digits));
-                    }}
-                  />
-                  <span className="unit">日</span>
-                </div>
+                <button type="button" id="acc-day" className="select-btn" onClick={() => setSheet("day")}>
+                  <span>{day === null ? "選んでください" : `毎月${day}日`}</span>
+                  <Icon name="chevron-right" size={18} />
+                </button>
                 <p className="field-hint">その月にない日（31日など）は月末になります</p>
               </div>
 
@@ -281,6 +271,9 @@ export function AccountEditor({ account, accounts, balance, onBack, onDone }: Pr
         </div>
       </main>
 
+      {sheet === "day" && (
+        <NumberSheet title="引き落とし日" description="1〜31日。その月にない日は月末になります" kind="days" value={day ?? -1} validate={(n) => validatePayday(n, "引き落とし日")} onSave={(n) => setDay(n)} onClose={() => setSheet(null)} />
+      )}
       {sheet === "pay" && (
         <ChoiceSheet
           title="引き落とし口座"
