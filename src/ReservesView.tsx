@@ -116,7 +116,6 @@ export function ReservesView({ bundle, today, usable, manualBudget, initialOpenI
             </section>
           </>
         )}
-        <div className="fab-space" aria-hidden="true" />
       </main>
       {adding && (
         <ReserveEditor

@@ -304,7 +304,8 @@ button.setting-row:active { background: var(--kb-surface-2); }
 }
 .sheet-with-footer { display: flex; flex-direction: column; overflow: hidden; padding-bottom: 0; }
 .sheet-body { overflow-y: auto; flex: 1; min-height: 0; }
-.sheet-footer { flex: none; border-top: 1px solid var(--kb-line); padding-bottom: calc(var(--kb-space-4) + env(safe-area-inset-bottom)); }
+.sheet-footer { flex: none; margin: 0 calc(-1 * var(--kb-space-4)); display: flex; border-top: 1px solid var(--kb-line); padding: var(--kb-space-3) var(--kb-space-4) calc(var(--kb-space-3) + env(safe-area-inset-bottom)); background: var(--kb-surface); }
+.sheet-footer .save-btn { flex: 1; min-height: 48px; }
 @keyframes sheet-in { from { opacity: 0; transform: translateY(24px); } }
 .sheet-head h2 { margin: 0 0 var(--kb-space-3); font-size: var(--kb-fs-l); }
 .sheet-message { margin: 0 0 var(--kb-space-4); line-height: 1.6; font-size: var(--kb-fs-m); white-space: pre-line; }

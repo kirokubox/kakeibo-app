@@ -203,7 +203,6 @@ export function AccountDetailView({ account, accounts, balance, today, version, 
             </button>
           </div>
         )}
-        <div className="fab-space" aria-hidden="true" />
       </main>
       {adjust && (
         <AdjustSheet

@@ -181,10 +181,7 @@ function FilterSheet({ filter, accounts, categories, onApply, onClose }: FilterS
       .map((p) => ({ parent: p, children: cats.filter((c) => c.parentId === p.id).sort((a, b) => a.order - b.order) }));
   return (
     <>
-    <BottomSheet title="絞り込み" onClose={close} footer={<div className="sheet-actions">
-      <button type="button" className="secondary-btn" onClick={() => setDraft({ ...emptyFilter(), text: filter.text })}>絞り込みを全部外す</button>
-      <button type="button" className="primary-btn" onClick={() => { onApply(draft); onClose(); }}>結果を見る</button>
-    </div>}>
+    <BottomSheet title="絞り込み" onClose={close} footer={<button type="button" className="primary-btn save-btn" onClick={() => { onApply(draft); onClose(); }}>結果を見る</button>}>
       <div className="filter-sheet">
         <div className="field">
           <span className="field-label">期間</span>
@@ -267,6 +264,7 @@ function FilterSheet({ filter, accounts, categories, onApply, onClose }: FilterS
             ))}
           </div>
         ))}
+        <button type="button" className="text-btn" onClick={() => setDraft({ ...emptyFilter(), text: filter.text })}>絞り込みを全部外す</button>
       </div>
     </BottomSheet>
     {confirmClose && <ConfirmSheet title="絞り込みをやめますか" message="選んだ条件は適用されません。" confirmLabel="やめる" cancelLabel="戻る" onConfirm={onClose} onClose={() => setConfirmClose(false)} />}

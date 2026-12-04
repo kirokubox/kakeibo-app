@@ -210,7 +210,6 @@ export function AssetsView({ tabBar, today, version, onOpenSettings, onEdit, onO
             <ul className="list">{hiddenAccounts.map(row)}</ul>
           </section>
           <p className="muted small">タップすると資産の明細が開きます。表示に戻すときは、右上の︙から編集します。非表示でも、残高は合計に入っています。</p>
-          <div className="fab-space" aria-hidden="true" />
         </main>
         {toast}
       </div>
@@ -302,7 +301,6 @@ export function AssetsView({ tabBar, today, version, onOpenSettings, onEdit, onO
             <Icon name="chevron-right" size={18} />
           </button>
         )}
-        <div className="fab-space" aria-hidden="true" />
       </main>
       {!reordering && tabBar}
       {overlay}

@@ -80,7 +80,6 @@ export function OutstandingView({ version, onBack, onOpen, onReturn }: { version
             <OutstandingList groups={groups} onPick={(item) => onOpen(item.tx)} onReturn={onReturn} />
           </>
         )}
-        <div className="fab-space" aria-hidden="true" />
       </main>
     </>
   );
