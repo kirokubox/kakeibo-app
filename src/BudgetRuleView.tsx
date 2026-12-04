@@ -185,9 +185,9 @@ export function BudgetRuleView({ settings, today, onSave, onBack, showToast }: P
             <section className="card">
               <h2>日の種類と額</h2>
               {types.map((t) => (
-                <div key={t.id} className="field day-type-field">
-                  <input className="text-input" aria-label="日の種類の名前" maxLength={8} value={t.name} onChange={(e) => setType(t.id, { name: e.target.value })} />
-                  <YenInput value={t.amount} onChange={(v) => setType(t.id, { amount: v ?? 0 })} ariaLabel={`${t.name}の額`} />
+                <div key={t.id} className="pair-row day-type-field">
+                  <div className="field pair-grow"><span className="field-label">名前</span><input className="text-input" aria-label="日の種類の名前" maxLength={8} value={t.name} onChange={(e) => setType(t.id, { name: e.target.value })} /></div>
+                  <div className="field pair-amount"><span className="field-label">額</span><YenInput value={t.amount} onChange={(v) => setType(t.id, { amount: v ?? 0 })} ariaLabel={`${t.name}の額`} /></div>
                 </div>
               ))}
               <p className="field-hint">額は1日あたりです。0円の種類があってもかまいません。</p>

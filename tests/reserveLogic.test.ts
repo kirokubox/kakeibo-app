@@ -15,6 +15,9 @@ import {
   spendByTx,
   splitReserves,
   targetNote,
+  targetParts,
+  needsAttention,
+  reservePickerGroups,
   totalReserveBalance,
   validateAssign,
   validateReserveDraft,
@@ -29,6 +32,26 @@ const move = (id: string, reserveId: string, kind: ReserveMove["kind"], amount: 
 });
 let seq = 0;
 const makeBase = () => ({ id: `n${++seq}`, createdAt: T1, updatedAt: T1, deletedAt: null });
+
+test("0円の取り置きは使う月だけ注意し、目標の重複表示を避ける", () => {
+  const r = reserve("r1", { targetAmount: 3000, targetMonth: "2026-12" });
+  assert.deepEqual(targetParts(r, 0), { label: "目標", target: 3000, left: null });
+  assert.equal(needsAttention(r, 0, "2026-12-04"), true);
+  assert.equal(needsAttention(r, 0, "2027-01-01"), false);
+  assert.equal(needsAttention(reserve("r2", { targetMonth: "2027-01" }), 0, "2026-12-04"), false);
+  assert.equal(needsAttention(reserve("r3", { targetMonth: "2026-12", closedAt: T1 }), 0, "2026-12-04"), false);
+  assert.equal(needsAttention(reserve("r4", { targetMonth: "2026-12", repeat: true }), 0, "2026-12-04"), true);
+  assert.equal(targetParts(reserve("r5", { targetAmount: 3000, closedAt: T1 }), 1000)?.left, null);
+});
+
+test("払う取り置きは残高ありを先にし、選択中と編集中は残す", () => {
+  const reserves = [reserve("empty"), reserve("full"), reserve("selected")];
+  const moves = [move("m1", "full", "assign", 500), move("m2", "selected", "assign", 200), move("m3", "selected", "spend", 200, "2026-12-01", "tx1")];
+  const groups = reservePickerGroups(reserves, moves, "empty");
+  assert.deepEqual(groups.available.map((r) => r.id), ["empty", "full"]);
+  assert.deepEqual(groups.empty.map((r) => r.id), ["selected"]);
+  assert.deepEqual(reservePickerGroups(reserves, moves, null, "tx1").available.map((r) => r.id), ["full", "selected"]);
+});
 
 test("取り置きの残高 = 入れた − 戻した − 使った(削除済みは除く)", () => {
   const moves = [

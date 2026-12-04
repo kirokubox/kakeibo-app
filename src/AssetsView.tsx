@@ -6,7 +6,7 @@ import { GROUP_ORDER, cardNextNote, computeBalancesUntil, groupSections, planned
 import type { EntryMode } from "./EntryView";
 import { Icon } from "./Icon";
 import { KebabMenu } from "./KebabMenu";
-import { formatYen } from "./money";
+import { Yen } from "./Yen";
 import { byOrder, changedOrders, moveInOrder } from "./orderUtils";
 import { OutstandingView } from "./OutstandingView";
 import { outstandingGroups, outstandingSummary, returnEntryPrefill } from "./reimburseLogic";
@@ -36,7 +36,7 @@ type BackMode = { page: "list" } | { page: "hidden" } | { page: "detail"; id: Id
 type Mode = BackMode | { page: "edit"; account: Account | null; from: BackMode };
 
 function Amount({ value }: { value: number }) {
-  return <span className={value < 0 ? "neg" : undefined}>{formatYen(value)}</span>;
+  return <span className={value < 0 ? "neg" : undefined}><Yen value={value} /></span>;
 }
 
 /** 資産タブ：合計の帯、種類ごとの一覧、追加・編集・並べ替え・非表示 */
@@ -210,6 +210,7 @@ export function AssetsView({ tabBar, today, version, onOpenSettings, onEdit, onO
             <ul className="list">{hiddenAccounts.map(row)}</ul>
           </section>
           <p className="muted small">タップすると資産の明細が開きます。表示に戻すときは、右上の︙から編集します。非表示でも、残高は合計に入っています。</p>
+          <div className="fab-space" aria-hidden="true" />
         </main>
         {toast}
       </div>
@@ -260,11 +261,11 @@ export function AssetsView({ tabBar, today, version, onOpenSettings, onEdit, onO
             <dl className="summary-sub">
               <div>
                 <dt>資産</dt>
-                <dd>{formatYen(totals.assets)}</dd>
+                <dd><Yen value={totals.assets} /></dd>
               </div>
               <div>
                 <dt>負債</dt>
-                <dd className={totals.liabilities > 0 ? "neg" : undefined}>{formatYen(totals.liabilities)}</dd>
+                <dd className={totals.liabilities > 0 ? "neg" : undefined}><Yen value={totals.liabilities} /></dd>
               </div>
               <div>
                 <dt>合計</dt>
@@ -281,7 +282,7 @@ export function AssetsView({ tabBar, today, version, onOpenSettings, onEdit, onO
         {outstanding.count > 0 && (
           <button type="button" className="link-row outstanding-row" onClick={() => setMode({ page: "outstanding" })}>
             <span>
-              未回収の立替 {outstanding.count}件 <strong>{formatYen(outstanding.total)}</strong>
+              未回収の立替 <span className="nowrap">{outstanding.count}件</span> <strong><Yen value={outstanding.total} /></strong>
             </span>
             <Icon name="chevron-right" size={18} />
           </button>
@@ -301,6 +302,7 @@ export function AssetsView({ tabBar, today, version, onOpenSettings, onEdit, onO
             <Icon name="chevron-right" size={18} />
           </button>
         )}
+        <div className="fab-space" aria-hidden="true" />
       </main>
       {!reordering && tabBar}
       {overlay}

@@ -5,6 +5,8 @@ import { ConfirmSheet } from "./BottomSheet";
 import type { BudgetFigure } from "./budgetLogic";
 import { KebabMenu } from "./KebabMenu";
 import { formatYen } from "./money";
+import { Phrase } from "./Phrase";
+import { Yen } from "./Yen";
 import { periodLabel } from "./outlookLogic";
 import { OFF_TYPE_ID } from "./dayBudgetLogic";
 import { weekdayShort } from "./periodLogic";
@@ -140,7 +142,7 @@ function Remaining({ remaining, unit }: { remaining: number; unit: string }) {
     </span>
   ) : (
     <span className="home-big caution">
-      {unit}の予算を {formatYen(-remaining)} こえています
+      <Phrase text={`${unit}の予算を`} /> <Yen value={-remaining} /> <Phrase text="こえています" />
     </span>
   );
 }

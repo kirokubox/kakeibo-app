@@ -146,9 +146,8 @@ export function AccountDetailView({ account, accounts, balance, today, version, 
       </header>
       <main className="content">
         <section className="card summary account-head" aria-label="残高">
-          <p className="summary-label">{isCard ? "残高" : "今の残高"}</p>
-          <p className={`summary-main${balance < 0 ? " neg" : ""}`}>{formatYen(balance)}</p>
-          {isCard && <p className="account-unpaid">未払い {formatYen(unpaid)}</p>}
+          <p className="summary-label">{isCard ? "未払い" : "今の残高"}</p>
+          <p className={`summary-main${balance < 0 ? " neg" : ""}`}>{formatYen(isCard ? unpaid : balance)}</p>
           {plannedNote && <p className="list-sub">{plannedNote}</p>}
           {note && <p className="list-sub">{note}</p>}
           {check && (
@@ -204,6 +203,7 @@ export function AccountDetailView({ account, accounts, balance, today, version, 
             </button>
           </div>
         )}
+        <div className="fab-space" aria-hidden="true" />
       </main>
       {adjust && (
         <AdjustSheet

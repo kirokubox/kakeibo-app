@@ -317,7 +317,7 @@ export function PayrollEntryView({ payrollId, batchId, today, showToast, onClose
               やめる
             </button>
             <button type="button" className="primary-btn save-btn" disabled={saving} onClick={() => void save()}>
-              保存（手取り {formatYen(totals.takeHome)}）
+              保存
             </button>
           </footer>
         </>

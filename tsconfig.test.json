@@ -41,6 +41,7 @@
     "src/yutoriLogic.ts",
     "src/budgetLogic.ts",
     "src/outlookLogic.ts",
+    "src/outlookRows.ts",
     "src/dbMigration.ts",
     "src/searchLogic.ts",
     "src/summaryLogic.ts",

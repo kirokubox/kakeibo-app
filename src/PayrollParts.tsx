@@ -4,6 +4,7 @@ import { AccountPanel } from "./AccountPanel";
 import { CategoryPanel } from "./CategoryPanel";
 import { selectableAccounts, selectableCategoryGroups } from "./entryLogic";
 import { formatYen } from "./money";
+import { Yen } from "./Yen";
 import { PAYROLL_KIND_LABELS } from "./payrollLogic";
 import type { PayrollLineKind, PayrollTotals } from "./payrollLogic";
 import type { Account, Category, Id } from "./types";
@@ -95,8 +96,11 @@ export function PayrollLineRow({ kind, targetName, label, amount, leading, trail
 export function TakeHome({ totals }: { totals: PayrollTotals }) {
   return (
     <div className="take-home" aria-live="polite">
-      支給 計 {formatYen(totals.pay)} − 控除 計 {formatYen(totals.deduction)} − 天引き後払い 計 {formatYen(totals.settlement)} ＝ 手取り
-      <strong className={totals.takeHome < 0 ? "neg" : undefined}>{formatYen(totals.takeHome)}</strong>
+      <span className="calc-term">支給 計 <Yen value={totals.pay} /></span>{" "}
+      <span className="calc-term">− 控除 計 <Yen value={totals.deduction} /></span>{" "}
+      <span className="calc-term">− 天引き後払い 計 <Yen value={totals.settlement} /></span>{" "}
+      <span className="calc-term">＝ 手取り</span>
+      <strong className={totals.takeHome < 0 ? "neg" : undefined}><Yen value={totals.takeHome} /></strong>
     </div>
   );
 }

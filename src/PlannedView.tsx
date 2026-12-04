@@ -3,6 +3,7 @@ import { BottomSheet, ConfirmSheet } from "./BottomSheet";
 import type { BudgetBundle } from "./budgetStore";
 import { formatMonthJa, nowIso } from "./dateUtils";
 import { formatYen } from "./money";
+import { Yen } from "./Yen";
 import { shortDate } from "./periodLogic";
 import { doneCandidates, isPlannedDone, visiblePlanned, markPlannedDone, planSetAside, plannedStatuses, reopenPlanned, sortPlanned, validatePlannedDraft } from "./plannedLogic";
 import { ReserveMoveSheet } from "./ReserveDetailView";
@@ -64,16 +65,17 @@ export function PlannedView({ bundle, today, usable, onChanged, showToast, onPay
     const st = statuses.get(p.id);
     const sub: string[] = [formatMonthJa(p.month)];
     if (isPlannedDone(p)) sub.push("済み");
-    else if (p.reserveId && st) sub.push(`取り置き済み ${formatYen(st.covered)} ／ 足りない ${formatYen(st.shortfall)}`);
+    else if (p.reserveId && st) sub.push(`取り置き済み ${formatYen(st.covered)}`);
     return (
       <li key={p.id}>
         <button type="button" className={`list-row${isPlannedDone(p) ? " dim" : ""}`} onClick={() => setSheet({ kind: "menu", planned: p })}>
           <span className="list-main">
             <span className="list-name">{p.name}</span>
             <span className="list-sub">{sub.join("・")}</span>
+            {p.reserveId && st && st.shortfall > 0 && !isPlannedDone(p) && <span className="list-sub caution planned-shortfall">足りない <Yen value={st.shortfall} /></span>}
             {p.reserveId && <span className="list-sub">取り置き：{reserveName.get(p.reserveId) ?? "（なし）"}</span>}
           </span>
-          <span className="list-amount">{formatYen(p.amount)}</span>
+          <span className="list-amount"><Yen value={p.amount} /></span>
         </button>
       </li>
     );
@@ -123,6 +125,7 @@ export function PlannedView({ bundle, today, usable, onChanged, showToast, onPay
       {sheet?.kind === "assign" && (
         <ReserveMoveSheet
           kind="assign"
+          reserveName={sheet.reserve.name}
           created={sheet.created ? { name: sheet.reserve.name, amount: sheet.planned.amount } : undefined}
           balance={balanceOf(sheet.reserve.id, bundle.reserveMoves)}
           usable={usable}

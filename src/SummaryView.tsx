@@ -282,7 +282,7 @@ export function SummaryView({ tabBar, today, weekStart, settings, version, onOpe
               <p className={`band-value ${kind === "expense" ? "expense" : "income"}`}>{formatYen(sum)}</p>
             </div>
           </section>
-          {comparisons && (
+          {comparisons && categoryAmount(comparisons.previous.rows, step.id) !== 0 && (
             <section className="card summary-section" aria-label="分類の前の期間との比較">
               <h2>前の期間との比較</h2>
               <p>前{period.kind === "month" ? "月" : "年"}との差：{formatYen(categoryDifference(sum, categoryAmount(comparisons.previous.rows, step.id)))}</p>
@@ -568,7 +568,7 @@ function categoryAmount(rows: readonly CategoryRow[], id: Id | null): number {
 
 function CategoryList({ rows, onPick, comparisons, periodKind }: { rows: readonly CategoryRow[]; onPick: (r: CategoryRow) => void; comparisons?: { previous: CategoryBreakdown } | null; periodKind?: SummaryPeriodKind }) {
   // 差は「前月差（前年差）」の1つだけ（v1.3.0で前年同月差をなくした）
-  const differences = (r: CategoryRow) => comparisons ? `前${periodKind === "month" ? "月" : "年"}差 ${formatYen(categoryDifference(r.amount, categoryAmount(comparisons.previous.rows, r.id)))}` : "";
+  const differences = (r: CategoryRow) => comparisons && categoryAmount(comparisons.previous.rows, r.id) !== 0 ? `前${periodKind === "month" ? "月" : "年"}差 ${formatYen(categoryDifference(r.amount, categoryAmount(comparisons.previous.rows, r.id)))}` : "";
   return (
     <ul className="list cat-list">
       {rows.map((r) => (
@@ -580,7 +580,7 @@ function CategoryList({ rows, onPick, comparisons, periodKind }: { rows: readonl
             </span>
             <span className="cat-ratio">{percent(r.ratio)}</span>
             <span className="list-amount">{formatYen(r.amount)}</span>
-            {comparisons && <span className="list-sub cat-comparison">{differences(r)}</span>}
+            {differences(r) && <span className="list-sub cat-comparison">{differences(r)}</span>}
             <Icon name="chevron-right" size={16} />
           </button>
         </li>

@@ -12,7 +12,8 @@
 
 * { box-sizing: border-box; }
 html, body, #root { height: 100%; margin: 0; }
-body { background: var(--kb-bg); -webkit-tap-highlight-color: transparent; overscroll-behavior: none; }
+body { background: var(--kb-bg); -webkit-tap-highlight-color: transparent; overscroll-behavior: none; word-break: auto-phrase; line-break: strict; text-wrap: pretty; }
+.yen, .nowrap, .calc-term { white-space: nowrap; }
 button, input { font: inherit; color: inherit; }
 button { cursor: pointer; }
 .icon { display: block; flex: none; }
@@ -239,6 +240,14 @@ button.list-row:active { background: var(--kb-surface-2); }
 }
 .text-input:focus { outline: 2px solid var(--kb-accent); outline-offset: -1px; border-color: transparent; }
 .yen-input { display: flex; align-items: center; gap: var(--kb-space-2); }
+.pair-row { display: flex; gap: var(--kb-space-2); align-items: flex-end; }
+.pair-grow { flex: 1 1 0; min-width: 0; }
+.pair-amount { flex: none; width: 11em; min-width: 0; }
+.pair-amount .yen-input { min-width: 0; }
+.amount-inline { display: flex; gap: var(--kb-space-1); align-items: center; min-width: 0; }
+.amount-inline .yen-input { flex: 1 1 0; min-width: 0; }
+.amount-inline .secondary-btn { flex: none; white-space: nowrap; padding: 0 var(--kb-space-2); }
+@media (max-width: 359px) { .pair-row { flex-direction: column; align-items: stretch; } .pair-amount { width: 100%; } }
 .yen-field { text-align: right; font-variant-numeric: tabular-nums; }
 .unit { color: var(--kb-text-2); flex: none; }
 .neg-btn {
@@ -293,6 +302,9 @@ button.setting-row:active { background: var(--kb-surface-2); }
   width: 100%; max-width: var(--kb-content-max); max-height: 85dvh; overflow-y: auto; padding: var(--kb-space-4) var(--kb-space-4) calc(var(--kb-space-4) + env(safe-area-inset-bottom));
   background: var(--kb-surface); border-radius: var(--kb-radius-l) var(--kb-radius-l) 0 0; animation: sheet-in var(--kb-dur) var(--kb-ease);
 }
+.sheet-with-footer { display: flex; flex-direction: column; overflow: hidden; padding-bottom: 0; }
+.sheet-body { overflow-y: auto; flex: 1; min-height: 0; }
+.sheet-footer { flex: none; border-top: 1px solid var(--kb-line); padding-bottom: calc(var(--kb-space-4) + env(safe-area-inset-bottom)); }
 @keyframes sheet-in { from { opacity: 0; transform: translateY(24px); } }
 .sheet-head h2 { margin: 0 0 var(--kb-space-3); font-size: var(--kb-fs-l); }
 .sheet-message { margin: 0 0 var(--kb-space-4); line-height: 1.6; font-size: var(--kb-fs-m); white-space: pre-line; }
@@ -634,6 +646,7 @@ ul.chips { margin: 0; padding: 0; list-style: none; }
 .payroll-add { display: flex; justify-content: flex-start; padding: var(--kb-space-1) var(--kb-space-3); }
 .take-home { flex: none; padding: var(--kb-space-3) var(--kb-space-4); background: var(--kb-surface); border-top: 1px solid var(--kb-line-strong); font-size: var(--kb-fs-s); color: var(--kb-text-2); line-height: 1.6; }
 .take-home strong { display: block; margin-top: 2px; color: var(--kb-text); font-size: var(--kb-fs-l); font-variant-numeric: tabular-nums; }
+.calc-term { display: inline-block; }
 .payroll-screen { flex: 1; min-height: 0; display: flex; flex-direction: column; background: var(--kb-bg); }
 .payroll-body { flex: 1; min-height: 0; overflow-y: auto; padding: var(--kb-space-3) var(--kb-space-4); display: flex; flex-direction: column; gap: var(--kb-space-3); }
 .payroll-body > .card, .payroll-body > .payroll-section { flex: none; }
@@ -683,7 +696,7 @@ button.home-card:active { background: var(--kb-surface-2); }
 .done-candidates { margin: 0 calc(-1 * var(--kb-space-4)); max-height: 40dvh; overflow-y: auto; }
 
 /* 見通しの表：表の部分だけ横にスクロール */
-.outlook-card { padding: var(--kb-space-3) 0 var(--kb-space-3) var(--kb-space-3); }
+.outlook-card { padding: var(--kb-space-3); }
 .outlook-card .table-scroll { padding-right: var(--kb-space-3); }
 .outlook-table { border-collapse: collapse; font-size: var(--kb-fs-s); font-variant-numeric: tabular-nums; min-width: 100%; }
 .outlook-table th, .outlook-table td { padding: 8px 10px; text-align: right; white-space: nowrap; border-bottom: 1px solid var(--kb-line); vertical-align: top; }
@@ -694,6 +707,12 @@ button.home-card:active { background: var(--kb-surface-2); }
 .outlook-table .total-row td, .outlook-table .total-row th { font-weight: 700; border-top: 1px solid var(--kb-line-strong); }
 .outlook-table .net-row td { color: var(--kb-text-2); }
 .outlook-table td.caution { color: var(--kb-warning); }
+.outlook-table { width: 100%; table-layout: fixed; font-size: clamp(0.6rem, 2.4vw, 0.8rem); }
+.outlook-table th, .outlook-table td { padding: 7px 2px; text-align: center; }
+.outlook-table tbody th { padding: var(--kb-space-2) 0 0; text-align: left; }
+.outlook-period { display: block; width: 100%; padding: var(--kb-space-2) 0; border: 0; background: transparent; text-align: left; font-size: var(--kb-fs-s); }
+.outlook-clickable td { cursor: pointer; }
+.planned-shortfall { color: var(--kb-warning); font-weight: 600; }
 .outlook-note { padding-right: var(--kb-space-3); margin-top: var(--kb-space-3) !important; line-height: 1.6 !important; }
 .outlook-section .empty-note { margin: var(--kb-space-3) var(--kb-space-4); }
 .outlook-section .list-head .text-btn { min-height: 36px; padding: 0 var(--kb-space-2); }
@@ -841,7 +860,7 @@ button.home-card:active { background: var(--kb-surface-2); }
 .payroll-note .text-btn { flex: none; white-space: nowrap; padding: 0 var(--kb-space-2); }
 
 /* v1.5.0 日ごとの予算：予算の決め方の画面・日の種類のカレンダー */
-.day-type-field { flex-direction: column; margin-bottom: var(--kb-space-3); }
+.day-type-field { margin-bottom: var(--kb-space-3); }
 .weekday-grid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: var(--kb-space-1); margin: var(--kb-space-3) 0; }
 .weekday-btn { display: flex; flex-direction: column; align-items: center; gap: 2px; min-height: var(--kb-tap); padding: var(--kb-space-2) 0; border: 1px solid var(--kb-line-strong); border-radius: var(--kb-radius-s); background: var(--kb-surface); color: var(--kb-text); font-size: var(--kb-fs-s); }
 .weekday-btn.off { background: var(--kb-accent-soft); border-color: var(--kb-accent); color: var(--kb-accent-strong); }

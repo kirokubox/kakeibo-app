@@ -141,11 +141,33 @@ export function planSpendSync(tx: Transaction, moves: readonly ReserveMove[], no
 
 /** 「目標 ◯円まであと◯円」。目標がなければ null。くり返し使う取り置きでは目標額＝1回分の目安 */
 export function targetNote(reserve: Reserve, balance: number): string | null {
+  const parts = targetParts(reserve, balance);
+  if (!parts) return null;
+  const yen = (n: number) => `${n.toLocaleString("ja-JP")}円`;
+  return `${parts.label} ${yen(parts.target)}${parts.left === null ? "" : parts.left > 0 ? `まであと${yen(parts.left)}` : "に届いています"}`;
+}
+
+export function targetParts(reserve: Reserve, balance: number): { label: string; target: number; left: number | null } | null {
   if (reserve.targetAmount === undefined) return null;
   const left = reserve.targetAmount - balance;
-  const yen = (n: number) => `${n.toLocaleString("ja-JP")}円`;
-  const label = reserve.repeat ? "1回分" : "目標";
-  return left > 0 ? `${label} ${yen(reserve.targetAmount)}まであと${yen(left)}` : `${label} ${yen(reserve.targetAmount)}に届いています`;
+  return {
+    label: reserve.repeat ? "1回分" : "目標",
+    target: reserve.targetAmount,
+    left: balance === 0 || reserve.closedAt ? null : left,
+  };
+}
+
+export function needsAttention(reserve: Reserve, balance: number, today: string): boolean {
+  return reserve.deletedAt === null && !reserve.closedAt && balance <= 0 && !!reserve.targetMonth && reserve.targetMonth === today.slice(0, 7);
+}
+
+export function reservePickerGroups(reserves: readonly Reserve[], moves: readonly ReserveMove[], selected: Id | null, excludeTxId?: Id) {
+  const available: Reserve[] = [];
+  const empty: Reserve[] = [];
+  for (const reserve of reserves) {
+    (balanceOf(reserve.id, moves, excludeTxId) > 0 || reserve.id === selected ? available : empty).push(reserve);
+  }
+  return { available, empty };
 }
 
 /** 種類の表示名 */

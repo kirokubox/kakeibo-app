@@ -2,9 +2,24 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import type { BudgetSettings } from "../src/budgetLogic.js";
 import { OUTLOOK_LENGTHS, averageVariable, buildOutlook, futurePeriods, pastPeriods, payrollIncomeBetween, periodLabel, summarizeOutlook } from "../src/outlookLogic.js";
+import { outlookRow } from "../src/outlookRows.js";
 import type { OutlookData } from "../src/outlookLogic.js";
 import type { Payroll, PlannedExpense, Recurring, ReserveMove } from "../src/types.js";
 import { T0, account, emptyData, tx } from "./fixtures.js";
+
+test("見通しの4列は3・6・12か月で同じ計算を使う", () => {
+  for (const months of [3, 6, 12] as const) {
+    const columns = buildOutlook(sample(), S, "2026-10-26", months).columns;
+    assert.equal(columns.length, months);
+    for (const column of columns) {
+      const row = outlookRow(column);
+      assert.equal(row.open, column.openAssets);
+      assert.equal(row.income, column.income + column.plannedIncome + column.reimbIncome);
+      assert.equal(row.expense, column.fixed + column.planned + (column.variable ?? 0));
+      assert.equal(row.close, column.closing);
+    }
+  }
+});
 
 const S: BudgetSettings = { payday: 25, paydayHolidayShift: "before", defenseFund: 100000, budgetMonthBoundary: "payday" };
 

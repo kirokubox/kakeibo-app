@@ -6,7 +6,10 @@ import { calcUsable, isFirstUse, isManualBudget } from "./budgetLogic";
 import { useBudgetBundle } from "./budgetStore";
 import { Fab } from "./Fab";
 import { Icon } from "./Icon";
+import { BottomSheet } from "./BottomSheet";
 import { formatYen } from "./money";
+import { outlookRow } from "./outlookRows";
+import { Yen } from "./Yen";
 import { OUTLOOK_LENGTHS, buildOutlook, periodLabel, summarizeOutlook } from "./outlookLogic";
 import type { OutlookColumn, OutlookMonths } from "./outlookLogic";
 import { PlannedIncomeView } from "./PlannedIncomeView";
@@ -122,7 +125,7 @@ export function OutlookView({ tabBar, today, version, settings, onOpenSettings, 
               {summary.lowest && (
                 <div className="row">
                   <dt>{periodLabel(summary.lowest.start, summary.lowest.end)} が一番低い</dt>
-                  <dd className={summary.lowest.closing < settings.defenseFund ? "caution" : undefined}>{formatYen(summary.lowest.closing)}</dd>
+                  <dd className={summary.lowest.closing < settings.defenseFund ? "caution" : undefined}><Yen value={summary.lowest.closing} /></dd>
                 </div>
               )}
               <div className="row">
@@ -135,9 +138,7 @@ export function OutlookView({ tabBar, today, version, settings, onOpenSettings, 
 
         {outlook && (
           <section className="card outlook-card" aria-label="給料日ごとの見通し">
-            <div className="table-scroll">
-              <OutlookTable columns={outlook.columns} />
-            </div>
+            <OutlookTable columns={outlook.columns} />
             <InfoNote label="見通しの見方">
               <ul className="info-list">
                 <li>期首＝区切りのはじめの使える資産。期末＝期首＋収入−出費の見込み。</li>
@@ -158,7 +159,7 @@ export function OutlookView({ tabBar, today, version, settings, onOpenSettings, 
         {bundle && (
           <section className="card list-card outlook-section" aria-label="取り置き">
             <h2 className="list-head">
-              <span>取り置き（合計 {formatYen(totalReserveBalance(bundle.reserves, bundle.reserveMoves))}）</span>
+              <span>取り置き（合計 <Yen value={totalReserveBalance(bundle.reserves, bundle.reserveMoves)} />）</span>
               <button type="button" className="text-btn" onClick={() => setAddingReserve(true)}>
                 追加
               </button>
@@ -167,7 +168,7 @@ export function OutlookView({ tabBar, today, version, settings, onOpenSettings, 
             {reserveSplit.open.length === 0 ? (
               <p className="empty-note small">取り置きはまだありません。先の出費のために、使える額から外しておくお金です。</p>
             ) : (
-              <ReserveRows reserves={reserveSplit.open} balances={balances} plannedNotes={plannedNotes} onOpen={(id) => setPage({ openId: id, adding: false })} />
+              <ReserveRows reserves={reserveSplit.open} balances={balances} plannedNotes={plannedNotes} today={today} onOpen={(id) => setPage({ openId: id, adding: false })} />
             )}
             {(reserveSplit.closed.length > 0 || reserveSplit.open.length > 0) && (
               <div className="more-row">
@@ -200,117 +201,32 @@ export function OutlookView({ tabBar, today, version, settings, onOpenSettings, 
 }
 
 function OutlookTable({ columns }: { columns: OutlookColumn[] }) {
+  const [selected, setSelected] = useState<OutlookColumn | null>(null);
   return (
-    <table className="outlook-table">
-      <thead>
-        <tr>
-          <th scope="col" className="row-head">
-            区切り
-          </th>
-          {columns.map((c, i) => (
-            <th key={c.start} scope="col">
-              {periodLabel(c.start, c.end)}
-              {i === 0 && <span className="col-sub">今の区切り</span>}
-            </th>
-          ))}
-        </tr>
-      </thead>
-      <tbody>
-        <tr>
-          <th scope="row" className="row-head">
-            期首
-          </th>
-          {columns.map((c) => (
-            <td key={c.start}>{formatYen(c.openAssets)}</td>
-          ))}
-        </tr>
-        <tr>
-          <th scope="row" className="row-head">
-            ＋収入
-          </th>
-          {columns.map((c) => (
-            <td key={c.start}>{formatYen(c.income)}</td>
-          ))}
-        </tr>
-        <tr>
-          <th scope="row" className="row-head">
-            −決まった出費
-          </th>
-          {columns.map((c) => (
-            <td key={c.start}>{formatYen(c.fixed)}</td>
-          ))}
-        </tr>
-        <tr>
-          <th scope="row" className="row-head">
-            ＋予定収入
-          </th>
-          {columns.map((c) => (
-            <td key={c.start} className="cell-ref">
-              {c.plannedIncome > 0 ? formatYen(c.plannedIncome) : "—"}
-            </td>
-          ))}
-        </tr>
-        {columns.some((c) => c.reimbIncome > 0) && (
-          <tr>
-            <th scope="row" className="row-head">
-              ＋立替の戻り
-            </th>
-            {columns.map((c) => (
-              <td key={c.start} className="cell-ref">
-                {c.reimbIncome > 0 ? formatYen(c.reimbIncome) : "—"}
-              </td>
-            ))}
-          </tr>
-        )}
-        <tr>
-          <th scope="row" className="row-head">
-            −予定出費
-          </th>
-          {columns.map((c) => (
-            <td key={c.start}>
-              {formatYen(c.planned)}
-              {c.plannedReserved > 0 && <span className="cell-sub">取り置き済み {formatYen(c.plannedReserved)}</span>}
-            </td>
-          ))}
-        </tr>
-        <tr>
-          <th scope="row" className="row-head">
-            −変動費
-          </th>
-          {columns.map((c) => (
-            <td key={c.start}>{c.variable === null ? "—" : formatYen(c.variable)}</td>
-          ))}
-        </tr>
-        <tr className="total-row">
-          <th scope="row" className="row-head">
-            ＝期末
-          </th>
-          {columns.map((c) => (
-            <td key={c.start} className={c.belowFund ? "caution" : undefined}>
-              {formatYen(c.closing)}
-              {c.belowFund && <span className="cell-sub caution">防衛資金より下</span>}
-            </td>
-          ))}
-        </tr>
-        <tr className="ref-row">
-          <th scope="row" className="row-head">
-            カード引き落とし
-          </th>
-          {columns.map((c) => (
-            <td key={c.start}>{c.cardDebit > 0 ? formatYen(c.cardDebit) : "—"}</td>
-          ))}
-        </tr>
-        <tr className="net-row">
-          <th scope="row" className="row-head">
-            収支
-          </th>
-          {columns.map((c) => (
-            <td key={c.start} className={c.net < 0 ? "caution" : undefined}>
-              {signed(c.net)}
-            </td>
-          ))}
-        </tr>
-      </tbody>
-    </table>
+    <>
+      <table className="outlook-table">
+        <thead><tr><th scope="col">期首</th><th scope="col">収入</th><th scope="col">出費</th><th scope="col">期末</th></tr></thead>
+          {columns.map((c, i) => {
+            const row = outlookRow(c);
+            return <tbody key={c.start} className="outlook-clickable">
+              <tr><th colSpan={4} scope="rowgroup"><button type="button" className="outlook-period" onClick={() => setSelected(c)}>{periodLabel(c.start, c.end)}{i === 0 && <span>　今の区切り</span>}{c.belowFund && <span className="caution">　防衛資金より下</span>}　›</button></th></tr>
+              <tr onClick={() => setSelected(c)}><td><Yen value={row.open} /></td><td><Yen value={row.income} /></td><td><Yen value={row.expense} /></td><td className={c.belowFund ? "caution" : undefined}><Yen value={row.close} /></td></tr>
+            </tbody>;
+          })}
+      </table>
+      {selected && <BottomSheet title={periodLabel(selected.start, selected.end)} onClose={() => setSelected(null)}>
+        <dl className="rows">
+          {([
+            ["期首", selected.openAssets], ["収入", selected.income], ["予定収入", selected.plannedIncome],
+            ["立替の戻り", selected.reimbIncome], ["決まった出費", selected.fixed],
+            ["予定出費", selected.planned], ["取り置き済み", selected.plannedReserved],
+            ["変動費", selected.variable], ["カード引き落とし（参考）", selected.cardDebit],
+            ["収支", selected.net], ["期末", selected.closing],
+          ] as const).map(([label, value]) => <div className="row" key={label}><dt>{label}</dt><dd>{value === null ? "—" : <Yen value={value} />}</dd></div>)}
+        </dl>
+        {selected.belowFund && <p className="field-hint caution">防衛資金より下</p>}
+        <div className="sheet-actions"><button type="button" className="primary-btn" onClick={() => setSelected(null)}>閉じる</button></div>
+      </BottomSheet>}
+    </>
   );
 }

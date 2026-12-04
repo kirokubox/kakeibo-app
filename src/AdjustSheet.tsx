@@ -4,6 +4,7 @@ import { unpaidAmount } from "./transferLogic";
 import { BottomSheet, ConfirmSheet } from "./BottomSheet";
 import { isLocalDate, nowIso } from "./dateUtils";
 import { formatYen } from "./money";
+import { Yen } from "./Yen";
 import { getAccountTransactions, newBase, saveRecord, softDelete } from "./storage";
 import { noteTransactionChanged } from "./suggestStore";
 import type { ShowToast } from "./Toast";
@@ -148,7 +149,7 @@ export function AdjustSheet({ account, mode, today, showToast, onChanged, onClos
       <div className="form">
         {!editing && (
           <p className="adjust-app">
-            <span className="muted">{account.name}　{appLabel}</span> <strong>{appText}</strong>
+            <span className="muted">{account.name}　{appLabel}</span> <strong>{appBalance === null ? appText : <Yen value={showUnpaid ? unpaidAmount(appBalance) : appBalance} />}</strong>
           </p>
         )}
         {editing ? (

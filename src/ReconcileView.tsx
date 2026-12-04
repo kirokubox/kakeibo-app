@@ -20,6 +20,7 @@ import { formatDateJa, formatMonthDayWeekday, isLocalDate } from "./dateUtils";
 import type { EntryMode } from "./EntryView";
 import { Icon } from "./Icon";
 import { formatYen } from "./money";
+import { Yen } from "./Yen";
 import {
   checkConfirm,
   checkedTotal,
@@ -329,15 +330,15 @@ export function ReconcileView({ card, accounts, today, version, showToast, onBac
           <div className="recon-sums">
             <div>
               <p className="band-label">請求額</p>
-              <p className="band-value">{requested !== null ? formatYen(requested) : "未入力"}</p>
+              <p className="band-value">{requested !== null ? <Yen value={requested} /> : "未入力"}</p>
             </div>
             <div>
-              <p className="band-label">チェックした合計（{checkedTxs.length}件）</p>
-              <p className="band-value">{formatYen(total)}</p>
+              <p className="band-label">チェックした合計（<span className="nowrap">{checkedTxs.length}件</span>）</p>
+              <p className="band-value"><Yen value={total} /></p>
             </div>
             <div>
               <p className="band-label">差額</p>
-              <p className={`band-value${diff !== null && diff !== 0 ? " expense" : ""}`}>{diff === null ? "—" : diff === 0 ? "0円" : signed(diff)}</p>
+              <p className={`band-value${diff !== null && diff !== 0 ? " expense" : ""}`}>{diff === null ? "—" : <Yen value={diff} />}</p>
             </div>
           </div>
           {diff !== null && <p className="recon-diff-note">{adjustDiff && diff !== 0 ? `差額 ${signed(diff)} は、確定のとき残高修正にします` : describeReconcileDiff(diff)}</p>}

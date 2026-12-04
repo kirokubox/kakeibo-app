@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { BottomSheet } from "./BottomSheet";
 import { shortDate } from "./periodLogic";
 import { Icon } from "./Icon";
-import { formatYen } from "./money";
+import { Yen } from "./Yen";
 import { outstandingGroups, outstandingSummary } from "./reimburseLogic";
 import type { OutstandingGroup, OutstandingItem } from "./reimburseLogic";
 import { getReimburseSet } from "./reimburseStore";
@@ -16,7 +16,7 @@ export function OutstandingList({ groups, onPick, onReturn }: { groups: Outstand
         <section key={g.counterparty} className="card list-card outstanding-group">
           <h2 className="list-head">
             <span>{g.counterparty}</span>
-            <span>{formatYen(g.remaining)}</span>
+            {g.items.length > 1 && <span><Yen value={g.remaining} /></span>}
           </h2>
           <ul className="list">
             {g.items.map((item) => (
@@ -25,10 +25,10 @@ export function OutstandingList({ groups, onPick, onReturn }: { groups: Outstand
                   <span className="list-main">
                     <span className="list-name">{item.tx.content || "（内容なし）"}</span>
                     <span className="list-sub">
-                      {shortDate(item.tx.date)}・立替 {formatYen(item.amount)}・返ってきた額 {formatYen(item.returned)}
+                      {shortDate(item.tx.date)}・立替 <Yen value={item.amount} />・返ってきた額 <Yen value={item.returned} />
                     </span>
                   </span>
-                  <span className="list-amount">残り {formatYen(item.remaining)}</span>
+                  <span className="list-amount">残り <Yen value={item.remaining} /></span>
                 </button>
                 {onReturn && (
                   <button type="button" className="secondary-btn small return-btn" onClick={() => onReturn(item)} aria-label={`${g.counterparty}の「${item.tx.content || "内容なし"}」が返ってきた`}>
@@ -75,11 +75,12 @@ export function OutstandingView({ version, onBack, onOpen, onReturn }: { version
         {groups.length > 0 && (
           <>
             <p className="muted small">
-              {summary.count}件 {formatYen(summary.total)}
+              <span className="nowrap">{summary.count}件</span>
             </p>
             <OutstandingList groups={groups} onPick={(item) => onOpen(item.tx)} onReturn={onReturn} />
           </>
         )}
+        <div className="fab-space" aria-hidden="true" />
       </main>
     </>
   );

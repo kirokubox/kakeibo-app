@@ -7,10 +7,11 @@ interface SheetProps {
   title: string;
   onClose: () => void;
   children: ReactNode;
+  footer?: ReactNode;
 }
 
 /** 下から出るシート。選択肢・確認・短い入力で使う（段階3の入力でも使う形） */
-export function BottomSheet({ title, onClose, children }: SheetProps) {
+export function BottomSheet({ title, onClose, children, footer }: SheetProps) {
   const backdrop = useBackdropClose(onClose);
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -22,11 +23,11 @@ export function BottomSheet({ title, onClose, children }: SheetProps) {
 
   return (
     <div className="sheet-backdrop" {...backdrop}>
-      <div className="sheet" role="dialog" aria-modal="true" aria-label={title}>
+      <div className={`sheet${footer ? " sheet-with-footer" : ""}`} role="dialog" aria-modal="true" aria-label={title}>
         <div className="sheet-head">
           <h2>{title}</h2>
         </div>
-        {children}
+        {footer ? <><div className="sheet-body">{children}</div><div className="sheet-footer">{footer}</div></> : children}
       </div>
     </div>
   );

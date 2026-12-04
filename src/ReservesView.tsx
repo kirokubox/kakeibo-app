@@ -3,9 +3,10 @@ import type { BudgetBundle } from "./budgetStore";
 import { formatMonthJa } from "./dateUtils";
 import { Icon } from "./Icon";
 import { formatYen } from "./money";
+import { Yen } from "./Yen";
 import { ReserveDetailView } from "./ReserveDetailView";
 import { ReserveEditor } from "./ReserveEditor";
-import { reserveBalances, splitReserves, targetNote, totalReserveBalance } from "./reserveLogic";
+import { needsAttention, reserveBalances, splitReserves, targetParts, totalReserveBalance } from "./reserveLogic";
 import { plannedNotesByReserve } from "./plannedLogic";
 import type { ShowToast } from "./Toast";
 import type { Id, Reserve } from "./types";
@@ -18,26 +19,28 @@ interface RowsProps {
   balances: ReadonlyMap<Id, number>;
   /** 結んでいる予定出費の説明（取り置きのid → 「予定：帰省 2027-01」） */
   plannedNotes?: ReadonlyMap<Id, string>;
+  today: string;
   onOpen: (id: Id) => void;
 }
 
 /** 取り置きの行(名前・目標・使う月・残高) */
-export function ReserveRows({ reserves, balances, plannedNotes, onOpen }: RowsProps) {
+export function ReserveRows({ reserves, balances, plannedNotes, today, onOpen }: RowsProps) {
   return (
     <ul className="list">
       {reserves.map((r) => {
         const balance = Math.max(0, balances.get(r.id) ?? 0);
-        const note = targetNote(r, balance);
+        const note = targetParts(r, balance);
         const month = r.repeat ? "くり返し使う" : r.targetMonth ? `${formatMonthJa(r.targetMonth)}に使う` : "";
         return (
           <li key={r.id}>
             <button type="button" className="list-row" onClick={() => onOpen(r.id)}>
               <span className="list-main">
                 <span className="list-name">{r.name}</span>
-                {(note || month) && <span className="list-sub">{[month, note].filter(Boolean).join("・")}</span>}
+                {(note || month) && <span className="list-sub">{month}{month && note && "・"}{note && <>{note.label} <Yen value={note.target} />{note.left !== null && (note.left > 0 ? <>まであと<Yen value={note.left} /></> : "に届いています")}</>}</span>}
+                {needsAttention(r, balance, today) && <span className="list-sub caution">足りません</span>}
                 {plannedNotes?.get(r.id) && <span className="list-sub">{plannedNotes.get(r.id)}</span>}
               </span>
-              <span className="list-amount">{formatYen(balance)}</span>
+              <span className="list-amount"><Yen value={balance} /></span>
               <Icon name="chevron-right" size={18} />
             </button>
           </li>
@@ -91,7 +94,7 @@ export function ReservesView({ bundle, today, usable, manualBudget, initialOpenI
       <main className="content">
         <section className="card summary">
           <p className="summary-label">取り置きの合計</p>
-          <p className="summary-main">{formatYen(total)}</p>
+          <p className="summary-main"><Yen value={total} /></p>
           <p className="summary-note">使える額からは、この分を先に外しています。</p>
         </section>
         {open.length === 0 ? (
@@ -102,17 +105,18 @@ export function ReservesView({ bundle, today, usable, manualBudget, initialOpenI
         ) : (
           <section className="card list-card">
             <p className="field-hint list-intro">{RESERVE_INTRO}</p>
-            <ReserveRows reserves={open} balances={balances} plannedNotes={plannedNotes} onOpen={setOpenId} />
+            <ReserveRows reserves={open} balances={balances} plannedNotes={plannedNotes} today={today} onOpen={setOpenId} />
           </section>
         )}
         {closed.length > 0 && (
           <>
             <h2 className="list-group-title">閉じた取り置き</h2>
             <section className="card list-card">
-              <ReserveRows reserves={closed} balances={balances} plannedNotes={plannedNotes} onOpen={setOpenId} />
+              <ReserveRows reserves={closed} balances={balances} plannedNotes={plannedNotes} today={today} onOpen={setOpenId} />
             </section>
           </>
         )}
+        <div className="fab-space" aria-hidden="true" />
       </main>
       {adding && (
         <ReserveEditor

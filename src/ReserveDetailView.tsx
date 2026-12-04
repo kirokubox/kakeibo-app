@@ -6,10 +6,11 @@ import { Icon } from "./Icon";
 import { KebabMenu } from "./KebabMenu";
 import type { MenuItem } from "./KebabMenu";
 import { formatYen } from "./money";
+import { Yen } from "./Yen";
 import { shortDate } from "./periodLogic";
 import { ReserveEditor } from "./ReserveEditor";
 import { plannedNotesByReserve } from "./plannedLogic";
-import { assignWarning, balanceOf, lastSpend, moveHistory, moveTitle, newMove, planTransfer, refillAmount, reserveTypeLabel, shouldOfferCloseAfterTransfer, targetNote, transferShortfalls, transferTargets, validateAssign, validateRelease, validateTransfer } from "./reserveLogic";
+import { assignWarning, balanceOf, lastSpend, moveHistory, moveTitle, newMove, planTransfer, refillAmount, reserveTypeLabel, shouldOfferCloseAfterTransfer, targetParts, transferShortfalls, transferTargets, validateAssign, validateRelease, validateTransfer } from "./reserveLogic";
 import { newBase, saveRecord, saveStores } from "./storage";
 import type { ShowToast } from "./Toast";
 import type { Id, Reserve } from "./types";
@@ -39,7 +40,7 @@ export function ReserveDetailView({ reserve, bundle, today, usable, manualBudget
   const balance = balanceOf(reserve.id, bundle.reserveMoves);
   const history = useMemo(() => moveHistory(reserve.id, bundle.reserveMoves), [reserve.id, bundle.reserveMoves]);
   const txById = useMemo(() => new Map(bundle.transactions.map((t) => [t.id, t])), [bundle.transactions]);
-  const note = targetNote(reserve, balance);
+  const note = targetParts(reserve, balance);
   const plannedNote = plannedNotesByReserve(bundle.plannedExpenses).get(reserve.id);
   const closed = !!reserve.closedAt;
   const last = lastSpend(reserve.id, bundle.reserveMoves);
@@ -105,9 +106,9 @@ export function ReserveDetailView({ reserve, bundle, today, usable, manualBudget
           <p className="summary-label">
             残高{closed ? "（閉じています）" : ""}・{reserveTypeLabel(reserve)}
           </p>
-          <p className="summary-main">{formatYen(balance)}</p>
+          <p className="summary-main"><Yen value={balance} /></p>
           {reserve.targetMonth && <p className="summary-note">{formatMonthJa(reserve.targetMonth)}に使う</p>}
-          {note && <p className="summary-note">{note}</p>}
+          {note && <p className="summary-note">{note.label} <Yen value={note.target} />{note.left !== null && (note.left > 0 ? <>まであと<Yen value={note.left} /></> : "に届いています")}</p>}
           {plannedNote && <p className="summary-note">{plannedNote}</p>}
           {reserve.repeat && last && (
             <p className="summary-note">
@@ -204,6 +205,7 @@ export function ReserveDetailView({ reserve, bundle, today, usable, manualBudget
       {sheet === "assign" && (
         <ReserveMoveSheet
           kind="assign"
+          reserveName={reserve.name}
           balance={balance}
           usable={usable}
           onSave={async (amount) => {
@@ -217,6 +219,7 @@ export function ReserveDetailView({ reserve, bundle, today, usable, manualBudget
       {sheet === "release" && (
         <ReserveMoveSheet
           kind="release"
+          reserveName={reserve.name}
           balance={balance}
           usable={usable}
           onSave={async (amount) => {
@@ -339,10 +342,11 @@ interface MoveProps {
   /** 予定出費と一緒に取り置きを作った直後に開くとき（v1.4.2）：取り置きの名前・最初に入れておく額。
    *  このときはテンキーを自動で開かない（保存した直後に「金額」のテンキーだけが見え、予定出費の入力が残ったように見えたため） */
   created?: { name: string; amount: number };
+  reserveName?: string;
 }
 
 /** 入れる・戻すの金額を入れるシート（予定出費の「この予定のために取っておく」からも使う） */
-export function ReserveMoveSheet({ kind, balance, usable, onSave, onClose, created }: MoveProps) {
+export function ReserveMoveSheet({ kind, balance, usable, onSave, onClose, created, reserveName }: MoveProps) {
   const [amount, setAmount] = useState<number | null>(created ? created.amount : null);
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState("");
@@ -363,19 +367,16 @@ export function ReserveMoveSheet({ kind, balance, usable, onSave, onClose, creat
 
   return (
     <BottomSheet title={created ? `取り置き「${created.name}」に入れる` : kind === "assign" ? "取り置きに入れる" : "使える額に戻す"} onClose={onClose}>
+      <p className="field-hint">{reserveName ?? created?.name ?? "取り置き"}　残高 <Yen value={balance} />{kind === "assign" && usable !== null && <>　使える額 <Yen value={usable} /></>}</p>
       <p className="sheet-message">
         {created
           ? "予定出費と一緒に取り置きを作りました。今いくら入れますか（あとで入れてもかまいません）。入れた額は使える額から外れます。"
-          : kind === "assign" ? "使える額から、この金額を外します。" : `戻せるのは残高の${formatYen(balance)}までです。`}
+          : kind === "assign" ? "使える額から、この金額を外します。" : <>戻せるのは残高の<Yen value={balance} />までです。</>}
       </p>
-      <YenInput value={amount} onChange={setAmount} autoFocus={!created} ariaLabel="金額" />
-      {kind === "release" && (
-        <div className="sheet-inline">
-          <button type="button" className="secondary-btn" onClick={() => setAmount(balance)}>
-            全部
-          </button>
-        </div>
-      )}
+      <div className="field"><span className="field-label">金額</span><div className="amount-inline">
+        <YenInput value={amount} onChange={setAmount} autoFocus={!created} ariaLabel="金額" />
+        {kind === "release" && <button type="button" className="secondary-btn" onClick={() => setAmount(balance)}>全部</button>}
+      </div></div>
       {warning && (
         <p className="field-hint caution-note" role="status">
           {warning}。入れることはできます。
@@ -432,26 +433,20 @@ function TransferSheet({ from, balance, bundle, today, onSave, onClose }: Transf
 
   return (
     <BottomSheet title={`「${from.name}」から移す`} onClose={onClose}>
+      <p className="field-hint">{from.name}　残高 <Yen value={balance} /></p>
       <p className="sheet-message">
-        移せるのは残高の{formatYen(balance)}までです。日付は今日（{shortDate(today)}）です。
+        移せるのは残高の<Yen value={balance} />までです。日付は今日（{shortDate(today)}）です。
       </p>
-      <div className="field">
-        <label className="field-label" htmlFor="transfer-to">
-          移す先
-        </label>
-        <select id="transfer-to" className="text-input" value={toId} onChange={(e) => setToId(e.target.value)}>
-          {targets.map((r) => (
-            <option key={r.id} value={r.id}>
-              {r.name}
-            </option>
-          ))}
-        </select>
-      </div>
-      <YenInput value={amount} onChange={setAmount} ariaLabel="金額" />
-      <div className="sheet-inline">
-        <button type="button" className="secondary-btn" onClick={() => setAmount(balance)}>
-          全部
-        </button>
+      <div className="pair-row">
+        <div className="field pair-grow"><label className="field-label" htmlFor="transfer-to">移す先</label>
+          <select id="transfer-to" className="text-input" value={toId} onChange={(e) => setToId(e.target.value)}>
+            {targets.map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}
+          </select>
+        </div>
+        <div className="field pair-amount"><span className="field-label">金額</span><div className="amount-inline">
+          <YenInput value={amount} onChange={setAmount} ariaLabel="金額" />
+          <button type="button" className="secondary-btn" onClick={() => setAmount(balance)}>全部</button>
+        </div></div>
       </div>
       {shortfalls.map((f) => (
         <p key={f.name} className="field-hint caution-note" role="status">

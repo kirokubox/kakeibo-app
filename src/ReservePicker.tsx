@@ -1,9 +1,9 @@
 import { BottomSheet } from "./BottomSheet";
 import { Icon } from "./Icon";
-import { formatYen } from "./money";
+import { Yen } from "./Yen";
 import type { ReserveMove } from "./types";
 import type { Id, Reserve } from "./types";
-import { balanceOf } from "./reserveLogic";
+import { balanceOf, reservePickerGroups } from "./reserveLogic";
 
 interface Props {
   reserves: Reserve[];
@@ -17,28 +17,22 @@ interface Props {
 
 /** 支出の入力で「取り置きから払う」取り置きを選ぶシート */
 export function ReservePicker({ reserves, moves, selected, excludeTxId, onPick, onClose }: Props) {
+  const groups = reservePickerGroups(reserves, moves, selected, excludeTxId);
+  const choice = (r: Reserve, empty: boolean) => <li key={r.id}>
+    <button type="button" className={`choice${r.id === selected ? " selected" : ""}${empty ? " dim" : ""}`} aria-pressed={r.id === selected} onClick={() => { onPick(r.id); onClose(); }}>
+      <span className="choice-text"><span className="choice-label">{r.name}</span>
+        <span className="choice-desc">残高 <Yen value={balanceOf(r.id, moves, excludeTxId)} /></span>
+        {empty && <span className="choice-desc">こえた分は使える額から出ます</span>}
+      </span>
+      {r.id === selected && <Icon name="check" size={20} />}
+    </button>
+  </li>;
   return (
     <BottomSheet title="取り置きから払う" onClose={onClose}>
       <ul className="choice-list">
-        {reserves.map((r) => (
-          <li key={r.id}>
-            <button
-              type="button"
-              className={`choice${r.id === selected ? " selected" : ""}`}
-              aria-pressed={r.id === selected}
-              onClick={() => {
-                onPick(r.id);
-                onClose();
-              }}
-            >
-              <span className="choice-text">
-                <span className="choice-label">{r.name}</span>
-                <span className="choice-desc">残高 {formatYen(balanceOf(r.id, moves, excludeTxId))}</span>
-              </span>
-              {r.id === selected && <Icon name="check" size={20} />}
-            </button>
-          </li>
-        ))}
+        {groups.available.map((r) => choice(r, false))}
+        {groups.empty.length > 0 && <li className="list-group-title">残高なし</li>}
+        {groups.empty.map((r) => choice(r, true))}
         <li>
           <button
             type="button"
