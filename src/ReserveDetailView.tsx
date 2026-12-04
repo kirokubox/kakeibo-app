@@ -9,27 +9,33 @@ import { formatYen } from "./money";
 import { shortDate } from "./periodLogic";
 import { ReserveEditor } from "./ReserveEditor";
 import { plannedNotesByReserve } from "./plannedLogic";
-import { RESERVE_KIND_LABELS, assignWarning, balanceOf, lastSpend, moveHistory, newMove, refillAmount, reserveTypeLabel, targetNote, validateAssign, validateRelease } from "./reserveLogic";
+import { assignWarning, balanceOf, lastSpend, moveHistory, moveTitle, newMove, planTransfer, refillAmount, reserveTypeLabel, shouldOfferCloseAfterTransfer, targetNote, transferShortfalls, transferTargets, validateAssign, validateRelease, validateTransfer } from "./reserveLogic";
 import { newBase, saveRecord, saveStores } from "./storage";
 import type { ShowToast } from "./Toast";
-import type { Reserve } from "./types";
+import type { Id, Reserve } from "./types";
 import { YenInput } from "./YenInput";
+import { YUTORI_INTRO, YUTORI_INTRO_AUTO, withYutoriSetting } from "./yutoriLogic";
 
-type Sheet = null | "assign" | "release" | "close" | "closeConfirm" | "edit" | "delete";
+type Sheet = null | "assign" | "release" | "transfer" | "close" | "closeConfirm" | "edit" | "delete";
 
 interface Props {
   reserve: Reserve;
   bundle: BudgetBundle;
   today: string;
   usable: number | null;
+  /** 予算を自分で決めているか（ゆとりの説明の出し分け） */
+  manualBudget: boolean;
   onBack: () => void;
   onChanged: () => void;
   showToast: ShowToast;
 }
 
 /** 取り置き1つの画面：残高、入れる・戻す、出し入れの履歴 */
-export function ReserveDetailView({ reserve, bundle, today, usable, onBack, onChanged, showToast }: Props) {
+export function ReserveDetailView({ reserve, bundle, today, usable, manualBudget, onBack, onChanged, showToast }: Props) {
   const [sheet, setSheet] = useState<Sheet>(null);
+  /** 移したあと、残高0の1回きりの取り置きを閉じるか聞く（移す元） */
+  const [offerClose, setOfferClose] = useState(false);
+  const isYutori = reserve.yutori !== undefined;
   const balance = balanceOf(reserve.id, bundle.reserveMoves);
   const history = useMemo(() => moveHistory(reserve.id, bundle.reserveMoves), [reserve.id, bundle.reserveMoves]);
   const txById = useMemo(() => new Map(bundle.transactions.map((t) => [t.id, t])), [bundle.transactions]);
@@ -52,8 +58,11 @@ export function ReserveDetailView({ reserve, bundle, today, usable, onBack, onCh
   };
   const fail = (e: unknown) => showToast(e instanceof Error ? e.message : "保存できませんでした");
 
-  const items: MenuItem[] = [
-    { label: "名前や目標を直す", onSelect: () => setSheet("edit") },
+  const names = useMemo(() => new Map(bundle.reserves.map((r) => [r.id, r.name])), [bundle.reserves]);
+  const nameOf = (id: Id) => names.get(id) ?? "取り置き";
+
+  const items: MenuItem[] = [{ label: isYutori ? "名前を直す" : "名前や目標を直す", onSelect: () => setSheet("edit") }];
+  if (!isYutori) items.push(
     closed
       ? {
           label: "また使う（閉じるのをやめる）",
@@ -69,8 +78,8 @@ export function ReserveDetailView({ reserve, bundle, today, usable, onBack, onCh
           },
         }
       : { label: "閉じる", onSelect: () => setSheet(balance > 0 ? "close" : "closeConfirm") },
-  ];
-  if (balance === 0) items.push({ label: "削除", onSelect: () => setSheet("delete"), danger: true });
+  );
+  if (balance === 0 && !isYutori) items.push({ label: "削除", onSelect: () => setSheet("delete"), danger: true });
 
   const closeOnly = (message: string) => {
     saveRecord("reserves", { ...reserve, closedAt: nowIso() })
@@ -112,6 +121,11 @@ export function ReserveDetailView({ reserve, bundle, today, usable, onBack, onCh
             <button type="button" className="secondary-btn" disabled={balance <= 0} onClick={() => setSheet("release")}>
               戻す
             </button>
+            {balance > 0 && transferTargets(bundle.reserves, reserve.id).length > 0 && (
+              <button type="button" className="secondary-btn" onClick={() => setSheet("transfer")}>
+                移す
+              </button>
+            )}
           </div>
           {refill > 0 && (
             <div className="actions center">
@@ -121,6 +135,41 @@ export function ReserveDetailView({ reserve, bundle, today, usable, onBack, onCh
             </div>
           )}
         </section>
+        {reserve.yutori && (
+          <section className="card yutori-card" aria-label="ゆとりの説明と設定">
+            <p className="field-hint">
+              {YUTORI_INTRO}
+              {!manualBudget && YUTORI_INTRO_AUTO}
+            </p>
+            <label className="toggle-row">
+              <span>週の余りを自動で入れる</span>
+              <input
+                type="checkbox"
+                checked={reserve.yutori.autoWeekSurplus}
+                onChange={(e) => {
+                  saveRecord("reserves", withYutoriSetting(reserve, { autoWeekSurplus: e.target.checked }))
+                    .then(onChanged)
+                    .catch(fail);
+                }}
+              />
+            </label>
+            <label className="toggle-row">
+              <span>
+                予算を超えた週は、ゆとりから引く
+                <span className="field-hint block">オフのときは、超えた分は使える額から出ます</span>
+              </span>
+              <input
+                type="checkbox"
+                checked={reserve.yutori.subtractOverspend}
+                onChange={(e) => {
+                  saveRecord("reserves", withYutoriSetting(reserve, { subtractOverspend: e.target.checked }))
+                    .then(onChanged)
+                    .catch(fail);
+                }}
+              />
+            </label>
+          </section>
+        )}
         <h2 className="list-group-title">出し入れの履歴</h2>
         {history.length === 0 ? (
           <section className="card">
@@ -134,7 +183,7 @@ export function ReserveDetailView({ reserve, bundle, today, usable, onBack, onCh
                 return (
                   <li key={m.id} className="list-row static">
                     <span className="list-main">
-                      <span className="list-name">{RESERVE_KIND_LABELS[m.kind]}</span>
+                      <span className="list-name">{moveTitle(m, nameOf)}</span>
                       <span className="list-sub">
                         {shortDate(m.date)}
                         {t ? `・${t.content || "（内容なし）"}` : ""}
@@ -176,6 +225,34 @@ export function ReserveDetailView({ reserve, bundle, today, usable, onBack, onCh
             onChanged();
           }}
           onClose={() => setSheet(null)}
+        />
+      )}
+      {sheet === "transfer" && (
+        <TransferSheet
+          from={reserve}
+          balance={balance}
+          bundle={bundle}
+          today={today}
+          onSave={async (to, amount) => {
+            await saveStores({ reserveMoves: planTransfer({ fromId: reserve.id, toId: to.id, amount, date: today, transferId: newBase().id, makeBase: () => newBase() }) });
+            showToast(`${formatYen(amount)}を「${to.name}」へ移しました`);
+            if (shouldOfferCloseAfterTransfer(reserve, balance - amount)) setOfferClose(true);
+            onChanged();
+          }}
+          onClose={() => setSheet(null)}
+        />
+      )}
+      {offerClose && (
+        <ConfirmSheet
+          title={`「${reserve.name}」を閉じますか`}
+          message="残高が0円になりました。閉じた取り置きは、一覧の下にまとめます。"
+          confirmLabel="閉じる"
+          cancelLabel="開いたまま"
+          onConfirm={() => {
+            setOfferClose(false);
+            closeOnly("閉じました");
+          }}
+          onClose={() => setOfferClose(false)}
         />
       )}
       {sheet === "close" && (
@@ -315,6 +392,83 @@ export function ReserveMoveSheet({ kind, balance, usable, onSave, onClose, creat
         </button>
         <button type="button" className="primary-btn" disabled={busy || error !== null} onClick={() => void save()}>
           {kind === "assign" ? "入れる" : "戻す"}
+        </button>
+      </div>
+    </BottomSheet>
+  );
+}
+
+interface TransferProps {
+  from: Reserve;
+  balance: number;
+  bundle: BudgetBundle;
+  today: string;
+  onSave: (to: Reserve, amount: number) => Promise<void>;
+  onClose: () => void;
+}
+
+/** 取り置きから取り置きへ移すシート：移す先・金額（残高まで）。日付は今日 */
+function TransferSheet({ from, balance, bundle, today, onSave, onClose }: TransferProps) {
+  const targets = useMemo(() => transferTargets(bundle.reserves, from.id), [bundle.reserves, from.id]);
+  const [toId, setToId] = useState<Id>(targets[0]?.id ?? "");
+  const [amount, setAmount] = useState<number | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [failure, setFailure] = useState("");
+  const to = targets.find((r) => r.id === toId);
+  const error = validateTransfer(amount, balance);
+  const shortfalls = amount !== null && error === null ? transferShortfalls(from.id, amount, bundle.reserveMoves, bundle.plannedExpenses) : [];
+
+  const save = async () => {
+    if (error || !to || amount === null || busy) return;
+    setBusy(true);
+    try {
+      await onSave(to, amount);
+      onClose();
+    } catch (e) {
+      setFailure(e instanceof Error ? e.message : "保存できませんでした");
+      setBusy(false);
+    }
+  };
+
+  return (
+    <BottomSheet title={`「${from.name}」から移す`} onClose={onClose}>
+      <p className="sheet-message">
+        移せるのは残高の{formatYen(balance)}までです。日付は今日（{shortDate(today)}）です。
+      </p>
+      <div className="field">
+        <label className="field-label" htmlFor="transfer-to">
+          移す先
+        </label>
+        <select id="transfer-to" className="text-input" value={toId} onChange={(e) => setToId(e.target.value)}>
+          {targets.map((r) => (
+            <option key={r.id} value={r.id}>
+              {r.name}
+            </option>
+          ))}
+        </select>
+      </div>
+      <YenInput value={amount} onChange={setAmount} ariaLabel="金額" />
+      <div className="sheet-inline">
+        <button type="button" className="secondary-btn" onClick={() => setAmount(balance)}>
+          全部
+        </button>
+      </div>
+      {shortfalls.map((f) => (
+        <p key={f.name} className="field-hint caution-note" role="status">
+          予定出費「{f.name}」に{formatYen(f.short)}足りなくなります。移すことはできます。
+        </p>
+      ))}
+      {(amount !== null && error) || failure ? (
+        <p className="field-error" role="alert">
+          {failure || error}
+        </p>
+      ) : null}
+      <div className="sheet-actions">
+        <button type="button" className="secondary-btn" onClick={onClose}>
+          やめる
+        </button>
+        <button type="button" className="primary-btn" disabled={busy || error !== null || !to} onClick={() => void save()}>
+          移す
         </button>
       </div>
     </BottomSheet>

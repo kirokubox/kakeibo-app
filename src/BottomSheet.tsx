@@ -79,6 +79,7 @@ interface ConfirmProps {
   title: string;
   message: string;
   confirmLabel: string;
+  cancelLabel?: string;
   danger?: boolean;
   busy?: boolean;
   onConfirm: () => void;
@@ -86,13 +87,13 @@ interface ConfirmProps {
 }
 
 /** 確認のシート */
-export function ConfirmSheet({ title, message, confirmLabel, danger, busy, onConfirm, onClose }: ConfirmProps) {
+export function ConfirmSheet({ title, message, confirmLabel, cancelLabel = "やめる", danger, busy, onConfirm, onClose }: ConfirmProps) {
   return (
     <BottomSheet title={title} onClose={onClose}>
       <p className="sheet-message">{message}</p>
       <div className="sheet-actions">
         <button type="button" className="secondary-btn" disabled={busy} onClick={onClose}>
-          やめる
+          {cancelLabel}
         </button>
         <button type="button" className={danger ? "danger-btn" : "primary-btn"} disabled={busy} onClick={onConfirm}>
           {confirmLabel}

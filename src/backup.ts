@@ -1,5 +1,6 @@
 import { BACKUP_APP_NAME, BACKUP_SCHEMA_VERSION } from "./constants.js";
 import { isIsoDateTime, isLocalDate, isMonthKey } from "./dateUtils.js";
+import { LEGACY_PLAN_FROM } from "./dayBudgetLogic.js";
 import { isYen } from "./money.js";
 import { isValidPayMonths } from "./payrollLogic.js";
 import { DATA_STORE_NAMES } from "./types.js";
@@ -45,6 +46,8 @@ function isRecord(v: unknown): v is Rec {
 const isStr = (v: unknown): v is string => typeof v === "string";
 const isNonEmptyStr = (v: unknown): v is string => typeof v === "string" && v !== "";
 const isBool = (v: unknown): v is boolean => typeof v === "boolean";
+const isYutoriSetting = (v: unknown): boolean =>
+  typeof v === "object" && v !== null && !Array.isArray(v) && isBool((v as Rec).autoWeekSurplus) && isBool((v as Rec).subtractOverspend) && isLocalDate((v as Rec).since);
 const isBalanceCheck = (v: unknown): boolean =>
   v === null || (typeof v === "object" && !Array.isArray(v) && isLocalDate((v as Rec).date) && isYen((v as Rec).balance));
 
@@ -291,6 +294,7 @@ const checkReserve: Check = (v, at) =>
     opt(v, "targetMonth", at, isMonthKey, "YYYY-MM 形式"),
     opt(v, "closedAt", at, isIsoDateTime, "時刻つきの日時"),
     opt(v, "repeat", at, isBool, "true/false"),
+    opt(v, "yutori", at, isYutoriSetting, "ゆとりの設定（autoWeekSurplus・subtractOverspend・since）"),
   );
 
 const checkReserveMove: Check = (v, at) =>
@@ -300,6 +304,9 @@ const checkReserveMove: Check = (v, at) =>
     reqYen(v, "amount", at),
     reqEnum(v, "kind", ["assign", "release", "spend"], at),
     opt(v, "txId", at, isNonEmptyStr, "文字列"),
+    opt(v, "weekStart", at, isLocalDate, "YYYY-MM-DD 形式"),
+    opt(v, "transferId", at, isNonEmptyStr, "文字列"),
+    opt(v, "counterpartReserveId", at, isNonEmptyStr, "文字列"),
   );
 
 const checkPlanned: Check = (v, at) =>
@@ -329,7 +336,7 @@ const checkBudget: Check = (v, at) => {
     basisProblem = null;
     for (const [k, val] of Object.entries(v.basis)) {
       // 数字（整数）のほか、予算の決め方（mode）の文字列を持つ
-      if (!isYen(val) && !(k === "mode" && (val === "manual" || val === "auto"))) {
+      if (!isYen(val) && !(k === "mode" && (val === "manual" || val === "auto" || val === "daily"))) {
         basisProblem = `${at}.basis.${k} が整数ではありません`;
         break;
       }
@@ -388,6 +395,68 @@ function checkProfile(p: unknown): string | null {
   return first(reqStr(p, "label", at), isIsoDateTime(p.createdAt) ? null : `${at}.createdAt が時刻つきの日時ではありません`);
 }
 
+/** 日の種類ごとの予算の決め方（日の種類の一覧と割り当て）。形が違えば理由を返す */
+function checkDayTypesRule(rule: Rec, at: string): string | null {
+  if (!Array.isArray(rule.types) || rule.types.length === 0) return `${at}.types が1つ以上の配列ではありません`;
+  const ids: string[] = [];
+  for (let i = 0; i < rule.types.length; i++) {
+    const t: unknown = rule.types[i];
+    const p = `${at}.types[${i}]`;
+    if (!isRecord(t)) return `${p} がオブジェクトではありません`;
+    const problem = first(reqId(t, "id", p), reqStr(t, "name", p), isYen(t.amount) && (t.amount as number) >= 0 ? null : `${p}.amount が0以上の整数の金額ではありません`);
+    if (problem !== null) return problem;
+    ids.push(t.id as string);
+  }
+  if (!isRecord(rule.pattern)) return `${at}.pattern がオブジェクトではありません`;
+  const pat = rule.pattern;
+  const pp = `${at}.pattern`;
+  const idArray = (v: unknown): boolean => Array.isArray(v) && v.every((x: unknown) => typeof x === "string" && ids.includes(x));
+  if (pat.kind === "weekday") {
+    if (!Array.isArray(pat.byWeekday) || pat.byWeekday.length !== 7 || !idArray(pat.byWeekday)) return `${pp}.byWeekday が日の種類の id 7つの配列ではありません`;
+    if (pat.holidayType !== undefined && !(typeof pat.holidayType === "string" && ids.includes(pat.holidayType))) return `${pp}.holidayType が日の種類の id ではありません`;
+    return null;
+  }
+  if (pat.kind === "cycle") {
+    if (!isLocalDate(pat.start)) return `${pp}.start が YYYY-MM-DD 形式の実在する日付ではありません`;
+    if (!Array.isArray(pat.sequence) || pat.sequence.length === 0 || !idArray(pat.sequence)) return `${pp}.sequence が日の種類の id の1つ以上の配列ではありません`;
+    return null;
+  }
+  return `${pp}.kind が weekday / cycle のどちらかではありません`;
+}
+
+/** 日ごとの予算の決め方（任意）。無くてもよい・形が違えばエラー */
+function checkBudgetPlans(plans: unknown, at: string): string | null {
+  if (plans === undefined) return null;
+  if (!Array.isArray(plans)) return `${at}.budgetPlans が配列ではありません`;
+  for (let i = 0; i < plans.length; i++) {
+    const e: unknown = plans[i];
+    const p = `${at}.budgetPlans[${i}]`;
+    if (!isRecord(e)) return `${p} がオブジェクトではありません`;
+    if (!isLocalDate(e.from) && e.from !== LEGACY_PLAN_FROM) return `${p}.from が YYYY-MM-DD 形式の実在する日付ではありません`;
+    if (!isRecord(e.rule)) return `${p}.rule がオブジェクトではありません`;
+    const rule = e.rule;
+    const rp = `${p}.rule`;
+    if (rule.kind === "monthTotal" || rule.kind === "perDay") {
+      if (!isYen(rule.amount) || (rule.amount as number) < 0) return `${rp}.amount が0以上の整数の金額ではありません`;
+    } else if (rule.kind === "dayTypes") {
+      const problem = checkDayTypesRule(rule, rp);
+      if (problem !== null) return problem;
+    } else return `${rp}.kind が monthTotal / perDay / dayTypes のどれかではありません`;
+  }
+  return null;
+}
+
+/** 日の種類の付け替え（任意）。日付 → 日の種類の id（空でない文字列） */
+function checkDayTypeOverrides(v: unknown, at: string): string | null {
+  if (v === undefined) return null;
+  if (!isRecord(v)) return `${at}.dayTypeOverrides がオブジェクトではありません`;
+  for (const [date, id] of Object.entries(v)) {
+    if (!isLocalDate(date)) return `${at}.dayTypeOverrides のキー「${date}」が YYYY-MM-DD 形式の実在する日付ではありません`;
+    if (!isNonEmptyStr(id)) return `${at}.dayTypeOverrides["${date}"] が空でない文字列ではありません`;
+  }
+  return null;
+}
+
 function checkSettings(s: unknown): string | null {
   if (!isRecord(s)) return "settings がオブジェクトではありません";
   const at = "settings";
@@ -399,6 +468,9 @@ function checkSettings(s: unknown): string | null {
     // 版0.9.0 までのファイルには無い（無ければ auto・null として読む）
     s.budgetMode === undefined ? null : reqEnum(s, "budgetMode", ["auto", "manual"], at),
     s.monthlyBudget === undefined || s.monthlyBudget === null || (isYen(s.monthlyBudget) && (s.monthlyBudget as number) > 0) ? null : `${at}.monthlyBudget が null または1円以上の整数ではありません`,
+    // v1.5.0（日ごとの予算）より前のファイルには無い
+    checkBudgetPlans(s.budgetPlans, at),
+    checkDayTypeOverrides(s.dayTypeOverrides, at),
     reqEnum(s, "homeMainFigure", ["remaining", "spent"], at),
     reqEnum(s, "weekStart", ["monday", "sunday"], at),
     s.simpleMode === undefined || typeof s.simpleMode === "boolean" ? null : `${at}.simpleMode が true/false ではありません`,

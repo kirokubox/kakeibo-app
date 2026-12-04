@@ -4,6 +4,7 @@ import { planBudgets, planRecalcMonth, planRecalcWeek } from "./budgetLogic";
 import type { BudgetContext } from "./budgetLogic";
 import type { OutlookData } from "./outlookLogic";
 import { getAll, newBase, saveStores } from "./storage";
+import { planYutori } from "./yutoriLogic";
 import type { BudgetSnapshot, CardStatement, PlannedIncome, Settings, SubscriptionReview } from "./types";
 
 /** 使える額・予算・見通しに必要なデータ一式（論理削除したものも含む） */
@@ -48,9 +49,24 @@ async function contextOf(settings: Settings, today: string): Promise<BudgetConte
 /** まだ決まっていない今週・今月の予算を決める(アプリを開いたとき・戻ったとき・日付が変わったとき)。書き込んだ件数を返す */
 export function ensureBudgets(settings: Settings, today: string): Promise<number> {
   return serialized(async () => {
-    const written = planBudgets(await contextOf(settings, today));
-    if (written.length > 0) await saveStores({ budgetSnapshots: written });
-    return written.length;
+    const ctx = await contextOf(settings, today);
+    const written = planBudgets(ctx);
+    // ゆとり：作成と週の余りの同期（予算を決めたあとの記録を見て数える。後から入れた明細にも追いつく）
+    const known = new Map(ctx.snapshots.map((b) => [b.id, b]));
+    for (const b of written) known.set(b.id, b);
+    const yutori = planYutori({
+      reserves: ctx.data.reserves,
+      reserveMoves: ctx.data.reserveMoves,
+      transactions: ctx.data.transactions,
+      snapshots: [...known.values()],
+      settings,
+      today,
+      makeBase: ctx.makeBase,
+      now: new Date().toISOString(),
+    });
+    const count = written.length + yutori.reserves.length + yutori.reserveMoves.length;
+    if (count > 0) await saveStores({ budgetSnapshots: written, reserves: yutori.reserves, reserveMoves: yutori.reserveMoves });
+    return count;
   });
 }
 

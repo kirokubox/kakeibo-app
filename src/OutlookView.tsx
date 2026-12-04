@@ -2,7 +2,7 @@ import { useMemo, useState } from "react";
 import type { EntryMode } from "./EntryView";
 import { InfoNote } from "./InfoNote";
 import type { ReactNode } from "react";
-import { calcUsable, isFirstUse } from "./budgetLogic";
+import { calcUsable, isFirstUse, isManualBudget } from "./budgetLogic";
 import { useBudgetBundle } from "./budgetStore";
 import { Fab } from "./Fab";
 import { Icon } from "./Icon";
@@ -68,6 +68,7 @@ export function OutlookView({ tabBar, today, version, settings, onOpenSettings, 
         bundle={bundle}
         today={today}
         usable={usableNow}
+        manualBudget={isManualBudget(settings)}
         initialOpenId={page.openId}
         initialAdding={page.adding}
         onBack={() => setPage(null)}

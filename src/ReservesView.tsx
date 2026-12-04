@@ -52,6 +52,8 @@ interface Props {
   today: string;
   /** いまの使える額(入れすぎの案内に使う) */
   usable: number | null;
+  /** 予算を自分で決めているか（ゆとりの説明の出し分け） */
+  manualBudget: boolean;
   initialOpenId?: Id | null;
   initialAdding?: boolean;
   onBack: () => void;
@@ -60,7 +62,7 @@ interface Props {
 }
 
 /** 取り置きの一覧の画面(ホームの取り置きの行・見通しタブから開く)。行を押すと出し入れの履歴 */
-export function ReservesView({ bundle, today, usable, initialOpenId = null, initialAdding = false, onBack, onChanged, showToast }: Props) {
+export function ReservesView({ bundle, today, usable, manualBudget, initialOpenId = null, initialAdding = false, onBack, onChanged, showToast }: Props) {
   const [openId, setOpenId] = useState<Id | null>(initialOpenId);
   const [adding, setAdding] = useState(initialAdding);
   const { open, closed } = useMemo(() => splitReserves(bundle.reserves), [bundle.reserves]);
@@ -71,7 +73,7 @@ export function ReservesView({ bundle, today, usable, initialOpenId = null, init
 
   if (opened) {
     return (
-      <ReserveDetailView reserve={opened} bundle={bundle} today={today} usable={usable} onBack={() => setOpenId(null)} onChanged={onChanged} showToast={showToast} />
+      <ReserveDetailView reserve={opened} bundle={bundle} today={today} usable={usable} manualBudget={manualBudget} onBack={() => setOpenId(null)} onChanged={onChanged} showToast={showToast} />
     );
   }
 

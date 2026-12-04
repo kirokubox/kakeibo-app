@@ -5,7 +5,8 @@ import { AdjustSheet } from "./AdjustSheet";
 import type { EntryMode } from "./EntryView";
 import { debitDueNotices, upcomingCardDebits } from "./cardDebitLogic";
 import { BudgetSwitchCard } from "./BudgetCard";
-import { backupNotice, summarizeHome } from "./budgetLogic";
+import { backupNotice, dayTypeInfo, overridesAfterPick, summarizeHome } from "./budgetLogic";
+import { DayTypeSheet } from "./DayTypeSheet";
 import { recalcBudget, useBudgetBundle } from "./budgetStore";
 import { formatMonthDayWeekday, formatMonthJa, nowIso } from "./dateUtils";
 import { Fab } from "./Fab";
@@ -14,7 +15,8 @@ import { formatYen } from "./money";
 import { OutstandingView } from "./OutstandingView";
 import { ReservesView } from "./ReservesView";
 import { BottomSheet } from "./BottomSheet";
-import { newMove, overdueReserves, postponeReserve } from "./reserveLogic";
+import { newMove, overdueReserves, postponeReserve, YUTORI_ID } from "./reserveLogic";
+import { yutoriNotices } from "./yutoriLogic";
 import { newBase, saveRecord, saveStores } from "./storage";
 import { SearchView } from "./SearchView";
 import { estimatedTransactions } from "./recurrence";
@@ -34,6 +36,8 @@ interface Props {
   version: number;
   settings: Settings;
   onOpenSettings: () => void;
+  /** 設定を保存する（日の種類の付け替え。すぐ効く） */
+  onSettingsChange: (next: Settings) => Promise<void>;
   onAdd: (date: string) => void;
   onEdit: (tx: Transaction) => void;
   /** 入力画面を開く（カードの引き落としの記録） */
@@ -54,12 +58,14 @@ interface Props {
 type Page = "home" | "reserves" | "outstanding" | "search";
 
 /** ホーム：今週あと◯円、給料日までに使える額、今月の予算、取り置き、お知らせ、最近の明細 */
-export function HomeView({ tabBar, today, version, settings, onOpenSettings, onAdd, onEdit, onOpenEntry, onOpenPayroll, onGoEntries, onGoAssets, onGoCategories, onGoSummary, onChanged }: Props) {
+export function HomeView({ tabBar, today, version, settings, onOpenSettings, onSettingsChange, onAdd, onEdit, onOpenEntry, onOpenPayroll, onGoEntries, onGoAssets, onGoCategories, onGoSummary, onChanged }: Props) {
   const [page, setPage] = useState<Page>("home");
   const [adjusting, setAdjusting] = useState<Transaction | null>(null);
   // 使う月を過ぎた取り置きの「戻す／延ばす」（v1.4.0）
   const [overdue, setOverdue] = useState<{ reserve: Reserve; balance: number } | null>(null);
   const [reserveOpenId, setReserveOpenId] = useState<Id | null>(null);
+  /** 今週の棒を押した日（日の種類の付け替え。v1.5.0） */
+  const [pickDay, setPickDay] = useState<string | null>(null);
   const [toast, showToast] = useToast();
   const { bundle, error } = useBudgetBundle(version, { settings, today });
 
@@ -89,13 +95,20 @@ export function HomeView({ tabBar, today, version, settings, onOpenSettings, onA
     }
   };
 
+  /** ゆとりのお知らせの操作：今日の日付で入れる／戻す */
+  const moveYutori = (kind: "assign" | "release", amount: number, message: string) => {
+    saveRecord("reserveMoves", newMove(newBase(), YUTORI_ID, kind, amount, today))
+      .then(() => { showToast(message); onChanged(); })
+      .catch((e) => showToast(e instanceof Error ? e.message : "保存できませんでした"));
+  };
+
   const select = (tx: Transaction) => {
     if (tx.type === "adjustment") setAdjusting(tx);
     else onEdit(tx);
   };
 
   if (page === "reserves" && bundle && summary) {
-    return <ReservesView bundle={bundle} today={today} usable={summary.usable.usable} initialOpenId={reserveOpenId} onBack={() => { setReserveOpenId(null); setPage("home"); }} onChanged={onChanged} showToast={showToast} />;
+    return <ReservesView bundle={bundle} today={today} usable={summary.usable.usable} manualBudget={summary.manual} initialOpenId={reserveOpenId} onBack={() => { setReserveOpenId(null); setPage("home"); }} onChanged={onChanged} showToast={showToast} />;
   }
   // ホームの右上の虫めがね（v0.19.0。本人「ホームの右上にも虫眼鏡出してほしい」）。明細タブと同じ検索
   if (page === "search") return <SearchView today={today} version={version} onBack={() => setPage("home")} onEdit={onEdit} onChanged={onChanged} />;
@@ -135,6 +148,23 @@ export function HomeView({ tabBar, today, version, settings, onOpenSettings, onA
         action: { label: "戻す・延ばす", run: () => setOverdue(o) },
       });
     }
+    if (bundle) {
+      for (const n of yutoriNotices(bundle.reserves, bundle.reserveMoves, summary.usable.usable)) {
+        if (n.kind === "fill") {
+          notices.push({
+            key: "yutori-fill",
+            text: `ゆとりが${formatYen(n.amount)}マイナスです。後から入れた明細で、週の余りが減りました`,
+            action: { label: "使える額から埋める", run: () => moveYutori("assign", n.amount, `${formatYen(n.amount)}を使える額から埋めました`) },
+          });
+        } else {
+          notices.push({
+            key: "yutori-return",
+            text: "使える額がマイナスです。ゆとりから戻しますか？",
+            action: { label: "戻す", run: () => moveYutori("release", n.amount, `ゆとりから${formatYen(n.amount)}を戻しました`) },
+          });
+        }
+      }
+    }
     if (summary.salaryPending) {
       notices.push({ key: "salary", text: `${formatMonthDayWeekday(summary.salaryPending)}の給料明細がまだです`, action: { label: "入れる", run: onOpenPayroll } });
     }
@@ -166,6 +196,9 @@ export function HomeView({ tabBar, today, version, settings, onOpenSettings, onA
               week={{
                 week: summary.week,
                 bars: summary.week.bars,
+                dayAmounts: summary.week.dayAmounts,
+                dayTypeIds: summary.week.dayTypeIds,
+                onPickDay: summary.week.dayTypeIds ? setPickDay : undefined,
                 topCategories: summary.week.topCategories,
                 figure: settings.homeMainFigure,
                 today,
@@ -280,6 +313,19 @@ export function HomeView({ tabBar, today, version, settings, onOpenSettings, onA
           showToast={showToast}
           onChanged={onChanged}
           onClose={() => setAdjusting(null)}
+        />
+      )}
+      {pickDay && dayTypeInfo(settings, pickDay) && (
+        <DayTypeSheet
+          date={pickDay}
+          info={dayTypeInfo(settings, pickDay)!}
+          onPick={(typeId) => {
+            const day = pickDay;
+            onSettingsChange({ ...settings, dayTypeOverrides: overridesAfterPick(settings, day, typeId) })
+              .then(() => showToast(typeId === null ? "元に戻しました" : "付け替えました"))
+              .catch((e) => showToast(e instanceof Error ? e.message : "保存できませんでした"));
+          }}
+          onClose={() => setPickDay(null)}
         />
       )}
       {overdue && (

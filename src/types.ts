@@ -139,6 +139,15 @@ export interface Reserve extends Base {
   closedAt?: string;
   /** くり返し使う取り置き（美容院・洋服など）。払っても閉じず、目標額は「1回分の目安」。無ければ1回きり（v0.12.0〜） */
   repeat?: boolean;
+  /** ゆとり（v1.5.0）：週の予算の余りが自動で貯まる取り置き。id は固定の "yutori"（端末をまたいでも1つ）。削除・閉じるはできない */
+  yutori?: {
+    /** 週の余りを自動で入れる */
+    autoWeekSurplus: boolean;
+    /** 予算を超えた週は、超えた分をゆとりから引く */
+    subtractOverspend: boolean;
+    /** この日以降に始まる週から数える（作った日） */
+    since: string;
+  };
 }
 
 export type ReserveMoveKind = "assign" | "release" | "spend";
@@ -148,6 +157,12 @@ export interface ReserveMove extends Base {
   amount: number;
   kind: ReserveMoveKind;
   txId?: Id;
+  /** ゆとりの週の余りの出し入れの印：その週の初日（id は yutori-week-<初日> に固定。v1.5.0） */
+  weekStart?: string;
+  /** 取り置きから取り置きへ移したときの2件に付ける共通のid（v1.5.0） */
+  transferId?: Id;
+  /** 移した相手の取り置きのid（v1.5.0） */
+  counterpartReserveId?: Id;
 }
 
 export interface PlannedExpense extends Base {
@@ -184,8 +199,8 @@ export interface BudgetSnapshot extends Base {
   basis: BudgetBasis;
 }
 
-/** 予算を決めたときの数字。mode は予算の決め方（'manual'＝自分で決めた月の予算。無ければ自動） */
-export type BudgetBasis = { mode?: "manual" | "auto" } & { [key: string]: number | string | undefined };
+/** 予算を決めたときの数字。mode は予算の決め方（'manual'＝旧方式の自分で決めた月の予算、'daily'＝日ごとの額の合計（v1.5.0〜）。無ければ自動） */
+export type BudgetBasis = { mode?: "manual" | "auto" | "daily" } & { [key: string]: number | string | undefined };
 
 export interface CardStatement extends Base {
   cardAccountId: Id;
@@ -207,6 +222,27 @@ export interface SubscriptionReview extends Base {
   items: SubscriptionReviewItem[];
 }
 
+/** 日の種類（仕事日・休日など。初期は work・off の2つ。名前と額は変えられる） */
+export interface DayType {
+  id: string;
+  name: string;
+  amount: number;
+}
+/** 日の種類の割り当て方：曜日で決める／周期（例：4勤2休）で決める */
+export type DayPattern =
+  | { kind: "weekday"; /** 7要素。0=月〜6=日。DayType.id */ byWeekday: string[]; /** 祝日をこの種類にする。無ければ曜日どおり */ holidayType?: string }
+  | { kind: "cycle"; /** 周期の最初の日（YYYY-MM-DD） */ start: string; /** 1日ずつの種類。例：4勤2休＝work×4, off×2 */ sequence: string[] };
+/** 予算の決め方（日の額のもとになる）：区切りの合計／1日の額／日の種類ごと */
+export type BudgetRule =
+  | { kind: "monthTotal"; amount: number }
+  | { kind: "perDay"; amount: number }
+  | { kind: "dayTypes"; types: DayType[]; pattern: DayPattern };
+/** from の日から効く予算の決め方。変えた日より前の日の額は変わらない */
+export interface BudgetPlanEntry {
+  from: string;
+  rule: BudgetRule;
+}
+
 export type BudgetMonthBoundary = "payday" | "calendar";
 export type BudgetMode = "auto" | "manual";
 export type WeekStart = "monday" | "sunday";
@@ -225,6 +261,10 @@ export interface Settings {
   weekStart: WeekStart; // 初期値 'monday'。週の予算・ホームの週・明細の週別・カレンダー・集計の週に効く
   backupReminderDays: number; // 最後のバックアップから何日で知らせるか
   lastBackupAt: string | null;
+  /** 日ごとの予算（manual のとき）。from の古い順。無ければ monthlyBudget を「区切りの合計」として使う（旧設定との互換） */
+  budgetPlans?: BudgetPlanEntry[];
+  /** 日の種類の付け替え（シフト・有休・休日出勤など）。日付 → DayType.id。すぐ効く */
+  dayTypeOverrides?: Record<string, string>;
   /** 画面を簡単にする。未設定はオフ */
   simpleMode?: boolean;
   /** 集計で隠す項目。無い場合は表示モードごとの既定を使う */

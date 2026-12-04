@@ -1,9 +1,13 @@
 // 取り置きのロジック（画面から切り離した純粋なロジック）。
 // 取り置き = 先の出費のために、使える額から先に外しておくお金。残高 = 入れた − 戻した − 使った。
-import { isMonthKey } from "./dateUtils.js";
+import { addDays, isMonthKey } from "./dateUtils.js";
 import { addMonths } from "./periodLogic.js";
 import { formatYen, isYen } from "./money.js";
-import type { Base, Id, Reserve, ReserveMove, ReserveMoveKind, Transaction } from "./types.js";
+import { plannedStatuses } from "./plannedLogic.js";
+import type { Base, Id, PlannedExpense, Reserve, ReserveMove, ReserveMoveKind, Transaction } from "./types.js";
+
+/** ゆとりの id（端末をまたいでも1つ。追加インポートで二重にならない）。v1.5.0 */
+export const YUTORI_ID = "yutori";
 
 export const RESERVE_KIND_LABELS: Record<ReserveMoveKind, string> = { assign: "入れた", release: "戻した", spend: "使った" };
 
@@ -177,13 +181,14 @@ export function afterSpendOffer(reserve: Reserve, balanceAfter: number): AfterSp
   return balanceAfter > 0 ? { kind: "releaseClose", balance: balanceAfter } : { kind: "close" };
 }
 
-/** 一覧の並び：使う月が近い順（月なしは後ろ）、同じなら作った順。閉じたものは別に分ける */
+/** 一覧の並び：ゆとりが一番上、あとは使う月が近い順（月なしは後ろ）、同じなら作った順。閉じたものは別に分ける */
 export function splitReserves(reserves: readonly Reserve[]): { open: Reserve[]; closed: Reserve[] } {
   const active = reserves.filter((r) => r.deletedAt === null);
   const byTarget = (a: Reserve, b: Reserve) =>
     (a.targetMonth ?? "9999-99").localeCompare(b.targetMonth ?? "9999-99") || a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id);
+  const yutoriTop = (a: Reserve, b: Reserve) => Number(b.id === YUTORI_ID) - Number(a.id === YUTORI_ID); // ゆとりは一番上
   return {
-    open: active.filter((r) => !r.closedAt).sort(byTarget),
+    open: active.filter((r) => !r.closedAt).sort((a, b) => yutoriTop(a, b) || byTarget(a, b)),
     closed: active.filter((r) => !!r.closedAt).sort(byTarget),
   };
 }
@@ -215,4 +220,86 @@ export function overdueReserves(reserves: readonly Reserve[], moves: readonly Re
 /** 「月を延ばす」：使う月を今月の翌月にする（過ぎた月から1か月ずつ延ばすと、何度も押すことになるため） */
 export function postponeReserve(reserve: Reserve, today: string): Reserve {
   return { ...reserve, targetMonth: addMonths(today.slice(0, 7), 1) };
+}
+
+// ---- 取り置きから取り置きへ移す（v1.5.0） ----
+
+/** 移す金額のチェック（残高まで）。移す先は呼び出し側で選ばせる */
+export function validateTransfer(amount: number | null, balance: number): string | null {
+  if (amount === null || !isYen(amount) || amount <= 0) return "金額を1円以上で入れてください";
+  if (amount > balance) return "移せるのは残高までです";
+  return null;
+}
+
+/** 移す先に選べる取り置き（開いている・削除していない・移す元以外。ゆとりも入る） */
+export function transferTargets(reserves: readonly Reserve[], fromId: Id): Reserve[] {
+  return splitReserves(reserves).open.filter((r) => r.id !== fromId);
+}
+
+/**
+ * 移すときに書く出し入れ2件：移す元に release、移す先に assign。同じ transferId を付け、互いの counterpartReserveId を持つ。
+ * 2件は1回の saveStores でまとめて書く（片方だけ書かれて残高が合わなくなるのを防ぐ）。取り置きの合計は変わらない
+ */
+export function planTransfer(args: { fromId: Id; toId: Id; amount: number; date: string; transferId: Id; makeBase: () => Base }): ReserveMove[] {
+  const { fromId, toId, amount, date, transferId, makeBase } = args;
+  const out = newMove(makeBase(), fromId, "release", amount, date);
+  out.transferId = transferId;
+  out.counterpartReserveId = toId;
+  const into = newMove(makeBase(), toId, "assign", amount, date);
+  into.transferId = transferId;
+  into.counterpartReserveId = fromId;
+  return [out, into];
+}
+
+export interface TransferShortfall {
+  name: string;
+  /** 移すことで新しく足りなくなる額 */
+  short: number;
+}
+
+/** 移したあとに取り置き済みが足りなくなる予定出費（移す元に結んだ、済みでないもの）。保存はできる注意 */
+export function transferShortfalls(fromId: Id, amount: number, moves: readonly ReserveMove[], planned: readonly PlannedExpense[]): TransferShortfall[] {
+  const before = reserveBalances(moves.filter((m) => m.deletedAt === null));
+  const after = new Map(before);
+  after.set(fromId, (before.get(fromId) ?? 0) - amount);
+  const a = plannedStatuses(planned, before);
+  const b = plannedStatuses(planned, after);
+  const out: TransferShortfall[] = [];
+  for (const p of planned) {
+    if (p.deletedAt !== null || p.reserveId !== fromId) continue;
+    const was = a.get(p.id);
+    const now = b.get(p.id);
+    if (!was || !now) continue;
+    const short = now.shortfall - was.shortfall;
+    if (short > 0) out.push({ name: p.name, short });
+  }
+  return out;
+}
+
+/** 1回きりの取り置きから移して残高が0になったら、閉じるか聞く（自動では閉じない）。くり返し使う・閉じている・ゆとりは聞かない */
+export function shouldOfferCloseAfterTransfer(reserve: Reserve, balanceAfter: number): boolean {
+  return balanceAfter === 0 && !reserve.yutori && afterSpendOffer(reserve, balanceAfter)?.kind === "close";
+}
+
+const md = (date: string) => `${Number(date.slice(5, 7))}/${Number(date.slice(8, 10))}`;
+
+/** 出し入れの履歴の見出し。移したものは「移した → 旅行」「移ってきた ← ゆとり」、ゆとりの週の余りは「週の余り（11/30〜12/6）」 */
+export function moveTitle(m: ReserveMove, nameOf: (reserveId: Id) => string): string {
+  if (m.transferId && m.counterpartReserveId) {
+    return m.kind === "release" ? `移した → ${nameOf(m.counterpartReserveId)}` : `移ってきた ← ${nameOf(m.counterpartReserveId)}`;
+  }
+  if (m.weekStart) {
+    const range = `${md(m.weekStart)}〜${md(addDays(m.weekStart, 6))}`;
+    return m.kind === "assign" ? `週の余り（${range}）` : `予算を超えた週（${range}）`;
+  }
+  return RESERVE_KIND_LABELS[m.kind];
+}
+
+/** 期間の中で、その取り置きから払った額（ホームの予算のカードの「ゆとりから使った額」） */
+export function reserveSpentIn(moves: readonly ReserveMove[], reserveId: Id, span: { start: string; end: string }): number {
+  let sum = 0;
+  for (const m of moves) {
+    if (m.deletedAt === null && m.reserveId === reserveId && m.kind === "spend" && m.date >= span.start && m.date <= span.end) sum += m.amount;
+  }
+  return sum;
 }

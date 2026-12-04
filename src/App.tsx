@@ -238,6 +238,7 @@ export default function App() {
             version={dataVersion}
             settings={settings}
             onOpenSettings={() => setShowSettings(true)}
+            onSettingsChange={updateSettings}
             onAdd={openNew}
             onEdit={openEdit}
             onOpenEntry={openEntry}

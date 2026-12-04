@@ -467,6 +467,12 @@ button.entry-row:active { background: var(--kb-surface-2); }
 .bar-amount { height: 14px; font-size: 0.625rem; color: var(--kb-text-2); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .bar-track { width: 70%; height: 56px; display: flex; align-items: flex-end; background: var(--kb-surface-2); border-radius: var(--kb-radius-s); overflow: hidden; }
 .bar-fill { width: 100%; background: var(--kb-expense); opacity: 0.8; min-height: 0; }
+.bar-track { position: relative; }
+.bar-line { position: absolute; left: 0; right: 0; height: 2px; margin-bottom: -1px; background: var(--kb-text-2); pointer-events: none; }
+.bars.typed .bar-fill { opacity: 0.55; }
+.bars.typed .bar-col.holiday .bar-fill { opacity: 1; }
+.bar-btn { padding: 0; border: 0; background: transparent; font: inherit; color: inherit; cursor: pointer; }
+.bar-btn:active { background: var(--kb-surface-2); }
 .bar-day { font-size: var(--kb-fs-xs); color: var(--kb-text-2); }
 .bar-day.today { color: var(--kb-accent-strong); font-weight: 700; }
 .calendar-card { padding: var(--kb-space-2); }
@@ -833,3 +839,17 @@ button.home-card:active { background: var(--kb-surface-2); }
 /* v1.4.1：お知らせの右のボタンを縦に折り返さない（スマホで「戻す・延ばす」が4行に割れた。本人のスクショ 2026-12-02） */
 .payroll-note > span { flex: 1; min-width: 0; }
 .payroll-note .text-btn { flex: none; white-space: nowrap; padding: 0 var(--kb-space-2); }
+
+/* v1.5.0 日ごとの予算：予算の決め方の画面・日の種類のカレンダー */
+.day-type-field { flex-direction: column; margin-bottom: var(--kb-space-3); }
+.weekday-grid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: var(--kb-space-1); margin: var(--kb-space-3) 0; }
+.weekday-btn { display: flex; flex-direction: column; align-items: center; gap: 2px; min-height: var(--kb-tap); padding: var(--kb-space-2) 0; border: 1px solid var(--kb-line-strong); border-radius: var(--kb-radius-s); background: var(--kb-surface); color: var(--kb-text); font-size: var(--kb-fs-s); }
+.weekday-btn.off { background: var(--kb-accent-soft); border-color: var(--kb-accent); color: var(--kb-accent-strong); }
+.weekday-type { font-size: 0.625rem; color: var(--kb-text-2); white-space: nowrap; overflow: hidden; max-width: 100%; }
+.stepper { display: flex; align-items: center; gap: var(--kb-space-3); }
+.stepper-value { min-width: 3em; text-align: center; font-variant-numeric: tabular-nums; }
+.day-cal-nav { display: flex; align-items: center; justify-content: space-between; padding: 0 var(--kb-space-1) var(--kb-space-2); }
+.day-cal-title { font-weight: 700; }
+.cal-type { display: block; font-size: 0.625rem; line-height: 1.25; color: var(--kb-text-2); white-space: nowrap; overflow: hidden; text-align: center; }
+.cal-type.off { color: var(--kb-accent-strong); font-weight: 600; }
+.cal-dot { margin-left: 1px; color: var(--kb-accent); font-size: 0.5rem; }

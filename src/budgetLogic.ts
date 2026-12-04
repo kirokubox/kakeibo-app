@@ -5,19 +5,24 @@ import { computeBalances, summarizeAccounts } from "./accountLogic.js";
 import { nextPayday, paydayOf } from "./businessDay.js";
 import { addDays, addMonths, daysInMonth, isLocalDate, toDateKey } from "./dateUtils.js";
 import { plannedCommitted, plannedStatuses } from "./plannedLogic.js";
+import { budgetForRange, dayAmountOn, dayTypeOf, LEGACY_PLAN_FROM, ruleAt } from "./dayBudgetLogic.js";
+import type { DayBudgetEnv } from "./dayBudgetLogic.js";
 import { isYen } from "./money.js";
 import { countedExpense, inRange, monthRange, weekRange, weekStartOf } from "./periodLogic.js";
-import { reserveBalances, spendByTx, totalReserveBalance } from "./reserveLogic.js";
+import { reserveBalances, reserveSpentIn, spendByTx, totalReserveBalance, YUTORI_ID } from "./reserveLogic.js";
 import { paydaysBetween, recurringOccurrencesBetween } from "./scheduleLogic.js";
-import type { Account, Base, BudgetBasis, BudgetMode, BudgetSnapshot, Category, DataSet, HolidayShift, Id, Recurring, Settings, Transaction, TransactionTemplate, WeekStart } from "./types.js";
+import type { Account, Base, BudgetBasis, BudgetMode, BudgetPlanEntry, BudgetSnapshot, Category, DataSet, DayType, HolidayShift, Id, Recurring, Settings, Transaction, TransactionTemplate, WeekStart } from "./types.js";
 
 export type BudgetData = Pick<DataSet, "accounts" | "categories" | "transactions" | "recurrings" | "reserves" | "reserveMoves" | "plannedExpenses">;
 /** weekStart は省略すると月曜始まり */
 export type BudgetSettings = Pick<Settings, "payday" | "paydayHolidayShift" | "defenseFund" | "budgetMonthBoundary"> & {
   weekStart?: WeekStart;
-  /** 予算の決め方（省略は自動）。manual は monthlyBudget が1円以上のときだけ効く */
+  /** 予算の決め方（省略は自動）。manual は budgetPlans があるか、monthlyBudget が1円以上のときだけ効く */
   budgetMode?: BudgetMode;
   monthlyBudget?: number | null;
+  /** 日ごとの予算（v1.5.0）。manual のとき、日の額のもとになる */
+  budgetPlans?: BudgetPlanEntry[];
+  dayTypeOverrides?: Record<string, string>;
 };
 type PaydaySettings = { payday: number; paydayHolidayShift: HolidayShift };
 
@@ -409,14 +414,27 @@ function basisNum(basis: BudgetBasis, key: string): number | undefined {
   return typeof v === "number" ? v : undefined;
 }
 
-/** 自分で決める月の予算が使えるか（予算の決め方が manual で、金額が1円以上） */
-export function isManualBudget(s: BudgetSettings): boolean {
-  return s.budgetMode === "manual" && isYen(s.monthlyBudget) && s.monthlyBudget > 0;
+/**
+ * 日ごとの予算のもとになる決め方（from の古い順）。
+ * budgetPlans があればそれ。なければ、manual で monthlyBudget が1円以上なら、区切りの合計として効いているものとして扱う（旧設定との互換。
+ * from は全期間にしておく：今の区切りの始まりにすると、区切りが変わるたびに前の区切りの日の額が0になり、過去の記録の計算し直しが狂うため）
+ */
+export function resolvePlans(s: Pick<BudgetSettings, "budgetMode" | "monthlyBudget" | "budgetPlans">): BudgetPlanEntry[] {
+  if (s.budgetPlans && s.budgetPlans.length > 0) return [...s.budgetPlans].sort((a, b) => a.from.localeCompare(b.from));
+  if (s.budgetMode === "manual" && isYen(s.monthlyBudget) && s.monthlyBudget > 0) {
+    return [{ from: LEGACY_PLAN_FROM, rule: { kind: "monthTotal", amount: s.monthlyBudget } }];
+  }
+  return [];
 }
 
-/** 予算の記録が「自分で決めた」ものか */
+/** 自分で決める予算が使えるか（予算の決め方が manual で、日の額のもとになる決め方がある） */
+export function isManualBudget(s: BudgetSettings): boolean {
+  return s.budgetMode === "manual" && resolvePlans(s).length > 0;
+}
+
+/** 予算の記録が「自分で決めた」ものか（旧方式の manual と、日ごとの額の daily） */
 export function isManualSnapshot(b: BudgetSnapshot): boolean {
-  return b.basis.mode === "manual";
+  return b.basis.mode === "manual" || b.basis.mode === "daily";
 }
 
 /**
@@ -463,44 +481,71 @@ export function currentMonthSpan(s: BudgetSettings, today: string): DateSpan {
   return s.budgetMonthBoundary === "calendar" ? monthRange(today.slice(0, 7)) : paydayPeriodOf(today, s);
 }
 
-// ---- 自分で決める月の予算（改善2） ----
+// ---- 自分で決める予算：日ごとの額（v1.5.0） ----
 
-/** 月の予算（自分で決める）：設定の金額。区切りの始まりに決める */
-export function monthBudgetPlanManual(s: BudgetSettings, span: DateSpan): BudgetPlan {
-  const amount = s.monthlyBudget ?? 0;
-  return { amount, end: span.end, basis: { mode: "manual", monthBudget: amount, days: spanDays(span) } };
-}
-
-/** その日を含む区切りの月の予算（記録があればその金額、なければ今の設定の金額） */
-function manualMonthAmountFor(snapshots: readonly BudgetSnapshot[], s: BudgetSettings, span: DateSpan): number {
-  const snap = findSnapshot(snapshots, "month", span.start);
-  return snap && isManualSnapshot(snap) ? snap.amount : (s.monthlyBudget ?? 0);
+/** 日の額を数えるための材料（設定から）。plans を差し替えたいとき（保存前の確認）は第2引数 */
+export function dayBudgetEnv(s: BudgetSettings, plans: readonly BudgetPlanEntry[] = resolvePlans(s)): DayBudgetEnv {
+  return { plans, overrides: s.dayTypeOverrides, periodOf: (date) => currentMonthSpan(s, date) };
 }
 
 /**
- * 週の予算（自分で決める）＝（月の予算 − この区切りで週の初日の前日までに使った額）÷ 区切りの残り日数（週の初日から区切りの最後まで）
- * × その週のうち区切りに入る日数。円未満は切り捨て、0未満は0。区切りをまたぐ週は、前半の分だけ（後半は weekWithTail で足す）。
+ * ある週（など期間）の予算額。次の担当（ゆとりの週の余り）が使う。
+ *  ・自分で決める予算：その期間の日の額の合計（週が区切りをまたいでもよい）
+ *  ・自動：その週の記録の金額（記録がなければ null）。auto の計算そのものは変えない
  */
-export function weekBudgetPlanManual(data: BudgetData, s: BudgetSettings, snapshots: readonly BudgetSnapshot[], first: string, end: string = addDays(first, 6)): BudgetPlan {
-  const period = currentMonthSpan(s, first);
-  const monthBudget = manualMonthAmountFor(snapshots, s, period);
-  const txs = data.transactions.filter((t) => t.deletedAt === null);
-  const used = first > period.start ? variableSpent(txs, { start: period.start, end: addDays(first, -1) }, spendByTx(data.reserveMoves)) : 0;
-  const remainingDays = Math.max(1, daysBetween(first, period.end) + 1);
-  const headDays = Math.min(spanDays({ start: first, end }), remainingDays);
-  const head = Math.max(0, Math.floor((Math.max(0, monthBudget - used) * headDays) / remainingDays));
-  return { amount: head, end, basis: { mode: "manual", monthBudget, used, remainingDays, headDays, head } };
+export function weekBudgetAmount(s: BudgetSettings, snapshots: readonly BudgetSnapshot[], span: DateSpan): number | null {
+  if (isManualBudget(s)) return budgetForRange(dayBudgetEnv(s), span);
+  return findSnapshot(snapshots, "week", span.start)?.amount ?? null;
 }
 
-/** 区切りの始まりの日（給料日の区切りなら給料日、暦月なら1日）が from〜to にあるもの */
-function periodStartsBetween(s: BudgetSettings, from: string, to: string): string[] {
-  if (s.budgetMonthBoundary !== "calendar") return paydaysBetween(s, from, to);
-  const out: string[] = [];
-  for (let ym = from.slice(0, 7); `${ym}-01` <= to; ym = addMonths(ym, 1)) {
-    const d = `${ym}-01`;
-    if (d >= from && d <= to) out.push(d);
-  }
-  return out;
+/** 日ごとの額で決める予算（週・月の記録に入れる） */
+export function dailyBudgetPlan(s: BudgetSettings, span: DateSpan): BudgetPlan {
+  const amount = budgetForRange(dayBudgetEnv(s), span);
+  return { amount, end: span.end, basis: { mode: "daily", days: spanDays(span) } };
+}
+
+/** 次の区切りの始まりの日 */
+export function nextPeriodStart(s: BudgetSettings, today: string): string {
+  return addDays(currentMonthSpan(s, today).end, 1);
+}
+
+/** 日の種類の付け替えシート用：その日の日の種類の選択肢と、今の種類・上書きの有無。「日の種類ごと」の日でなければ null */
+export function dayTypeInfo(s: BudgetSettings, date: string): { types: DayType[]; typeId: string | null; overridden: boolean } | null {
+  const rule = ruleAt(resolvePlans(s), date);
+  if (!rule || rule.kind !== "dayTypes") return null;
+  return { types: rule.types, typeId: dayTypeOf(rule, s.dayTypeOverrides, date), overridden: s.dayTypeOverrides?.[date] !== undefined };
+}
+
+/** ある日の種類を付け替えたあとの dayTypeOverrides（typeId が null、または元の種類と同じなら上書きを消す） */
+export function overridesAfterPick(s: BudgetSettings, date: string, typeId: string | null): Record<string, string> {
+  const next = { ...(s.dayTypeOverrides ?? {}) };
+  const original = dayTypeOf(ruleAt(resolvePlans(s), date), undefined, date);
+  if (typeId === null || typeId === original) delete next[date];
+  else next[date] = typeId;
+  return next;
+}
+
+export interface BudgetOverspend {
+  /** 今日から今の区切りの終わりまでの日の額の合計 */
+  total: number;
+  /** 今日の使える額（マイナスは0） */
+  usable: number;
+  /** 今の使える額で区切りの終わりまで収まる1日の額 */
+  fitPerDay: number;
+  days: number;
+}
+
+/**
+ * 逆転のチェック（保存前）：plans にしたとき、今日から今の区切りの終わりまでの日の額の合計が、今日の使える額をこえるか。
+ * こえなければ null。保存はできる（注意を出すだけ）。
+ */
+export function budgetOverspend(data: BudgetData, s: BudgetSettings, plans: readonly BudgetPlanEntry[], today: string): BudgetOverspend | null {
+  const end = currentMonthSpan(s, today).end;
+  const total = budgetForRange(dayBudgetEnv(s, plans), { start: today, end });
+  const usable = Math.max(0, calcUsable(data, s, today).usable);
+  if (total <= usable) return null;
+  const days = daysBetween(today, end) + 1;
+  return { total, usable, fitPerDay: Math.floor(usable / days), days };
 }
 
 export function findSnapshot(snapshots: readonly BudgetSnapshot[], period: "week" | "month", start: string): BudgetSnapshot | undefined {
@@ -538,21 +583,12 @@ function stamp(base: Base, period: "week" | "month", start: string, plan: Budget
 /**
  * 給料日をまたぐ週の、給料日から日曜までの分を足した週の予算（足すものがなければ null）。
  * 足すのは、給料日が来て、その区切りの給料が入ってから（force なら給料を待たない）。
- * 自分で決める月の予算のときは、新しい区切りの始まりが来たら（給料を待たず）、新しい月の予算 ÷ 新しい区切りの日数 × 後半の日数を足す。
+ * 自分で決める予算のときは足さない（週の予算＝その週の日の額の合計で、区切りをまたいでもそのまま数えるため）。
  */
 export function weekWithTail(week: BudgetSnapshot, ctx: BudgetContext, force = false): BudgetSnapshot | null {
   const last = week.end;
-  if (isManualBudget(ctx.settings)) {
-    const start = periodStartsBetween(ctx.settings, addDays(week.start, 1), last)[0];
-    if (!start || start > ctx.today) return null;
-    if (!force && basisNum(week.basis, "tail") !== undefined) return null;
-    const span = currentMonthSpan(ctx.settings, start);
-    const monthBudget = manualMonthAmountFor(ctx.snapshots, ctx.settings, span);
-    const tailDays = daysBetween(start, last) + 1;
-    const tail = Math.max(0, Math.floor((monthBudget * tailDays) / spanDays(span)));
-    const head = basisNum(week.basis, "head") ?? week.amount - (basisNum(week.basis, "tail") ?? 0);
-    return { ...week, amount: head + tail, basis: { ...week.basis, mode: "manual", head, tail, tailDays, tailMonthBudget: monthBudget } };
-  }
+  // 自分で決める予算は、週の予算がその週の日の額の合計なので、給料日からの分を足す必要がない
+  if (isManualBudget(ctx.settings)) return null;
   const payday = paydaysBetween(ctx.settings, addDays(week.start, 1), last)[0];
   if (!payday || payday > ctx.today) return null;
   if (!force) {
@@ -573,37 +609,38 @@ function withSnapshots(snapshots: readonly BudgetSnapshot[], written: Iterable<B
   return [...map.values()];
 }
 
-/** 自分で決める月の予算のとき：まだ決まっていない（または決め方が違う）今月・今週の予算を決める */
+/** 直近何週間に終わった日ごとの額の記録を、計算し直すか */
+const RECALC_WEEKS = 8;
+
+/** 日ごとの額の記録を作る・直す。金額・期間が同じなら何もしない（開くたびに書き込まない） */
+function dailySnapshot(ctx: BudgetContext, period: "week" | "month", span: DateSpan, existing: BudgetSnapshot | undefined): BudgetSnapshot | null {
+  const plan = dailyBudgetPlan(ctx.settings, span);
+  if (existing && existing.basis.mode === "daily" && existing.amount === plan.amount && existing.end === plan.end) return null;
+  return stamp(ctx.makeBase(), period, span.start, plan, existing, existing ? ctx.nowMs : undefined);
+}
+
+/**
+ * 自分で決める予算のとき：今週・今月を日の額の合計で決め、日ごとの額で決めた直近8週間に終わった記録も計算し直す
+ * （日の種類の付け替えや、遅れて決めた plans を反映するため）。旧方式（mode が manual）の過去の記録は触らない。
+ */
 function planBudgetsManual(ctx: BudgetContext): BudgetSnapshot[] {
-  const { data, settings: s, today } = ctx;
+  const { settings: s, today } = ctx;
   const out = new Map<Id, BudgetSnapshot>();
-  const now = ctx.nowMs;
 
   const monthSpan = currentMonthSpan(s, today);
-  const existingMonth = findSnapshot(ctx.snapshots, "month", monthSpan.start);
-  if (!existingMonth) {
-    const month = stamp(ctx.makeBase(), "month", monthSpan.start, monthBudgetPlanManual(s, monthSpan));
-    out.set(month.id, month);
-  } else if (!isManualSnapshot(existingMonth)) {
-    // 予算の決め方を自動から切り替えた直後：今の区切りの記録を、自分で決めた月の予算に入れ替える
-    const month = stamp(ctx.makeBase(), "month", monthSpan.start, monthBudgetPlanManual(s, monthSpan), existingMonth, now);
-    out.set(month.id, month);
-  }
+  const month = dailySnapshot(ctx, "month", monthSpan, findSnapshot(ctx.snapshots, "month", monthSpan.start));
+  if (month) out.set(month.id, month);
   const snaps = withSnapshots(ctx.snapshots, out.values());
 
   const weekSpan = weekSpanOf(today, s, snaps);
-  const existingWeek = findSnapshot(snaps, "week", weekSpan.start);
-  let week: BudgetSnapshot | undefined = existingWeek;
-  if (!existingWeek) {
-    week = stamp(ctx.makeBase(), "week", weekSpan.start, weekBudgetPlanManual(data, s, snaps, weekSpan.start, weekSpan.end));
-    out.set(week.id, week);
-  } else if (!isManualSnapshot(existingWeek)) {
-    week = stamp(ctx.makeBase(), "week", weekSpan.start, weekBudgetPlanManual(data, s, snaps, weekSpan.start, weekSpan.end), existingWeek, now);
-    out.set(week.id, week);
-  }
-  if (week) {
-    const withTail = weekWithTail(week, { ...ctx, snapshots: snaps });
-    if (withTail) out.set(withTail.id, withTail);
+  const week = dailySnapshot(ctx, "week", weekSpan, findSnapshot(snaps, "week", weekSpan.start));
+  if (week) out.set(week.id, week);
+
+  const since = addDays(today, -7 * RECALC_WEEKS);
+  for (const b of ctx.snapshots) {
+    if (b.deletedAt !== null || b.basis.mode !== "daily" || b.end >= today || b.end < since || out.has(b.id)) continue;
+    const redo = dailySnapshot(ctx, b.period, { start: b.start, end: b.end }, b);
+    if (redo) out.set(redo.id, redo);
   }
   return [...out.values()];
 }
@@ -651,9 +688,7 @@ export function planBudgets(ctx: BudgetContext): BudgetSnapshot[] {
 export function planRecalcWeek(ctx: BudgetContext): BudgetSnapshot[] {
   const span = weekSpanOf(ctx.today, ctx.settings, ctx.snapshots);
   const existing = findSnapshot(ctx.snapshots, "week", span.start);
-  const plan = isManualBudget(ctx.settings)
-    ? weekBudgetPlanManual(ctx.data, ctx.settings, ctx.snapshots, span.start, span.end)
-    : weekBudgetPlan(ctx.data, ctx.settings, span.start, span.end);
+  const plan = isManualBudget(ctx.settings) ? dailyBudgetPlan(ctx.settings, span) : weekBudgetPlan(ctx.data, ctx.settings, span.start, span.end);
   let week = stamp(ctx.makeBase(), "week", span.start, plan, existing, existing ? ctx.nowMs : undefined);
   const withTail = weekWithTail(week, ctx, true);
   if (withTail) week = withTail;
@@ -662,24 +697,17 @@ export function planRecalcWeek(ctx: BudgetContext): BudgetSnapshot[] {
 
 /**
  * 今の額で決め直す（まだ決まっていなければ決める）。今月の予算。給料日の区切りのときは、またぐ週の分も合わせて直す。
- * 自分で決める月の予算のときは、今の設定の金額で決め直し、今週の予算も新しい金額から計算しなおす。
+ * 自分で決める予算のときは、日の額の合計で決め直し、今週の予算も計算しなおす（画面の入口は出していない）。
  */
 export function planRecalcMonth(ctx: BudgetContext): BudgetSnapshot[] {
   const { data, settings: s, today } = ctx;
   const span = currentMonthSpan(s, today);
   const existing = findSnapshot(ctx.snapshots, "month", span.start);
   if (isManualBudget(s)) {
-    const month = stamp(ctx.makeBase(), "month", span.start, monthBudgetPlanManual(s, span), existing, existing ? ctx.nowMs : undefined);
+    const month = stamp(ctx.makeBase(), "month", span.start, dailyBudgetPlan(s, span), existing, existing ? ctx.nowMs : undefined);
     const out: BudgetSnapshot[] = [month];
     const snaps = withSnapshots(ctx.snapshots, out);
-    const weekCtx = { ...ctx, snapshots: snaps };
-    for (const w of planRecalcWeek(weekCtx)) out.push(w);
-    // 区切りをまたぐ週が今週と別なら、その週の後半（新しい区切りの分）も直す
-    const crossing = findWeekContaining(snaps, span.start);
-    if (crossing && !out.some((b) => b.id === crossing.id)) {
-      const withTail = weekWithTail(crossing, weekCtx, true);
-      if (withTail) out.push(withTail);
-    }
+    for (const w of planRecalcWeek({ ...ctx, snapshots: snaps })) out.push(w);
     return out;
   }
   const plan = s.budgetMonthBoundary === "calendar" ? monthBudgetPlanCalendar(data, s, today.slice(0, 7)) : monthBudgetPlanPayday(data, s, span.start);
@@ -728,9 +756,21 @@ export interface HomeSummary {
   hasTransactions: boolean;
   /** 資産も明細もない（はじめて開いた人）。内訳の数字・見通しの表は出さず、「はじめに」を出す */
   firstUse: boolean;
-  week: BudgetFigure & { bars: Array<{ date: string; amount: number }>; topCategories: VariableCategoryTotal[] };
+  week: BudgetFigure & {
+    bars: Array<{ date: string; amount: number }>;
+    topCategories: VariableCategoryTotal[];
+    /** 自分で決めているとき：棒ごとの日の額（線）。自動のときは null */
+    dayAmounts: number[] | null;
+    /** 「日の種類ごと」のとき：棒ごとの日の種類の id（休日の棒を濃くする・押して付け替える）。それ以外は null */
+    dayTypeIds: Array<string | null> | null;
+  };
   /** weeks：区切りの中の週ごとの使った額（「今月」の棒） */
-  month: BudgetFigure & { weeks: Array<{ start: string; end: string; amount: number }>; topCategories: VariableCategoryTotal[] };
+  month: BudgetFigure & {
+    weeks: Array<{ start: string; end: string; amount: number }>;
+    topCategories: VariableCategoryTotal[];
+    /** この区切りの中で、ゆとりから払った額（予算の外。使った額には入らない。v1.5.0） */
+    yutoriSpent: number;
+  };
   reserveTotal: number;
   /** 今の給料日が来ているのに給料がまだ入っていない（その給料日） */
   salaryPending: string | null;
@@ -783,6 +823,10 @@ export function summarizeHome(data: BudgetData, snapshots: readonly BudgetSnapsh
   const weekDaysLeft = Math.min(daysBetween(today, weekSpan.end) + 1, usable.days);
   const weekCap = limit ? weekSpent + Math.floor((Math.max(0, usable.usable) * weekDaysLeft) / usable.days) : null;
   const weekFig = weekSnap ? cappedBudget(weekSnap.amount, weekCap) : null;
+  const barDates = variableByDay(txs, weekSpan.start, spanDays(weekSpan), spentMap);
+  const dayEnv = manual ? dayBudgetEnv(s) : null;
+  const dayAmounts = dayEnv ? barDates.map((b) => dayAmountOn(dayEnv, b.date)) : null;
+  const dayTypeIds = dayEnv && barDates.some((b) => ruleAt(dayEnv.plans, b.date)?.kind === "dayTypes") ? barDates.map((b) => dayTypeOf(ruleAt(dayEnv.plans, b.date), s.dayTypeOverrides, b.date)) : null;
   const monthFig = monthSnap ? cappedBudget(monthSnap.amount, limit ? limit.month : null) : null;
   const salaryPending = today >= period.start && !salaryEntered(data, period) && txs.length > 0 ? period.start : null;
 
@@ -799,8 +843,10 @@ export function summarizeHome(data: BudgetData, snapshots: readonly BudgetSnapsh
       remaining: weekFig ? weekFig.budget - weekSpent : null,
       budget: weekFig ? weekFig.budget : null,
       capped: weekFig?.capped ?? false,
-      bars: variableByDay(txs, weekSpan.start, spanDays(weekSpan), spentMap),
+      bars: barDates,
       topCategories: variableCategoryTotals(txs, data.categories, weekSpan, spentMap).slice(0, 3),
+      dayAmounts,
+      dayTypeIds,
     },
     month: {
       start: monthRangeNow.start,
@@ -813,6 +859,7 @@ export function summarizeHome(data: BudgetData, snapshots: readonly BudgetSnapsh
       capped: monthFig?.capped ?? false,
       weeks: variableByWeek(txs, monthRangeNow, s.weekStart ?? "monday", spentMap),
       topCategories: variableCategoryTotals(txs, data.categories, monthRangeNow, spentMap).slice(0, 3),
+      yutoriSpent: reserveSpentIn(data.reserveMoves, YUTORI_ID, monthRangeNow),
     },
     reserveTotal: usable.reserveTotal,
     salaryPending,

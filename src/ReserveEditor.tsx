@@ -22,6 +22,7 @@ export function ReserveEditor({ reserve, reserves, showToast, onDone, onClose }:
   const [month, setMonth] = useState(reserve?.targetMonth ?? "");
   const [busy, setBusy] = useState(false);
   const [touched, setTouched] = useState(false);
+  const isYutori = reserve?.yutori !== undefined; // ゆとりは名前だけ直せる（種類・目標・使う月は固定）
   const error = validateReserveDraft({ name, targetAmount: target, targetMonth: repeat ? "" : month }, reserves, reserve?.id);
 
   const save = async () => {
@@ -30,6 +31,12 @@ export function ReserveEditor({ reserve, reserves, showToast, onDone, onClose }:
     setBusy(true);
     try {
       const next: Reserve = { ...(reserve ?? { ...newBase(), name: "" }), name: name.trim() };
+      if (isYutori) {
+        await saveRecord("reserves", next);
+        showToast("名前を直しました");
+        onDone();
+        return;
+      }
       if (repeat) next.repeat = true;
       else delete next.repeat;
       if (target !== null) next.targetAmount = target;
@@ -48,6 +55,7 @@ export function ReserveEditor({ reserve, reserves, showToast, onDone, onClose }:
   return (
     <BottomSheet title={reserve ? "取り置きを直す" : "取り置きを作る"} onClose={onClose}>
       <div className="form">
+        {!isYutori && (
         <div className="field">
           <span className="field-label">種類</span>
           <div className="segmented" role="group" aria-label="取り置きの種類">
@@ -64,17 +72,20 @@ export function ReserveEditor({ reserve, reserves, showToast, onDone, onClose }:
               : "旅行・帰省・家電など、1回使ったら終わる取り置き。払ったあとに、残りを戻して閉じるかを選べます。"}
           </p>
         </div>
+        )}
         <div className="field">
           <label className="field-label" htmlFor="reserve-name">
             名前
           </label>
           <input id="reserve-name" className="text-input" type="text" value={name} placeholder={repeat ? "例：美容院" : "例：旅行"} autoFocus onChange={(e) => setName(e.target.value)} />
         </div>
+        {!isYutori && (
         <div className="field">
           <span className="field-label">{repeat ? "1回分の目安（なくてもよい）" : "目標額（なくてもよい）"}</span>
           <YenInput value={target} onChange={setTarget} ariaLabel="目標額" />
         </div>
-        {!repeat && (
+        )}
+        {!repeat && !isYutori && (
         <div className="field">
           <label className="field-label" htmlFor="reserve-month">
             使う月（なくてもよい）

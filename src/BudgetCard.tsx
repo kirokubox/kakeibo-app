@@ -6,28 +6,49 @@ import type { BudgetFigure } from "./budgetLogic";
 import { KebabMenu } from "./KebabMenu";
 import { formatYen } from "./money";
 import { periodLabel } from "./outlookLogic";
+import { OFF_TYPE_ID } from "./dayBudgetLogic";
 import { weekdayShort } from "./periodLogic";
 import type { HomeMainFigure } from "./types";
 
 interface BarProps {
   bars: Array<{ date: string; amount: number }>;
   today: string;
+  /** 自分で決めているとき：棒ごとの日の額（横線で出す） */
+  dayAmounts?: number[] | null;
+  /** 「日の種類ごと」のとき：棒ごとの日の種類の id（休日の棒を濃くする） */
+  dayTypeIds?: Array<string | null> | null;
+  /** 棒を押したとき（日の種類の付け替え。日の種類ごとのときだけ） */
+  onPickDay?: (date: string) => void;
 }
 
-/** 日ごとの使った額の小さな棒(月〜日) */
-function DayBars({ bars, today }: BarProps) {
-  const max = Math.max(1, ...bars.map((b) => b.amount));
+/** 日ごとの使った額の小さな棒(月〜日)。自分で決めているときは日の額の線、日の種類ごとのときは休日の棒を濃く */
+function DayBars({ bars, today, dayAmounts, dayTypeIds, onPickDay }: BarProps) {
+  const max = Math.max(1, ...bars.map((b) => b.amount), ...(dayAmounts ?? []));
+  const typed = !!dayTypeIds && !!onPickDay;
   return (
-    <div className="bars home-bars" aria-label="日ごとの使った額">
-      {bars.map((b) => (
-        <div key={b.date} className="bar-col">
-          <span className="bar-amount">{b.amount > 0 ? b.amount.toLocaleString("ja-JP") : ""}</span>
-          <span className="bar-track">
-            <span className="bar-fill" style={{ height: `${Math.round((b.amount / max) * 100)}%` }} />
-          </span>
-          <span className={`bar-day${b.date === today ? " today" : ""}`}>{weekdayShort(b.date)}</span>
-        </div>
-      ))}
+    <div className={`bars home-bars${typed ? " typed" : ""}`} aria-label="日ごとの使った額">
+      {bars.map((b, i) => {
+        const inner = (
+          <>
+            <span className="bar-amount">{b.amount > 0 ? b.amount.toLocaleString("ja-JP") : ""}</span>
+            <span className="bar-track">
+              <span className="bar-fill" style={{ height: `${Math.round((b.amount / max) * 100)}%` }} />
+              {dayAmounts && dayAmounts[i] > 0 && <span className="bar-line" style={{ bottom: `${Math.round((dayAmounts[i] / max) * 100)}%` }} title={`日の額 ${dayAmounts[i].toLocaleString("ja-JP")}円`} />}
+            </span>
+            <span className={`bar-day${b.date === today ? " today" : ""}`}>{weekdayShort(b.date)}</span>
+          </>
+        );
+        const cls = `bar-col${dayTypeIds?.[i] === OFF_TYPE_ID ? " holiday" : ""}`;
+        return typed ? (
+          <button key={b.date} type="button" className={`${cls} bar-btn`} aria-label={`${b.date}の日の種類を切り替える`} onClick={() => onPickDay(b.date)}>
+            {inner}
+          </button>
+        ) : (
+          <div key={b.date} className={cls}>
+            {inner}
+          </div>
+        );
+      })}
     </div>
   );
 }
@@ -86,20 +107,16 @@ function CardHead({ switcher, label, period, menu }: { switcher?: ReactNode; lab
 }
 
 /** 決め直しの確認つき︙メニュー */
-function RecalcMenu({ label, onRecalc, manual }: { label: string; onRecalc: () => Promise<void>; manual?: boolean }) {
+function RecalcMenu({ label, onRecalc }: { label: string; onRecalc: () => Promise<void> }) {
   const [asking, setAsking] = useState(false);
   const [busy, setBusy] = useState(false);
   return (
     <>
-      <KebabMenu items={[{ label: manual ? "今の金額で決め直す" : "今の額で決め直す", onSelect: () => setAsking(true) }]} />
+      <KebabMenu items={[{ label: "今の額で決め直す", onSelect: () => setAsking(true) }]} />
       {asking && (
         <ConfirmSheet
           title={`${label}を決め直しますか`}
-          message={
-            manual
-              ? "設定の月の予算の金額で、今の区切りの予算を決めなおします。金額を変えたあとに、今の区切りにすぐ効かせたいときに使います。"
-              : "今あるデータで、期間のはじめの時点の使える額から計算しなおします。給料明細を遅れて入れたときや、大きな入力漏れを直したときに使います。"
-          }
+          message="今あるデータで、期間のはじめの時点の使える額から計算しなおします。給料明細を遅れて入れたときや、大きな入力漏れを直したときに使います。"
           confirmLabel="決め直す"
           busy={busy}
           onConfirm={() => {
@@ -146,12 +163,16 @@ function TopCategories({ label, categories }: { label: string; categories: Array
   );
 }
 
+type BarExtras = Pick<BarProps, "dayAmounts" | "dayTypeIds" | "onPickDay">;
+
+const CAPPED_NOTE = "予算より使える額が少ないため、使える額で出しています";
+
 /** 一番大きい数字のカード(今週)。設定 homeMainFigure で「あと◯円」か「使った額」を大きく出す */
-export function WeekCard({ week, bars, topCategories, figure, today, hasData, onRecalc, limitText, manual, switcher, simple = false }: Common & { week: BudgetFigure; bars: BarProps["bars"]; topCategories: Array<{ id: string | null; name: string; amount: number }>; figure: HomeMainFigure; today: string; hasData: boolean; /** かんたん表示：予算の決め直しの「…」を出さない */ simple?: boolean }) {
+export function WeekCard({ week, bars, dayAmounts, dayTypeIds, onPickDay, topCategories, figure, today, hasData, onRecalc, limitText, manual, switcher, simple = false }: Common & BarExtras & { week: BudgetFigure; bars: BarProps["bars"]; topCategories: Array<{ id: string | null; name: string; amount: number }>; figure: HomeMainFigure; today: string; hasData: boolean; /** かんたん表示：予算の決め直しの「…」を出さない */ simple?: boolean }) {
   const budget = week.budget;
   return (
     <section className="card home-card main-card" aria-label="今週">
-      <CardHead switcher={switcher} label="今週" period={periodLabel(week.start, week.end)} menu={!simple && <RecalcMenu label="今週の予算" onRecalc={onRecalc} manual={manual} />} />
+      <CardHead switcher={switcher} label="今週" period={periodLabel(week.start, week.end)} menu={!simple && !manual && <RecalcMenu label="今週の予算" onRecalc={onRecalc} />} />
       {week.remaining === null || budget === null ? (
         !hasData ? (
           <span className="home-hint">明細を入れると、今週の予算が決まります</span>
@@ -186,10 +207,13 @@ export function WeekCard({ week, bars, topCategories, figure, today, hasData, on
               </span>
             </>
           )}
-          <DayBars bars={bars} today={today} />
+          <DayBars bars={bars} today={today} dayAmounts={dayAmounts} dayTypeIds={dayTypeIds} onPickDay={onPickDay} />
           <TopCategories label="今週多かったもの" categories={topCategories} />
-          <InfoNote label="数え方">使った額は明細の日付で数えます。今週内の先の日付は今週に入り、来週以降は入りません。</InfoNote>
-          {week.capped ? <span className="home-limit">給料日までに使える額に合わせました</span> : limitText && <span className="home-limit">{limitText}</span>}
+          <InfoNote label="数え方">
+            使った額は明細の日付で数えます。今週内の先の日付は今週に入り、来週以降は入りません。
+            {dayAmounts && (dayTypeIds ? "棒の横線は日の額、濃い棒は休日です。棒を押すと、その日の種類を切り替えられます。" : "棒の横線は日の額です。")}
+          </InfoNote>
+          {week.capped ? <span className="home-limit">{CAPPED_NOTE}</span> : limitText && <span className="home-limit">{limitText}</span>}
         </>
       )}
     </section>
@@ -197,11 +221,11 @@ export function WeekCard({ week, bars, topCategories, figure, today, hasData, on
 }
 
 /** 今月の予算のカード */
-export function MonthCard({ month, hasData, onRecalc, onOpenPayroll, limitText, manual, switcher, today }: Common & { month: BudgetFigure & { weeks?: Array<{ start: string; end: string; amount: number }>; topCategories?: Array<{ id: string | null; name: string; amount: number }> }; hasData: boolean; today: string }) {
+export function MonthCard({ month, hasData, onRecalc, onOpenPayroll, limitText, manual, switcher, today }: Common & { month: BudgetFigure & { weeks?: Array<{ start: string; end: string; amount: number }>; topCategories?: Array<{ id: string | null; name: string; amount: number }>; yutoriSpent?: number }; hasData: boolean; today: string }) {
   const budget = month.budget;
   return (
     <section className={`card home-card${switcher ? " main-card" : ""}`} aria-label="今月の予算">
-      <CardHead switcher={switcher} label="今月の予算" period={periodLabel(month.start, month.end)} menu={<RecalcMenu label="今月の予算" onRecalc={onRecalc} manual={manual} />} />
+      <CardHead switcher={switcher} label="今月の予算" period={periodLabel(month.start, month.end)} menu={!manual && <RecalcMenu label="今月の予算" onRecalc={onRecalc} />} />
       {month.remaining === null || budget === null ? (
         !hasData ? (
           <span className="home-hint">明細を入れると、今月の予算が決まります</span>
@@ -229,9 +253,14 @@ export function MonthCard({ month, hasData, onRecalc, onOpenPayroll, limitText, 
             <span>使った額 {formatYen(month.spent)}</span>
             <span>予算 {formatYen(budget)}</span>
           </span>
+          {month.yutoriSpent !== undefined && month.yutoriSpent > 0 && (
+            <span className="home-sub">
+              <span>ゆとりから使った額 {formatYen(month.yutoriSpent)}</span>
+            </span>
+          )}
           {month.weeks && month.weeks.length > 0 && <WeekBars weeks={month.weeks} today={today} />}
           {month.topCategories && <TopCategories label="今月多かったもの" categories={month.topCategories} />}
-          {month.capped ? <span className="home-limit">給料日までに使える額に合わせました</span> : limitText && <span className="home-limit">{limitText}</span>}
+          {month.capped ? <span className="home-limit">{CAPPED_NOTE}</span> : limitText && <span className="home-limit">{limitText}</span>}
         </>
       )}
     </section>

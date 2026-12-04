@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import { weekdayHeads } from "./periodLogic";
 import type { CalendarCell } from "./periodLogic";
 import type { WeekStart } from "./types";
@@ -9,10 +10,12 @@ interface Props {
   today: string;
   selected: string;
   onSelect: (date: string) => void;
+  /** マスの中に足す表示（日の種類のカレンダーなど）。無ければ今までどおり */
+  renderExtra?: (cell: CalendarCell) => ReactNode;
 }
 
 /** 月のカレンダー（週の始まりは設定の月曜か日曜）。各日に収入（青）と支出（赤） */
-export function CalendarMonth({ cells, weekStart = "monday", today, selected, onSelect }: Props) {
+export function CalendarMonth({ cells, weekStart = "monday", today, selected, onSelect, renderExtra }: Props) {
   const heads = weekdayHeads(weekStart);
   return (
     <div className="calendar" role="grid" aria-label="日別のカレンダー">
@@ -34,6 +37,7 @@ export function CalendarMonth({ cells, weekStart = "monday", today, selected, on
           <span className="cal-day">{Number(c.date.slice(8))}</span>
           {c.income > 0 && <span className="cal-income">{c.income.toLocaleString("ja-JP")}</span>}
           {c.expense > 0 && <span className="cal-expense">{c.expense.toLocaleString("ja-JP")}</span>}
+          {renderExtra?.(c)}
         </button>
       ))}
     </div>

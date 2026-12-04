@@ -37,6 +37,8 @@
     "src/scheduleLogic.ts",
     "src/reserveLogic.ts",
     "src/plannedLogic.ts",
+    "src/dayBudgetLogic.ts",
+    "src/yutoriLogic.ts",
     "src/budgetLogic.ts",
     "src/outlookLogic.ts",
     "src/dbMigration.ts",
@@ -84,6 +86,8 @@
     "tests/weekStart.test.ts",
     "tests/profileImport.test.ts",
     "tests/manualBudget.test.ts",
+    "tests/dayBudget.test.ts",
+    "tests/yutori.test.ts",
     "tests/cardDebitLogic.test.ts",
     "tests/plannedIncome.test.ts",
     "tests/payMonths.test.ts"
