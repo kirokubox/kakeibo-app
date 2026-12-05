@@ -14,19 +14,24 @@ import {
   isReviewDue,
   isStale,
   lastReviewDate,
+  SUBSCRIPTION_CATEGORY_IDS,
   latestDecisions,
   monthlyTotal,
   recordDecision,
   summarizeSubscriptions,
 } from "./subscriptionLogic";
 import type { ShowToast } from "./Toast";
-import type { Id, Recurring, SubscriptionDecision, SubscriptionReview, Transaction } from "./types";
+import type { Category, Id, Recurring, SubscriptionDecision, SubscriptionReview, Transaction } from "./types";
 
 interface Props {
   transactions: readonly Transaction[];
   /** 繰り返し（v1.4.0）：繰り返しの単位でまとめ、まだ明細の無いサブスクの繰り返しも出す。「やめる」で終わりにする */
   recurrings: readonly Recurring[];
   reviews: readonly SubscriptionReview[];
+  /** 対象の分類の名前を出し、「分類を編集」へ行くため（v1.9.0） */
+  categories?: readonly Category[];
+  /** その分類の編集を開く（設定の分類へ。戻ると集計へ戻る） */
+  onEditCategory?: (categoryId: Id) => void;
   today: string;
   showToast: ShowToast;
   /** 記録したあと（ホームのお知らせなどを読み直してもらう） */
@@ -38,7 +43,7 @@ function dateWithYear(d: string): string {
 }
 
 /** サブスク見直し：サブスクの分類の一覧で、3か月に1回「続ける／やめる」を記録する */
-export function SubscriptionView({ transactions, recurrings, reviews, today, showToast, onChanged }: Props) {
+export function SubscriptionView({ transactions, recurrings, reviews, categories = [], onEditCategory, today, showToast, onChanged }: Props) {
   const [busy, setBusy] = useState(false);
   /** 「やめる」を押したとき、同じ内容の繰り返しが見つかった：終わりにするか聞く */
   const [asking, setAsking] = useState<{ content: string; amount: number; recs: Recurring[]; endThem: boolean } | null>(null);
@@ -48,6 +53,8 @@ export function SubscriptionView({ transactions, recurrings, reviews, today, sho
   // 一覧は今払っているものだけ（v1.4.0）。やめたもの・3か月以上払っていないものは出さない（データは消さない）
   const shown = useMemo(() => activeSubscriptions(summaries, decisions, new Set(continued.keys()), today), [summaries, decisions, continued, today]);
   const recById = useMemo(() => new Map(recurrings.map((r) => [r.id, r])), [recurrings]);
+  /** 見直しの対象の分類（初期分類のサブスク。本人が名前を変えても同じIDで探す） */
+  const subCategory = categories.find((c) => c.deletedAt === null && SUBSCRIPTION_CATEGORY_IDS.includes(c.id));
   const last = lastReviewDate(reviews);
   const due = isReviewDue(reviews, transactions, today);
   const monthly = monthlyTotal(shown, decisions, today);
@@ -100,7 +107,14 @@ export function SubscriptionView({ transactions, recurrings, reviews, today, sho
       </p>
       {due && <p className="payroll-note review-due">サブスクを見直す時期です</p>}
       {summaries.length === 0 ? (
-        <p className="empty-note">サブスクの分類の明細はまだありません。</p>
+        <div className="empty-note">
+          <p>サブスクの分類{subCategory ? `（${subCategory.name}）` : ""}の明細はまだありません。</p>
+          {subCategory && onEditCategory && (
+            <button type="button" className="secondary-btn" onClick={() => onEditCategory(subCategory.id)}>
+              分類を編集
+            </button>
+          )}
+        </div>
       ) : shown.length === 0 ? (
         <p className="empty-note">今払っているサブスクはありません。</p>
       ) : (

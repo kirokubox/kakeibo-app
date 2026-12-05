@@ -335,3 +335,36 @@ export function nextLastAmounts(p: Payroll, draft: PayrollEntryDraft): Record<st
 export function batchTransactions(all: readonly Transaction[], batchId: Id): Transaction[] {
   return all.filter((t) => t.payrollBatchId === batchId && t.deletedAt === null);
 }
+
+// ---- 給料日が2つあるとき（v1.9.0。設定の給料日を正とする） ----
+
+type PaydaySettings = { payday: number; paydayHolidayShift: HolidayShift };
+
+/** ひな形の支給日（と休日なら）が、設定の給料日と違うか。賞与のように支給月を決めたひな形、「このままにする」を選んだひな形は聞かない */
+export function paydayDiffers(p: Pick<Payroll, "day" | "holidayShift" | "months" | "paydayDiffOk">, s: PaydaySettings): boolean {
+  if (p.paydayDiffOk) return false;
+  if (p.months && p.months.length > 0) return false;
+  return p.day !== s.payday || p.holidayShift !== s.paydayHolidayShift;
+}
+
+/** 設定の給料日の行の下に出す、違う支給日のひな形の説明（「給料明細『○○』は24日」）。論理削除したひな形・違わないひな形は除く */
+export function paydayDiffNotes(payrolls: readonly Payroll[], s: PaydaySettings): string[] {
+  return payrolls
+    .filter((p) => p.deletedAt === null && paydayDiffers(p, s))
+    .map((p) => `給料明細『${p.name}』は${p.day >= 31 ? "末日" : `${p.day}日`}`);
+}
+
+/** ひな形の画面に出す「予算の区切りの給料日（毎月25日）と違います」 */
+export function paydayDiffMessage(s: PaydaySettings): string {
+  return `予算の区切りの給料日（毎月${s.payday >= 31 ? "末日" : `${s.payday}日`}）と違います`;
+}
+
+/** 「区切りもこの日にする」：設定の給料日と休日ならを、このひな形に合わせる */
+export function settingsFollowingPayroll<T extends PaydaySettings>(settings: T, p: Pick<Payroll, "day" | "holidayShift">): T {
+  return { ...settings, payday: p.day, paydayHolidayShift: p.holidayShift };
+}
+
+/** 「このままにする」：このひな形には、次から聞かない印を付ける */
+export function withPaydayDiffOk(p: Payroll): Payroll {
+  return { ...p, paydayDiffOk: true };
+}

@@ -1,23 +1,27 @@
 import { useMemo, useState } from "react";
 import { InfoNote } from "./InfoNote";
 import type { ReactNode } from "react";
+import { AccountEditHost } from "./AccountEditHost";
 import { AdjustSheet } from "./AdjustSheet";
+import { backupFileName } from "./backup";
 import type { EntryMode } from "./EntryView";
 import { debitDueNotices, upcomingCardDebits } from "./cardDebitLogic";
 import { BudgetSwitchCard, TargetCard } from "./BudgetCard";
 import { backupNotice, dayTypeInfo, overridesAfterPick, summarizeHome } from "./budgetLogic";
 import { DayTypeSheet } from "./DayTypeSheet";
 import { recalcBudget, useBudgetBundle } from "./budgetStore";
-import { formatMonthDayWeekday, formatMonthJa, nowIso } from "./dateUtils";
+import { formatMonthDayWeekday, formatMonthJa, nowIso, todayKey } from "./dateUtils";
+import { downloadTextFile } from "./fileUtils";
+import type { SettingsTarget } from "./settingsTarget";
 import { Fab } from "./Fab";
 import { Icon } from "./Icon";
 import { formatYen } from "./money";
 import { OutstandingView } from "./OutstandingView";
 import { ReservesView } from "./ReservesView";
 import { BottomSheet } from "./BottomSheet";
-import { newMove, overdueReserves, postponeReserve, YUTORI_ID } from "./reserveLogic";
+import { newMove, overdueReserves, postponeReserve, usesReserves, YUTORI_ID } from "./reserveLogic";
 import { yutoriNotices } from "./yutoriLogic";
-import { newBase, saveRecord, saveStores } from "./storage";
+import { exportBackup, newBase, saveRecord, saveStores } from "./storage";
 import { SearchView } from "./SearchView";
 import { estimatedTransactions } from "./recurrence";
 import { outstandingGroups, outstandingSummary, returnEntryPrefill } from "./reimburseLogic";
@@ -36,6 +40,8 @@ interface Props {
   version: number;
   settings: Settings;
   onOpenSettings: () => void;
+  /** 設定の中の画面を直接開く（目安の一覧・予算の決め方・給料日など。戻るとホームへ戻る。v1.9.0） */
+  onOpenSettingsTo: (target: SettingsTarget) => void;
   /** 設定を保存（日の種類の付け替え。すぐ効く） */
   onSettingsChange: (next: Settings) => Promise<void>;
   onAdd: (date: string) => void;
@@ -52,13 +58,15 @@ interface Props {
   onGoCategories: () => void;
   /** 集計タブへ（サブスク見直しのお知らせ） */
   onGoSummary: () => void;
+  /** 資産タブのその資産の明細へ（引き落とし予定の行から） */
+  onGoAccount: (id: Id) => void;
   onChanged: () => void;
 }
 
 type Page = "home" | "reserves" | "outstanding" | "search";
 
 /** ホーム：今週あと◯円、給料日までに使える額、今月の予算、取り置き、お知らせ、最近の明細 */
-export function HomeView({ tabBar, today, version, settings, onOpenSettings, onSettingsChange, onAdd, onEdit, onOpenEntry, onOpenPayroll, onGoEntries, onGoAssets, onGoCategories, onGoSummary, onChanged }: Props) {
+export function HomeView({ tabBar, today, version, settings, onOpenSettings, onOpenSettingsTo, onSettingsChange, onAdd, onEdit, onOpenEntry, onOpenPayroll, onGoEntries, onGoAssets, onGoCategories, onGoSummary, onGoAccount, onChanged }: Props) {
   const [page, setPage] = useState<Page>("home");
   const [adjusting, setAdjusting] = useState<Transaction | null>(null);
   // 使う月を過ぎた取り置きの「戻す／延ばす」（v1.4.0）
@@ -66,6 +74,8 @@ export function HomeView({ tabBar, today, version, settings, onOpenSettings, onS
   const [reserveOpenId, setReserveOpenId] = useState<Id | null>(null);
   /** 今週の棒を押した日（日の種類の付け替え。v1.5.0） */
   const [pickDay, setPickDay] = useState<string | null>(null);
+  /** 資産を足す（使える額の内訳の「資産と明細を入れると」から） */
+  const [addingAccount, setAddingAccount] = useState(false);
   const [toast, showToast] = useToast();
   const { bundle, error } = useBudgetBundle(version, { settings, today });
 
@@ -95,6 +105,24 @@ export function HomeView({ tabBar, today, version, settings, onOpenSettings, onS
     }
   };
 
+  /** ホームのお知らせ「バックアップ」の「保存」：設定を開かず、その場で保存する（v1.9.0） */
+  const saveBackupNow = async () => {
+    try {
+      const { backup, settings: updated } = await exportBackup();
+      downloadTextFile(backupFileName(todayKey()), JSON.stringify(backup, null, 2));
+      await onSettingsChange(updated);
+      showToast("バックアップを保存しました。公開される場所には置かないでください", 5000);
+    } catch (e) {
+      showToast(e instanceof Error ? `バックアップを保存できませんでした：${e.message}` : "バックアップを保存できませんでした");
+    }
+  };
+
+  /** ゆとりの詳細へ */
+  const openYutori = () => {
+    setReserveOpenId(YUTORI_ID);
+    setPage("reserves");
+  };
+
   /** ゆとりのお知らせの操作：今日の日付で入れる／戻す */
   const moveYutori = (kind: "assign" | "release", amount: number, message: string) => {
     saveRecord("reserveMoves", newMove(newBase(), YUTORI_ID, kind, amount, today))
@@ -121,10 +149,10 @@ export function HomeView({ tabBar, today, version, settings, onOpenSettings, onS
     );
   }
 
-  const notices: Array<{ key: string; text: string; action?: { label: string; run: () => void } }> = [];
+  const notices: Array<{ key: string; text: string; action?: { label: string; run: () => void }; more?: { label: string; run: () => void } }> = [];
   if (summary) {
     const backup = backupNotice(settings, summary.hasTransactions, today);
-    if (backup) notices.push({ key: "backup", text: backup, action: { label: "保存", run: onOpenSettings } });
+    if (backup) notices.push({ key: "backup", text: backup, action: { label: "保存", run: () => void saveBackupNow() } });
     if (estimated.length > 0) notices.push({ key: "estimated", text: `見込みのままの明細 ${estimated.length}件`, action: { label: "編集", run: () => onEdit(estimated[0]) } });
     if (bundle && isReviewDue(bundle.subscriptionReviews, bundle.transactions, today)) {
       notices.push({ key: "subscription", text: "サブスクを見直す時期です", action: { label: "見直す", run: onGoSummary } });
@@ -155,12 +183,14 @@ export function HomeView({ tabBar, today, version, settings, onOpenSettings, onS
             key: "yutori-fill",
             text: `ゆとりが${formatYen(n.amount)}マイナスです。後から入れた明細で、週の余りが減りました`,
             action: { label: "使える額で補う", run: () => moveYutori("assign", n.amount, `${formatYen(n.amount)}を使える額から埋めました`) },
+            more: { label: "詳細", run: openYutori },
           });
         } else {
           notices.push({
             key: "yutori-return",
             text: "使える額がマイナスです。ゆとりから戻しますか？",
             action: { label: "戻す", run: () => moveYutori("release", n.amount, `ゆとりから${formatYen(n.amount)}を戻しました`) },
+            more: { label: "詳細", run: openYutori },
           });
         }
       }
@@ -190,7 +220,7 @@ export function HomeView({ tabBar, today, version, settings, onOpenSettings, onS
         {!summary && !error && <p className="muted small">データを準備しています…</p>}
         {summary && (
           <>
-            {summary.firstUse && <WelcomeCard onGoAssets={onGoAssets} onGoCategories={onGoCategories} onAdd={() => onAdd(today)} onOpenSettings={onOpenSettings} />}
+            {summary.firstUse && <WelcomeCard onGoAssets={onGoAssets} onGoCategories={onGoCategories} onAdd={() => onAdd(today)} onOpenSettings={onOpenSettings} onOpenBackup={() => onOpenSettingsTo({ page: "data" })} />}
             {/* かんたん表示でも「今週あと◯円」は残す（2026-11-23 本人「残す」）。決め直しの入口だけ隠す */}
             <BudgetSwitchCard
               week={{
@@ -207,6 +237,7 @@ export function HomeView({ tabBar, today, version, settings, onOpenSettings, onS
                 manual: summary.manual,
                 limitText: summary.limit ? `使い切れる上限：週 ${formatYen(summary.limit.week)}` : null,
                 simple: settings.simpleMode === true,
+                onOpenRule: () => onOpenSettingsTo({ page: "budgetRule" }),
               }}
               month={
                 settings.simpleMode
@@ -218,12 +249,14 @@ export function HomeView({ tabBar, today, version, settings, onOpenSettings, onS
                       onOpenPayroll,
                       manual: summary.manual,
                       today,
+                      onOpenRule: () => onOpenSettingsTo({ page: "budgetRule" }),
+                      onOpenYutori: openYutori,
                       limitText: summary.limit && summary.limit.month !== null ? `使い切れる上限：月 ${formatYen(summary.limit.month)}` : null,
                     }
               }
             />
-            <TargetCard targets={summary.targets} start={summary.month.start} end={summary.month.end} />
-            <UsableCard summary={summary} />
+            <TargetCard targets={summary.targets} start={summary.month.start} end={summary.month.end} onEdit={() => onOpenSettingsTo({ page: "targets" })} />
+            <UsableCard summary={summary} onOpenSettingsTo={onOpenSettingsTo} onAddAccount={() => setAddingAccount(true)} onAdd={() => onAdd(today)} />
             {!settings.simpleMode && debits.length > 0 && (
               <section className="card list-card debit-list" aria-label="引き落とし予定">
                 <h2 className="list-head">
@@ -231,17 +264,20 @@ export function HomeView({ tabBar, today, version, settings, onOpenSettings, onS
                 </h2>
                 <ul className="list">
                   {debits.map((d) => (
-                    <li key={`${d.cardId}-${d.date}`} className="list-row static">
-                      <span className="list-main">
-                        <span className="list-name">
-                          {formatMonthDayWeekday(d.date)} {d.cardName}
+                    <li key={`${d.cardId}-${d.date}`}>
+                      <button type="button" className="list-row" aria-label={`${d.cardName}の明細を開く`} onClick={() => onGoAccount(d.cardId)}>
+                        <span className="list-main">
+                          <span className="list-name">
+                            {formatMonthDayWeekday(d.date)} {d.cardName}
+                          </span>
+                          <span className="list-sub">
+                            {d.paymentAccountName}から{d.source === "estimate" ? "・見込み（照合していない明細の合計）" : ""}
+                          </span>
+                          {d.shortfall > 0 && <span className="list-sub caution">残高が {formatYen(d.shortfall)} 足りません</span>}
                         </span>
-                        <span className="list-sub">
-                          {d.paymentAccountName}から{d.source === "estimate" ? "・見込み（照合していない明細の合計）" : ""}
-                        </span>
-                        {d.shortfall > 0 && <span className="list-sub caution">残高が {formatYen(d.shortfall)} 足りません</span>}
-                      </span>
-                      <span className="list-amount">{formatYen(d.amount)}</span>
+                        <span className="list-amount">{formatYen(d.amount)}</span>
+                        <Icon name="chevron-right" size={18} />
+                      </button>
                     </li>
                   ))}
                 </ul>
@@ -249,7 +285,7 @@ export function HomeView({ tabBar, today, version, settings, onOpenSettings, onS
               </section>
             )}
 
-            {!settings.simpleMode && <button type="button" className="link-row" onClick={() => setPage("reserves")}>
+            {(!settings.simpleMode || usesReserves(bundle?.reserves ?? [], bundle?.reserveMoves ?? [])) && <button type="button" className="link-row" onClick={() => setPage("reserves")}>
               <span>取り置き</span>
               <span className="link-row-value">
                 {formatYen(summary.reserveTotal)}
@@ -271,6 +307,11 @@ export function HomeView({ tabBar, today, version, settings, onOpenSettings, onS
                 {notices.map((n) => (
                   <div key={n.key} className="payroll-note">
                     <span>{n.text}</span>
+                    {n.more && (
+                      <button type="button" className="text-btn" onClick={n.more.run}>
+                        {n.more.label}
+                      </button>
+                    )}
                     {n.action && (
                       <button type="button" className="text-btn" onClick={n.action.run}>
                         {n.action.label}
@@ -327,6 +368,10 @@ export function HomeView({ tabBar, today, version, settings, onOpenSettings, onS
               .catch((e) => showToast(e instanceof Error ? e.message : "保存できませんでした"));
           }}
           onClose={() => setPickDay(null)}
+          onEdit={() => {
+            setPickDay(null);
+            onOpenSettingsTo({ page: "budgetRule" });
+          }}
         />
       )}
       {overdue && (
@@ -361,6 +406,16 @@ export function HomeView({ tabBar, today, version, settings, onOpenSettings, onS
             </li>
           </ul>
         </BottomSheet>
+      )}
+      {addingAccount && (
+        <AccountEditHost
+          accountId={null}
+          onClose={(message) => {
+            setAddingAccount(false);
+            if (message) showToast(message);
+            onChanged();
+          }}
+        />
       )}
       {toast}
     </>

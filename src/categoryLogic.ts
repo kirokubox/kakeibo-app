@@ -107,3 +107,58 @@ export function childTargetSummary(children: readonly Category[], parentTarget: 
   const total = children.filter((c) => c.deletedAt === null).reduce((sum, c) => sum + (c.monthlyTarget ?? 0), 0);
   return { total, over: parentTarget ? Math.max(0, total - parentTarget) : 0, showSum: !parentTarget && total > 0 };
 }
+
+// ---- 分類の目安の一覧（v1.9.0） ----
+
+export interface TargetListGroup {
+  parent: Category;
+  /** 表示する小分類（非表示は除く） */
+  children: Category[];
+  /** 小分類の目安の合計（表示する小分類だけ） */
+  total: number;
+  /** 小分類の合計が大分類の目安を超えた額（超えていなければ0） */
+  over: number;
+  /** 大分類の目安が空で、小分類に目安があるとき、合計を薄く出す */
+  showSum: boolean;
+}
+
+/** 目安の一覧の並び：支出の大分類→小分類。非表示の分類は出さない（論理削除済みも除く） */
+export function targetListGroups(categories: readonly Category[]): TargetListGroup[] {
+  return buildGroups(categories, "expense")
+    .filter((g) => !g.parent.hidden)
+    .map((g) => {
+      const children = g.children.filter((c) => !c.hidden);
+      const s = childTargetSummary(children, g.parent.monthlyTarget ?? null);
+      return { parent: g.parent, children, total: s.total, over: s.over, showSum: s.showSum };
+    });
+}
+
+/** 目安を直した分類。空欄・0以下・使えない値は「目安なし」（キーごと消す）。分類の編集でも一覧でも同じ規則で保存する */
+export function withMonthlyTarget(category: Category, value: number | null): Category {
+  const next: Category = { ...category };
+  if (value !== null && isValidTarget(value)) next.monthlyTarget = value;
+  else delete next.monthlyTarget;
+  return next;
+}
+
+/** 分類の画面の、外からの開き方（settingsTarget の categories から）に対する開く先。見つからないときは一覧（null） */
+export type CategoryRouteTarget =
+  | { page: "group"; parentId: Id | null; exit: true }
+  | { page: "leaf"; parentId: Id; leafId: Id | null; exit: true };
+
+export function categoryRouteFor(
+  categories: readonly Category[],
+  target: { groupId?: Id; leafId?: Id; newLeafIn?: Id; newGroup?: boolean },
+): CategoryRouteTarget | null {
+  const find = (id: Id) => categories.find((c) => c.id === id && c.deletedAt === null);
+  if (target.newGroup) return { page: "group", parentId: null, exit: true };
+  if (target.newLeafIn) return find(target.newLeafIn) ? { page: "leaf", parentId: target.newLeafIn, leafId: null, exit: true } : null;
+  if (target.leafId) {
+    const leaf = find(target.leafId);
+    if (leaf?.parentId) return { page: "leaf", parentId: leaf.parentId, leafId: leaf.id, exit: true };
+    if (leaf) return { page: "group", parentId: leaf.id, exit: true };
+    return null;
+  }
+  if (target.groupId) return find(target.groupId) ? { page: "group", parentId: target.groupId, exit: true } : null;
+  return null;
+}

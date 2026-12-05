@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { AiExportCard } from "./AiExportCard";
 import { backupFileName, parseBackup } from "./backup";
 import { SHIFT_LABELS } from "./accountLogic";
@@ -18,20 +18,26 @@ import { resetSuggestIndex } from "./suggestStore";
 import { formatYen } from "./money";
 import { NumberSheet } from "./NumberSheet";
 import { PayrollEntryView } from "./PayrollEntryView";
+import { paydayDiffNotes } from "./payrollLogic";
+import { startOf } from "./settingsTarget";
+import type { SettingsTarget } from "./settingsTarget";
+import { TargetListView } from "./TargetListView";
 import { PayrollTemplateView } from "./PayrollTemplateView";
 import { FavoritesView } from "./FavoritesView";
 import { RecurringListView } from "./RecurringListView";
 import { validateDefenseFund, validatePayday, validateReminderDays } from "./settingsLogic";
-import { exportBackup, getAllData, requestPersistentStorage, writeImported } from "./storage";
+import { exportBackup, getAll, getAllData, requestPersistentStorage, writeImported } from "./storage";
 import type { PersistenceState } from "./storage";
 import { DATA_STORE_NAMES } from "./types";
 import { useToast } from "./Toast";
-import type { BackupFile, BackupSource, BudgetMonthBoundary, HolidayShift, HomeMainFigure, Settings, WeekStart } from "./types";
+import type { BackupFile, BackupSource, BudgetMonthBoundary, HolidayShift, HomeMainFigure, Payroll, Settings, WeekStart } from "./types";
 
 interface Props {
   settings: Settings;
-  /** 開いたときに最初に出す分類の画面（ホームの「はじめに」から） */
-  initialCategoryPage?: "expense" | null;
+  /** 開いたときに最初に出す画面（外から直接開くとき。v1.9.0）。指定なしは設定の一番上。直接開いたときは、戻る・閉じるで開いた元の画面へ戻る */
+  initialTarget?: SettingsTarget | null;
+  /** 直接開いた先で保存したときの知らせの出し先（元の画面へ戻ったあとも見えるように） */
+  notify?: (message: string) => void;
   persistence: PersistenceState;
   onPersistenceChange: (state: PersistenceState) => void;
   onSettingsChange: (next: Settings) => Promise<void>;
@@ -97,7 +103,7 @@ const PERSISTENCE_TEXT: Record<PersistenceState, string> = {
   unsupported: "このブラウザでは確認できません",
 };
 
-export function SettingsView({ settings, initialCategoryPage = null, persistence, onPersistenceChange, onSettingsChange, onClose }: Props) {
+export function SettingsView({ settings, initialTarget = null, notify, persistence, onPersistenceChange, onSettingsChange, onClose }: Props) {
   const fileInput = useRef<HTMLInputElement>(null);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<{ kind: "ok" | "error"; text: string } | null>(null);
@@ -106,21 +112,61 @@ export function SettingsView({ settings, initialCategoryPage = null, persistence
   const [doUpdate, setDoUpdate] = useState(true);
   /** 「設定も読み込む」（今の設定を、ファイルの設定で置き換える）。本人用の初期データのときだけ、初期でオン */
   const [doSettings, setDoSettings] = useState(false);
-  const [page, setPage] = useState<null | "expense" | "income">(initialCategoryPage);
+  const [start] = useState(() => startOf(initialTarget));
+  const direct = start.direct;
+  /** 直接開いた先から戻る：設定の一番上ではなく、開いた元の画面へ（保存したときは知らせを元の画面で出す） */
+  const exit = (message?: string) => {
+    if (message) notify?.(message);
+    onClose();
+  };
+  const [page, setPage] = useState<null | "expense" | "income">(start.categories ? start.categories.kind : null);
+  const [categoriesTarget, setCategoriesTarget] = useState(start.categories);
   /** データの下の画面：AIに渡す書き出し（v0.20.0。前は設定の2番目に大きなカードで出ていた） */
   const [aiPage, setAiPage] = useState(false);
   /** 入力の設定の下の画面：繰り返し・よく使う入力・給料明細のひな形・給料明細を入れる */
-  const [inputPage, setInputPage] = useState<null | { page: "recurring" } | { page: "favorites" } | { page: "payroll" } | { page: "payrollEntry"; payrollId: string }>(null);
-  const [sheet, setSheet] = useState<SettingSheet | null>(null);
-  /** 給料日と予算の下の画面：予算の決め方・日の種類のカレンダー */
-  const [budgetPage, setBudgetPage] = useState<null | "rule" | "calendar">(null);
+  const [inputPage, setInputPage] = useState<null | { page: "recurring"; recurringId?: string } | { page: "favorites" } | { page: "payroll"; payrollId?: string; newTemplate?: boolean } | { page: "payrollEntry"; payrollId: string }>(start.inputPage);
+  const [sheet, setSheet] = useState<SettingSheet | null>(start.sheet);
+  /** 外から直接開いた数字のシート。閉じたら設定の一番上ではなく開いた元の画面へ戻る */
+  const directSheet = useRef(start.sheet !== null);
+  const closeSheet = () => {
+    setSheet(null);
+    if (directSheet.current) {
+      directSheet.current = false;
+      onClose();
+    }
+  };
+  /** 給料日と予算の下の画面：予算の決め方・日の種類のカレンダー・分類の目安 */
+  const [budgetPage, setBudgetPage] = useState<null | "rule" | "calendar" | "targets">(start.budgetPage);
+  /** 外から直接開いた画面かどうか（戻るで、設定の一番上ではなく開いた元へ戻る） */
+  const budgetDirect = useRef(start.budgetPage !== null);
+  const inputDirect = useRef(start.inputPage !== null);
+  /** 予算の決め方の画面から開いた分類の目安（決め方の入力を残したまま重ねる） */
+  const [ruleTargets, setRuleTargets] = useState(false);
   const [toast, showToast] = useToast();
+  /** 違う支給日のひな形（給料日の行の下に小さく出す） */
+  const [payrolls, setPayrolls] = useState<Payroll[]>([]);
+  useEffect(() => {
+    let cancelled = false;
+    getAll("payrolls")
+      .then((list) => !cancelled && setPayrolls(list))
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [inputPage, settings.payday, settings.paydayHolidayShift]);
+  const paydayNotes = useMemo(() => paydayDiffNotes(payrolls, settings), [payrolls, settings]);
+
+  // 「バックアップから追加」の案内から開いたとき：データの節までスクロール
+  useEffect(() => {
+    if (start.scrollTo === "data") document.getElementById("settings-data")?.scrollIntoView({ block: "start" });
+  }, [start.scrollTo]);
 
   /** 変えたらすぐ保存して、短く知らせる */
   const change = async (patch: Partial<Settings>, notice = "保存しました") => {
     try {
       await onSettingsChange({ ...settings, ...patch });
-      showToast(notice, notice.length > 20 ? 5000 : 2400);
+      if (directSheet.current) notify?.(notice);
+      else showToast(notice, notice.length > 20 ? 5000 : 2400);
     } catch (error) {
       setMessage({ kind: "error", text: `保存できませんでした：${error instanceof Error ? error.message : "不明なエラー"}` });
     }
@@ -195,7 +241,18 @@ export function SettingsView({ settings, initialCategoryPage = null, persistence
   const totals = preview ? totalsOf(preview.plan) : null;
   const nothingToWrite = totals !== null && !doSettings && (doAdd ? totals.add : 0) + (doUpdate ? totals.update : 0) === 0;
 
-  if (page) return <CategoriesView initialKind={page} onBack={() => setPage(null)} />;
+  if (page) {
+    return (
+      <>
+        <CategoriesView
+          initialKind={page}
+          initialTarget={categoriesTarget && (categoriesTarget.groupId || categoriesTarget.leafId || categoriesTarget.newLeafIn || categoriesTarget.newGroup) ? categoriesTarget : null}
+          onBack={() => (categoriesTarget ? onClose() : setPage(null))}
+          onExit={categoriesTarget ? exit : undefined}
+        />
+      </>
+    );
+  }
   if (aiPage) {
     return (
       <>
@@ -220,10 +277,18 @@ export function SettingsView({ settings, initialCategoryPage = null, persistence
       : budgetRule?.kind === "dayTypes"
         ? "日の種類ごと"
         : "区切りの合計";
+  /** 設定の中の画面から戻る（直接開いたときは、開いた元の画面へ） */
+  const backFromBudget = () => (budgetDirect.current ? onClose() : setBudgetPage(null));
+  if (budgetPage === "targets") {
+    return <TargetListView onBack={backFromBudget} onOpenCategories={() => { setBudgetPage(null); setCategoriesTarget(null); setPage("expense"); }} />;
+  }
   if (budgetPage === "rule") {
     return (
       <>
-        <BudgetRuleView settings={settings} today={today} onSave={onSettingsChange} onBack={() => setBudgetPage(null)} showToast={showToast} />
+        <div style={{ display: ruleTargets ? "none" : "contents" }}>
+          <BudgetRuleView settings={settings} today={today} onSave={onSettingsChange} onBack={backFromBudget} showToast={showToast} onOpenTargets={() => setRuleTargets(true)} />
+        </div>
+        {ruleTargets && <TargetListView onBack={() => setRuleTargets(false)} onOpenCategories={() => { setRuleTargets(false); setBudgetPage(null); setCategoriesTarget(null); setPage("expense"); }} />}
         {toast}
       </>
     );
@@ -231,16 +296,18 @@ export function SettingsView({ settings, initialCategoryPage = null, persistence
   if (budgetPage === "calendar") {
     return (
       <>
-        <DayTypeCalendarView settings={settings} today={today} onSettingsChange={onSettingsChange} onBack={() => setBudgetPage(null)} showToast={showToast} />
+        <DayTypeCalendarView settings={settings} today={today} onSettingsChange={onSettingsChange} onBack={backFromBudget} showToast={showToast} />
         {toast}
       </>
     );
   }
-  if (inputPage?.page === "recurring") return <RecurringListView today={today} onBack={() => setInputPage(null)} />;
+  /** 入力の下の画面から戻る（直接開いたときは、開いた元の画面へ） */
+  const backFromInput = () => (inputDirect.current ? onClose() : setInputPage(null));
+  if (inputPage?.page === "recurring") return <RecurringListView today={today} onBack={backFromInput} initialRecurringId={inputPage.recurringId ?? null} notify={inputDirect.current ? (m) => notify?.(m) : undefined} />;
   if (inputPage?.page === "favorites") {
     return (
       <>
-        <FavoritesView onClose={() => setInputPage(null)} showToast={showToast} />
+        <FavoritesView onClose={backFromInput} showToast={showToast} />
         {toast}
       </>
     );
@@ -248,7 +315,16 @@ export function SettingsView({ settings, initialCategoryPage = null, persistence
   if (inputPage?.page === "payroll") {
     return (
       <>
-        <PayrollTemplateView settings={settings} today={today} onBack={() => setInputPage(null)} onEnterMonth={(payrollId) => setInputPage({ page: "payrollEntry", payrollId })} />
+        <PayrollTemplateView
+          settings={settings}
+          today={today}
+          onBack={backFromInput}
+          onEnterMonth={(payrollId) => setInputPage({ page: "payrollEntry", payrollId })}
+          onSettingsChange={onSettingsChange}
+          initialPayrollId={inputPage.payrollId ?? null}
+          initialNew={inputPage.newTemplate === true}
+          notify={inputDirect.current ? (m) => notify?.(m) : undefined}
+        />
         {toast}
       </>
     );
@@ -291,6 +367,13 @@ export function SettingsView({ settings, initialCategoryPage = null, persistence
           <h2>給料日と予算</h2>
           <div className="setting-list">
             <SettingRow label="給料日" value={`毎月${settings.payday}日`} onClick={() => setSheet("payday")} />
+            {paydayNotes.length > 0 && (
+              <p className="setting-sub-note">
+                {paydayNotes.map((n) => (
+                  <span key={n}>{n}</span>
+                ))}
+              </p>
+            )}
             <SettingRow label="給料日が休日なら" value={SHIFT_LABELS[settings.paydayHolidayShift]} onClick={() => setSheet("shift")} />
             <SettingRow label="生活防衛資金" value={formatYen(settings.defenseFund)} onClick={() => setSheet("fund")} />
             <SettingRow label="予算の決め方" value={budgetRuleLabel} onClick={() => setBudgetPage("rule")} />
@@ -315,6 +398,7 @@ export function SettingsView({ settings, initialCategoryPage = null, persistence
           <div className="setting-list">
             <SettingRow label="支出の分類" value="" onClick={() => setPage("expense")} />
             <SettingRow label="収入の分類" value="" onClick={() => setPage("income")} />
+            <SettingRow label="分類の目安" value="" onClick={() => setBudgetPage("targets")} />
           </div>
         </section>
 
@@ -327,7 +411,7 @@ export function SettingsView({ settings, initialCategoryPage = null, persistence
           </div>
         </section>
 
-        <section className="card settings-group">
+        <section className="card settings-group" id="settings-data">
           <h2>データ</h2>
           <div className="setting-list">
             <SettingRow label="バックアップを保存" value={settings.lastBackupAt ? formatDateTimeJa(settings.lastBackupAt) : "まだ保存していません"} onClick={busy ? undefined : () => void handleExport()} />
@@ -418,16 +502,16 @@ export function SettingsView({ settings, initialCategoryPage = null, persistence
       </main>
 
       {sheet === "payday" && (
-        <NumberSheet title="給料日" description="1〜31日。その月にない日は月末になります" kind="days" value={settings.payday} validate={(n) => validatePayday(n)} onSave={(n) => change({ payday: n })} onClose={() => setSheet(null)} />
+        <NumberSheet title="給料日" description="1〜31日。その月にない日は月末になります" kind="days" value={settings.payday} validate={(n) => validatePayday(n)} onSave={(n) => change({ payday: n })} onClose={closeSheet} />
       )}
       {sheet === "fund" && (
-        <NumberSheet title="生活防衛資金" description="使える額から先に外しておくお金です" kind="yen" value={settings.defenseFund} validate={(n) => validateDefenseFund(n)} onSave={(n) => change({ defenseFund: n })} onClose={() => setSheet(null)} />
+        <NumberSheet title="生活防衛資金" description="使える額から先に外しておくお金です" kind="yen" value={settings.defenseFund} validate={(n) => validateDefenseFund(n)} onSave={(n) => change({ defenseFund: n })} onClose={closeSheet} />
       )}
       {sheet === "reminder" && (
-        <NumberSheet title="お知らせまでの日数" description="最後にバックアップを保存してから、この日数がたったらお知らせします（1〜90日）" kind="days" value={settings.backupReminderDays} validate={(n) => validateReminderDays(n)} onSave={(n) => change({ backupReminderDays: n })} onClose={() => setSheet(null)} />
+        <NumberSheet title="お知らせまでの日数" description="最後にバックアップを保存してから、この日数がたったらお知らせします（1〜90日）" kind="days" value={settings.backupReminderDays} validate={(n) => validateReminderDays(n)} onSave={(n) => change({ backupReminderDays: n })} onClose={closeSheet} />
       )}
       {sheet === "shift" && (
-        <ChoiceSheet title="給料日が休日なら" options={SHIFT_OPTIONS} value={settings.paydayHolidayShift} onSelect={(v) => void change({ paydayHolidayShift: v })} onClose={() => setSheet(null)} />
+        <ChoiceSheet title="給料日が休日なら" options={SHIFT_OPTIONS} value={settings.paydayHolidayShift} onSelect={(v) => void change({ paydayHolidayShift: v })} onClose={closeSheet} />
       )}
       {sheet === "boundary" && (
         <ChoiceSheet
@@ -437,7 +521,7 @@ export function SettingsView({ settings, initialCategoryPage = null, persistence
           onSelect={(v) => {
             if (v !== settings.budgetMonthBoundary) void change({ budgetMonthBoundary: v }, "次の区切りから新しい区切りで予算を決めます。これまでの予算の記録は変わりません");
           }}
-          onClose={() => setSheet(null)}
+          onClose={closeSheet}
         />
       )}
       {sheet === "weekStart" && (
@@ -448,11 +532,11 @@ export function SettingsView({ settings, initialCategoryPage = null, persistence
           onSelect={(v) => {
             if (v !== settings.weekStart) void change({ weekStart: v }, "次の週から新しい始まりで予算を決めます。今週の予算とこれまでの記録は変わりません");
           }}
-          onClose={() => setSheet(null)}
+          onClose={closeSheet}
         />
       )}
       {sheet === "figure" && (
-        <ChoiceSheet title="ホームの主な数字" options={FIGURE_OPTIONS} value={settings.homeMainFigure} onSelect={(v) => void change({ homeMainFigure: v })} onClose={() => setSheet(null)} />
+        <ChoiceSheet title="ホームの主な数字" options={FIGURE_OPTIONS} value={settings.homeMainFigure} onSelect={(v) => void change({ homeMainFigure: v })} onClose={closeSheet} />
       )}
       {toast}
     </>

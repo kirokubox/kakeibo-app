@@ -285,6 +285,7 @@ const checkPayroll: Check = (v, at) => {
     Number.isSafeInteger(v.day) && (v.day as number) >= 1 && (v.day as number) <= 31 ? null : `${at}.day が 1〜31 の整数ではありません`,
     reqEnum(v, "holidayShift", HOLIDAY_SHIFTS, at),
     opt(v, "months", at, isValidPayMonths, "1〜12 の整数の配列（重なりなし・1つ以上）"),
+    opt(v, "paydayDiffOk", at, isBool, "true/false"),
     linesProblem,
     lastProblem,
   );

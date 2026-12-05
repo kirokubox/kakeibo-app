@@ -2,10 +2,12 @@ import { useState } from "react";
 import { BottomSheet } from "./BottomSheet";
 import type { HomeSummary } from "./budgetLogic";
 import { addDays, formatMonthDayWeekday } from "./dateUtils";
+import { Icon } from "./Icon";
 import { formatYen } from "./money";
+import type { SettingsTarget } from "./settingsTarget";
 
 /** 給料日までに使える額のカード。押すと内訳 */
-export function UsableCard({ summary }: { summary: HomeSummary }) {
+export function UsableCard({ summary, onOpenSettingsTo, onAddAccount, onAdd }: { summary: HomeSummary; /** 生活防衛資金・給料日の数字のシートを開く（内訳の行から。v1.9.0） */ onOpenSettingsTo?: (target: SettingsTarget) => void; /** 資産を足す・明細を入れる（まだ何も無いときの案内のボタン） */ onAddAccount?: () => void; onAdd?: () => void }) {
   const [open, setOpen] = useState(false);
   const u = summary.usable;
   const hasData = summary.hasTransactions;
@@ -29,7 +31,7 @@ export function UsableCard({ summary }: { summary: HomeSummary }) {
         )}
         <span className="home-more">内訳を見る</span>
       </button>
-      {open && <UsableBreakdown summary={summary} onClose={() => setOpen(false)} />}
+      {open && <UsableBreakdown summary={summary} onClose={() => setOpen(false)} onOpenSettingsTo={onOpenSettingsTo} onAddAccount={onAddAccount} onAdd={onAdd} />}
     </>
   );
 }
@@ -45,7 +47,12 @@ function UsableSub({ perDay, days, deadline }: { perDay: string; days: number; d
   );
 }
 
-function UsableBreakdown({ summary, onClose }: { summary: HomeSummary; onClose: () => void }) {
+function UsableBreakdown({ summary, onClose, onOpenSettingsTo, onAddAccount, onAdd }: { summary: HomeSummary; onClose: () => void; onOpenSettingsTo?: (target: SettingsTarget) => void; onAddAccount?: () => void; onAdd?: () => void }) {
+  /** 行から設定の数字のシートへ（内訳は閉じて開く） */
+  const goSettings = (target: SettingsTarget) => {
+    onClose();
+    onOpenSettingsTo?.(target);
+  };
   const u = summary.usable;
   if (summary.firstUse) {
     // 資産も明細もないときは、0円やマイナスの数字を出さない
@@ -56,6 +63,16 @@ function UsableBreakdown({ summary, onClose }: { summary: HomeSummary; onClose: 
           <button type="button" className="secondary-btn" onClick={onClose}>
             閉じる
           </button>
+          {onAdd && (
+            <button type="button" className="secondary-btn" onClick={() => { onClose(); onAdd(); }}>
+              明細を入力
+            </button>
+          )}
+          {onAddAccount && (
+            <button type="button" className="primary-btn" onClick={() => { onClose(); onAddAccount(); }}>
+              ＋ 資産を追加
+            </button>
+          )}
         </div>
       </BottomSheet>
     );
@@ -68,7 +85,15 @@ function UsableBreakdown({ summary, onClose }: { summary: HomeSummary; onClose: 
           <dd>{formatYen(u.usableAssets)}</dd>
         </div>
         <div className="row">
-          <dt>− 生活防衛資金</dt>
+          <dt>
+            {onOpenSettingsTo ? (
+              <button type="button" className="link-btn" onClick={() => goSettings({ page: "defenseFund" })}>
+                − 生活防衛資金 ›
+              </button>
+            ) : (
+              "− 生活防衛資金"
+            )}
+          </dt>
           <dd>{formatYen(u.defenseFund)}</dd>
         </div>
         <div className="row">
@@ -84,6 +109,19 @@ function UsableBreakdown({ summary, onClose }: { summary: HomeSummary; onClose: 
           <dd className={u.usable < 0 ? "caution" : undefined}>{formatYen(u.usable)}</dd>
         </div>
       </dl>
+      {onOpenSettingsTo && (
+        <ul className="list breakdown-links">
+          <li>
+            <button type="button" className="list-row" onClick={() => goSettings({ page: "payday" })}>
+              <span className="list-main">
+                <span className="list-name">給料日</span>
+                <span className="list-sub">次は {formatMonthDayWeekday(u.deadline)}</span>
+              </span>
+              <Icon name="chevron-right" size={18} />
+            </button>
+          </li>
+        </ul>
+      )}
       <h3 className="breakdown-title">決まった出費の中身</h3>
       {u.items.length === 0 ? (
         <p className="muted small">給料日の前日（{formatMonthDayWeekday(addDays(u.deadline, -1))}）までの予定はありません。</p>

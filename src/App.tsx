@@ -13,6 +13,7 @@ import { RecurringLabelsContext, generateDueRecurrings, loadRecurringLabels } fr
 import { getSuggestIndex } from "./suggestStore";
 import { useToast } from "./Toast";
 import { SettingsView } from "./SettingsView";
+import type { SettingsTarget } from "./settingsTarget";
 import { SummaryView } from "./SummaryView";
 import { TabBar } from "./TabBar";
 import type { TabId } from "./TabBar";
@@ -29,8 +30,12 @@ interface PayrollTarget {
 export default function App() {
   const [tab, setTab] = useState<TabId>("home");
   const [showSettings, setShowSettings] = useState(false);
-  /** 設定を開くとき最初に出す分類の画面（ホームの「はじめに」から） */
-  const [settingsStart, setSettingsStart] = useState<"expense" | null>(null);
+  /** 設定を開くとき最初に出す画面（外から直接開くとき。null は設定の一番上） */
+  const [settingsTarget, setSettingsTarget] = useState<SettingsTarget | null>(null);
+  /** 集計タブを開いたとき、ここへ寄せる（ホームのお知らせ「サブスクを見直す」から。表示する項目でオフでも出す） */
+  const [summaryFocus, setSummaryFocus] = useState<"subscription" | null>(null);
+  /** 資産タブを開いたとき、最初に開く資産（ホームの引き落とし予定から） */
+  const [assetsOpenId, setAssetsOpenId] = useState<Id | null>(null);
   const [settings, setSettings] = useState<Settings>(defaultSettings);
   const [persistence, setPersistence] = useState<PersistenceState>("unsupported");
   const [ready, setReady] = useState(false);
@@ -48,6 +53,16 @@ export default function App() {
   const openNew = useCallback((date: string) => setEntry({ kind: "new", date }), []);
   const openEntry = useCallback((mode: EntryMode) => setEntry(mode), []);
   const openEdit = useCallback((tx: Transaction) => setEntry({ kind: "edit", tx }), []);
+  /** 設定を開く。target を渡すと、その画面を直接開く（戻ると、いまの画面へ戻る。入力の途中の内容も残る） */
+  const openSettings = useCallback((target?: SettingsTarget) => {
+    setSettingsTarget(target ?? null);
+    setShowSettings(true);
+  }, []);
+  const selectTab = useCallback((next: TabId) => {
+    setSummaryFocus(null);
+    setAssetsOpenId(null);
+    setTab(next);
+  }, []);
   const openPayroll = useCallback((target: { payrollId?: Id; batchId?: Id }) => {
     setEntry(null);
     setPayroll({ payrollId: target.payrollId ?? null, batchId: target.batchId ?? null });
@@ -155,6 +170,8 @@ export default function App() {
         onChanged={bump}
         onClose={() => setEntry(null)}
         onOpenPayroll={openPayroll}
+        onOpenSettings={openSettings}
+        version={dataVersion}
       />
     </div>
   );
@@ -168,6 +185,8 @@ export default function App() {
         today={today}
         showToast={showToast}
         onClose={() => setPayroll(null)}
+        onOpenSettings={openSettings}
+        version={dataVersion}
         onSaved={(message) => {
           setPayroll(null);
           bump();
@@ -176,34 +195,35 @@ export default function App() {
       />
     </div>
   );
+  // 設定は、いま開いている画面（タブ・入力・給料明細）の上に重ねる。閉じるといまの画面にそのまま戻る
+  const settingsOverlay = showSettings && (
+    <div className="screen-overlay settings-overlay">
+      <SettingsView
+        key={JSON.stringify(settingsTarget)}
+        settings={settings}
+        initialTarget={settingsTarget}
+        notify={showToast}
+        persistence={persistence}
+        onPersistenceChange={setPersistence}
+        onSettingsChange={updateSettings}
+        onClose={() => {
+          setShowSettings(false);
+          setSettingsTarget(null);
+          bump();
+        }}
+      />
+    </div>
+  );
   const overlays = (
     <>
       {entryOverlay}
       {payrollOverlay}
+      {settingsOverlay}
     </>
   );
 
   const body = (() => {
-    if (showSettings) {
-      return (
-        <div className="app">
-          <SettingsView
-            settings={settings}
-            initialCategoryPage={settingsStart}
-            persistence={persistence}
-            onPersistenceChange={setPersistence}
-            onSettingsChange={updateSettings}
-            onClose={() => {
-              setShowSettings(false);
-              setSettingsStart(null);
-              bump();
-            }}
-          />
-        </div>
-      );
-    }
-
-    const tabBar = <TabBar current={tab} onSelect={setTab} simpleMode={settings.simpleMode === true} />;
+    const tabBar = <TabBar current={tab} onSelect={selectTab} simpleMode={settings.simpleMode === true} />;
 
     if (tab === "assets") {
       return (
@@ -211,7 +231,9 @@ export default function App() {
           tabBar={tabBar}
           today={today}
           version={dataVersion}
-          onOpenSettings={() => setShowSettings(true)}
+          onOpenSettings={() => openSettings()}
+          onOpenSettingsTo={openSettings}
+          openAccountId={assetsOpenId}
           onEdit={openEdit}
           onOpenEntry={openEntry}
           overlay={overlays}
@@ -223,7 +245,7 @@ export default function App() {
     if (tab === "entries") {
       return (
         <div className="app">
-          <EntriesView tabBar={tabBar} today={today} weekStart={settings.weekStart} version={dataVersion} onOpenSettings={() => setShowSettings(true)} onAdd={openNew} onEdit={openEdit} onChanged={bump} />
+          <EntriesView tabBar={tabBar} today={today} weekStart={settings.weekStart} version={dataVersion} onOpenSettings={() => openSettings()} onAdd={openNew} onEdit={openEdit} onChanged={bump} />
           {overlays}
         </div>
       );
@@ -237,7 +259,8 @@ export default function App() {
             today={today}
             version={dataVersion}
             settings={settings}
-            onOpenSettings={() => setShowSettings(true)}
+            onOpenSettings={() => openSettings()}
+            onOpenSettingsTo={openSettings}
             onSettingsChange={updateSettings}
             onAdd={openNew}
             onEdit={openEdit}
@@ -245,11 +268,15 @@ export default function App() {
             onOpenPayroll={() => openPayroll({})}
             onGoEntries={() => setTab("entries")}
             onGoAssets={() => setTab("assets")}
-            onGoCategories={() => {
-              setSettingsStart("expense");
-              setShowSettings(true);
+            onGoCategories={() => openSettings({ page: "categories", kind: "expense" })}
+            onGoSummary={() => {
+              setSummaryFocus("subscription");
+              setTab("summary");
             }}
-            onGoSummary={() => setTab("summary")}
+            onGoAccount={(id) => {
+              setAssetsOpenId(id);
+              setTab("assets");
+            }}
             onChanged={bump}
           />
           {overlays}
@@ -260,7 +287,7 @@ export default function App() {
     if (tab === "outlook") {
       return (
         <div className="app">
-          <OutlookView tabBar={tabBar} today={today} version={dataVersion} settings={settings} onOpenSettings={() => setShowSettings(true)} onAdd={openNew} onOpenEntry={openEntry} onChanged={bump} />
+          <OutlookView tabBar={tabBar} today={today} version={dataVersion} settings={settings} onOpenSettings={() => openSettings()} onAdd={openNew} onOpenEntry={openEntry} onChanged={bump} />
           {overlays}
         </div>
       );
@@ -268,7 +295,7 @@ export default function App() {
 
     return (
       <div className="app">
-        <SummaryView tabBar={tabBar} today={today} weekStart={settings.weekStart} settings={settings} version={dataVersion} onOpenSettings={() => setShowSettings(true)} onSettingsChange={updateSettings} onEdit={openEdit} onChanged={bump} />
+        <SummaryView tabBar={tabBar} today={today} weekStart={settings.weekStart} settings={settings} version={dataVersion} focus={summaryFocus} onOpenSettings={() => openSettings()} onOpenSettingsTo={openSettings} onSettingsChange={updateSettings} onEdit={openEdit} onChanged={bump} />
         {overlays}
       </div>
     );

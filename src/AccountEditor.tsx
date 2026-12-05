@@ -17,7 +17,7 @@ import { MergeSheet } from "./MergeSheet";
 import { formatYen } from "./money";
 import { NumberSheet } from "./NumberSheet";
 import { validatePayday } from "./settingsLogic";
-import { getAllData, newBase, saveRecord, softDelete } from "./storage";
+import { getAll, getAllData, newBase, saveRecord, softDelete } from "./storage";
 import type { Account, AccountGroup, HolidayShift } from "./types";
 import { YenInput } from "./YenInput";
 
@@ -31,17 +31,22 @@ interface Props {
   onBack: () => void;
   /** 保存・削除したあと。メッセージを渡すとトーストに出す */
   onDone: (message: string) => void;
+  /** 新規のときの最初の種類（引き落とし口座の銀行をその場で足すときの「銀行」など） */
+  initialGroup?: AccountGroup;
 }
 
 const SHIFTS: HolidayShift[] = ["before", "after", "none"];
 
 /** 資産の追加・編集 */
-export function AccountEditor({ account, accounts, balance, onBack, onDone }: Props) {
+export function AccountEditor({ account, accounts, balance, onBack, onDone, initialGroup }: Props) {
   const isNew = account === null;
   const [name, setName] = useState(account?.name ?? "");
-  const [group, setGroup] = useState<AccountGroup>(account?.group ?? "cash");
+  const [group, setGroup] = useState<AccountGroup>(account?.group ?? initialGroup ?? "cash");
   const [include, setInclude] = useState(account?.includeInUsable ?? true);
   const [showAdjustments, setShowAdjustments] = useState(account?.showAdjustmentsInEntries ?? true);
+  /** 引き落とし口座に選べる銀行のもと。その場で銀行を足したら読み直す */
+  const [accountList, setAccountList] = useState<Account[]>(accounts);
+  const [addingBank, setAddingBank] = useState(false);
   const [includeTouched, setIncludeTouched] = useState(!isNew);
   const [opening, setOpening] = useState<number | null>(
     account ? (account.group === "card" ? Math.abs(account.openingBalance) : account.openingBalance) : 0,
@@ -56,8 +61,22 @@ export function AccountEditor({ account, accounts, balance, onBack, onDone }: Pr
   const [sheet, setSheet] = useState<null | "pay" | "day" | "hideConfirm" | "delete" | "merge" | { blocked: string }>(null);
 
   const isCard = group === "card";
-  const banks = accounts.filter((a) => a.deletedAt === null && a.group === "bank" && a.id !== account?.id);
+  const banks = accountList.filter((a) => a.deletedAt === null && a.group === "bank" && a.id !== account?.id);
   const payBank = banks.find((b) => b.id === payId);
+
+  /** 銀行を足して戻ってきたとき：一覧を読み直し、新しい銀行を引き落とし口座に選ぶ */
+  const afterBankAdded = async () => {
+    setAddingBank(false);
+    try {
+      const fresh = await getAll("accounts");
+      const known = new Set(accountList.map((a) => a.id));
+      const added = fresh.find((a) => !known.has(a.id) && a.deletedAt === null && a.group === "bank");
+      setAccountList(fresh);
+      if (added) setPayId(added.id);
+    } catch {
+      // 読み直せなくても、いまの画面の入力は残す
+    }
+  };
 
   const changeGroup = (g: AccountGroup) => {
     setGroup(g);
@@ -87,7 +106,7 @@ export function AccountEditor({ account, accounts, balance, onBack, onDone }: Pr
       showAdjustmentsInEntries: showAdjustments,
       hidden: hiddenValue,
       openingBalance: isCard ? cardOpeningToStored(opening ?? 0) : (opening ?? 0),
-      order: !account || account.group !== group ? nextAccountOrder(accounts, group) : account.order,
+      order: !account || account.group !== group ? nextAccountOrder(accountList, group) : account.order,
     };
     if (isCard) rec.card = { paymentDay: day ?? 1, holidayShift: shift, paymentAccountId: payId };
     else delete rec.card;
@@ -97,7 +116,7 @@ export function AccountEditor({ account, accounts, balance, onBack, onDone }: Pr
   const validate = (): string | null =>
     validateAccountDraft(
       { name, group, openingBalance: opening, card: isCard ? { paymentDay: day, holidayShift: shift, paymentAccountId: payId } : undefined },
-      accounts,
+      accountList,
       account?.id,
     );
 
@@ -243,7 +262,12 @@ export function AccountEditor({ account, accounts, balance, onBack, onDone }: Pr
               <div className="field">
                 <span className="field-label">引き落とし口座</span>
                 {banks.length === 0 ? (
-                  <p className="field-hint">先に銀行の資産を足してください</p>
+                  <>
+                    <p className="field-hint">引き落とし口座にする銀行の資産がありません</p>
+                    <button type="button" className="secondary-btn" onClick={() => setAddingBank(true)}>
+                      ＋ 銀行を追加
+                    </button>
+                  </>
                 ) : (
                   <button type="button" className="select-btn" onClick={() => setSheet("pay")}>
                     <span>{payBank ? payBank.name : "選んでください"}</span>
@@ -273,6 +297,11 @@ export function AccountEditor({ account, accounts, balance, onBack, onDone }: Pr
         </div>
       </main>
 
+      {addingBank && (
+        <div className="screen-overlay">
+          <AccountEditor account={null} accounts={accountList} balance={0} initialGroup="bank" onBack={() => setAddingBank(false)} onDone={() => void afterBankAdded()} />
+        </div>
+      )}
       {sheet === "day" && (
         <NumberSheet title="引き落とし日" description="1〜31日。その月にない日は月末になります" kind="days" value={day ?? -1} validate={(n) => validatePayday(n, "引き落とし日")} onSave={(n) => setDay(n)} onClose={() => setSheet(null)} />
       )}

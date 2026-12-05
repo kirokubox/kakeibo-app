@@ -20,6 +20,7 @@ import {
 import type { PayrollEntryDraft, PayrollEntryLine, PayrollLineKind } from "./payrollLogic";
 import { getAll, newBase, newId, saveStores } from "./storage";
 import { noteTransactionChanged } from "./suggestStore";
+import type { SettingsTarget } from "./settingsTarget";
 import type { ShowToast } from "./Toast";
 import type { Account, Category, Id, Payroll, Transaction } from "./types";
 
@@ -33,12 +34,16 @@ interface Props {
   onClose: () => void;
   /** 保存したあと */
   onSaved: (message: string) => void;
+  /** 設定の中の画面（ひな形・分類）を重ねて開く。渡さなければ項目を出さない（v1.9.0） */
+  onOpenSettings?: (target: SettingsTarget) => void;
+  /** 設定から戻ったあとなどに増える。変わったら読み直す */
+  version?: number;
 }
 
 const KIND_OPTIONS = PAYROLL_KINDS.map((value) => ({ value, label: PAYROLL_KIND_LABELS[value] }));
 
 /** 給料明細を月ごとに入れる／あとから1枚まるごと直す */
-export function PayrollEntryView({ payrollId, batchId, today, showToast, onClose, onSaved }: Props) {
+export function PayrollEntryView({ payrollId, batchId, today, showToast, onClose, onSaved, onOpenSettings, version = 0 }: Props) {
   const [payrolls, setPayrolls] = useState<Payroll[] | null>(null);
   const [accounts, setAccounts] = useState<Account[]>([]);
   const [categories, setCategories] = useState<Category[]>([]);
@@ -70,7 +75,7 @@ export function PayrollEntryView({ payrollId, batchId, today, showToast, onClose
     return () => {
       cancelled = true;
     };
-  }, [batchId]);
+  }, [batchId, version]);
 
   // 直すときは、ひな形が削除済みでも開ける。新しく入れるときは削除済みを除く
   const choices = useMemo(() => (payrolls ?? []).filter((p) => p.deletedAt === null), [payrolls]);
@@ -148,7 +153,14 @@ export function PayrollEntryView({ payrollId, batchId, today, showToast, onClose
             </p>
           ) : choices.length === 0 ? (
             <section className="card">
-              <p>給料明細のひな形がまだありません。設定の「給料明細」から作ってください。</p>
+              <p>給料明細のひな形がまだありません。</p>
+              {onOpenSettings && (
+                <div className="actions">
+                  <button type="button" className="primary-btn" onClick={() => onOpenSettings({ page: "payroll", newTemplate: true })}>
+                    ＋ ひな形を作る
+                  </button>
+                </div>
+              )}
             </section>
           ) : (
             <section className="card list-card">
@@ -168,6 +180,13 @@ export function PayrollEntryView({ payrollId, batchId, today, showToast, onClose
                   </li>
                 ))}
               </ul>
+              {onOpenSettings && (
+                <div className="payroll-add">
+                  <button type="button" className="text-btn" onClick={() => onOpenSettings({ page: "payroll", newTemplate: true })}>
+                    ＋ ひな形を作る
+                  </button>
+                </div>
+              )}
             </section>
           )}
         </main>
@@ -225,6 +244,11 @@ export function PayrollEntryView({ payrollId, batchId, today, showToast, onClose
         <section className="card">
           <p className="list-name">{payroll.name}</p>
           <p className="list-sub">入金：{accountName(payroll.accountId) || "資産不明"}</p>
+          {onOpenSettings && payroll.deletedAt === null && (
+            <button type="button" className="text-btn" onClick={() => onOpenSettings({ page: "payroll", payrollId: payroll.id })}>
+              ひな形を編集
+            </button>
+          )}
           <label className="field" style={{ marginTop: "var(--kb-space-3)" }}>
             <span className="field-label">日付（{isLocalDate(draft.date) ? formatDateJa(draft.date) : draft.date}）</span>
             <input
@@ -290,6 +314,7 @@ export function PayrollEntryView({ payrollId, batchId, today, showToast, onClose
             setPanel(null);
           }}
           onClose={() => setPanel(null)}
+          onOpenSettings={onOpenSettings}
         />
       ) : (
         <>

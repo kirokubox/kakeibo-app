@@ -931,3 +931,22 @@ button.home-card:active { background: var(--kb-surface-2); }
 .payroll-entry-target { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--kb-fs-s); color: var(--kb-text-2); }
 .payroll-entry-row .yen-input { flex: none; width: 128px; }
 .line-months-btn { display: flex; justify-content: space-between; align-items: center; width: 100%; min-height: 44px; padding: 0 var(--kb-space-3); border: 1px solid var(--kb-line); border-radius: var(--kb-radius-m); background: var(--kb-surface); color: var(--kb-text); font: inherit; font-size: var(--kb-fs-s); }
+
+/* v1.9.0：選ぶ場所の下の「＋ 追加」「編集」／設定を重ねる画面 */
+.panel-links { display: flex; gap: var(--kb-space-2); padding: 0 var(--kb-space-3) var(--kb-space-2); }
+.panel-links .text-btn { min-height: 40px; padding: 0 var(--kb-space-3); font-size: var(--kb-fs-s); }
+.settings-overlay { z-index: 26; }
+.target-edit-row { display: flex; align-items: center; justify-content: space-between; gap: var(--kb-space-3); padding: var(--kb-space-2) var(--kb-space-4); min-height: 52px; }
+.target-edit-row.parent { font-weight: 700; border-bottom: 1px solid var(--kb-line); }
+.target-edit-row.child { padding-left: var(--kb-space-6, 24px); }
+.target-edit-name { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.target-edit-row .yen-input { flex: none; width: 150px; }
+.target-edit-note { margin: 0; padding: var(--kb-space-2) var(--kb-space-4) 0; }
+.target-edit-note.dim { opacity: 0.6; }
+.setting-sub-note { margin: 0; padding: 0 var(--kb-space-4) var(--kb-space-2); display: flex; flex-direction: column; font-size: var(--kb-fs-xs); color: var(--kb-text-3); }
+.link-btn { border: 0; background: transparent; color: var(--kb-accent-strong); font: inherit; padding: 0; text-align: left; cursor: pointer; }
+.target-head-actions { display: inline-flex; align-items: center; gap: var(--kb-space-1); }
+.breakdown-links { margin-top: var(--kb-space-3); }
+.section-head-row { display: flex; align-items: center; justify-content: space-between; gap: var(--kb-space-2); margin-bottom: var(--kb-space-3); }
+.section-head-row h2 { margin: 0 !important; }
+.section-head-row .text-btn { min-height: 36px; padding: 0 var(--kb-space-2); font-size: var(--kb-fs-s); }

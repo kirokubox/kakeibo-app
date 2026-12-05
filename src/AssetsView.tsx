@@ -4,6 +4,7 @@ import { AccountDetailView } from "./AccountDetailView";
 import { AccountEditor } from "./AccountEditor";
 import { GROUP_ORDER, cardNextNote, computeBalancesUntil, groupSections, plannedBalanceNote, plannedEffects, summarizeAccounts } from "./accountLogic";
 import type { EntryMode } from "./EntryView";
+import type { SettingsTarget } from "./settingsTarget";
 import { Icon } from "./Icon";
 import { KebabMenu } from "./KebabMenu";
 import { Yen } from "./Yen";
@@ -22,6 +23,10 @@ interface Props {
   /** 保存・削除などで増える。変わったら読み直す */
   version: number;
   onOpenSettings: () => void;
+  /** 設定の中の画面を直接開く（バックアップから追加の案内から） */
+  onOpenSettingsTo?: (target: SettingsTarget) => void;
+  /** 開いたときに最初に出す資産の明細（ホームの引き落とし予定から） */
+  openAccountId?: Id | null;
   /** 明細の編集を開く（振替・収入・支出） */
   onEdit: (tx: Transaction) => void;
   /** 入力画面を開く（カードの引き落としの記録など） */
@@ -40,11 +45,11 @@ function Amount({ value }: { value: number }) {
 }
 
 /** 資産タブ：合計の帯、種類ごとの一覧、追加・編集・並べ替え・非表示 */
-export function AssetsView({ tabBar, today, version, onOpenSettings, onEdit, onOpenEntry, overlay, onChanged }: Props) {
+export function AssetsView({ tabBar, today, version, onOpenSettings, onOpenSettingsTo, openAccountId = null, onEdit, onOpenEntry, overlay, onChanged }: Props) {
   const [accounts, setAccounts] = useState<Account[] | null>(null);
   const [transactions, setTransactions] = useState<Transaction[]>([]);
   const [reimburse, setReimburse] = useState<Transaction[]>([]);
-  const [mode, setMode] = useState<Mode>({ page: "list" });
+  const [mode, setMode] = useState<Mode>(openAccountId ? { page: "detail", id: openAccountId, from: "list" } : { page: "list" });
   const [reordering, setReordering] = useState(false);
   const [loadError, setLoadError] = useState("");
   const [toast, showToast] = useToast();
@@ -248,7 +253,17 @@ export function AssetsView({ tabBar, today, version, onOpenSettings, onEdit, onO
         {accounts === null && !loadError && <p className="muted">読み込んでいます…</p>}
         {accounts !== null && active.length === 0 && (
           <section className="card">
-            <p>資産はまだありません。右上の︙の「追加」から足せます。ほかの家計簿のデータやバックアップがあれば、設定の「バックアップから追加」から読み込めます。</p>
+            <p>資産はまだありません。ほかの家計簿のデータやバックアップがあれば、読み込めます。</p>
+            <div className="actions">
+              {onOpenSettingsTo && (
+                <button type="button" className="secondary-btn" onClick={() => onOpenSettingsTo({ page: "data" })}>
+                  バックアップから追加
+                </button>
+              )}
+              <button type="button" className="primary-btn" onClick={() => setMode({ page: "edit", account: null, from: { page: "list" } })}>
+                ＋ 資産を追加
+              </button>
+            </div>
           </section>
         )}
         {active.length > 0 && (

@@ -7,6 +7,7 @@ import { formatYen } from "./money";
 import { Yen } from "./Yen";
 import { PAYROLL_KIND_LABELS } from "./payrollLogic";
 import type { PayrollLineKind, PayrollTotals } from "./payrollLogic";
+import type { SettingsTarget } from "./settingsTarget";
 import type { Account, Category, Id } from "./types";
 import { YenInput } from "./YenInput";
 
@@ -19,6 +20,7 @@ export function TargetPanel({
   payAccountId,
   onPick,
   onClose,
+  onOpenSettings,
 }: {
   kind: PayrollLineKind;
   currentId: Id | null;
@@ -28,6 +30,8 @@ export function TargetPanel({
   payAccountId: Id | null;
   onPick: (id: Id) => void;
   onClose: () => void;
+  /** 分類の追加・編集を設定から開く（渡さなければ出さない。v1.9.0） */
+  onOpenSettings?: (target: SettingsTarget) => void;
 }) {
   if (kind === "settlement") {
     return (
@@ -42,7 +46,17 @@ export function TargetPanel({
       />
     );
   }
-  return <CategoryPanel groups={selectableCategoryGroups(categories, kind === "pay" ? "income" : "expense", currentId)} selectedId={currentId} onSelect={onPick} onClose={onClose} />;
+  const categoryKind = kind === "pay" ? "income" : "expense";
+  return (
+    <CategoryPanel
+      groups={selectableCategoryGroups(categories, categoryKind, currentId)}
+      selectedId={currentId}
+      onSelect={onPick}
+      onClose={onClose}
+      onAdd={onOpenSettings && ((parentId) => onOpenSettings({ page: "categories", kind: categoryKind, ...(parentId ? { newLeafIn: parentId } : { newGroup: true }) }))}
+      onEdit={onOpenSettings && ((parentId) => onOpenSettings({ page: "categories", kind: categoryKind, groupId: parentId }))}
+    />
+  );
 }
 
 interface RowProps {

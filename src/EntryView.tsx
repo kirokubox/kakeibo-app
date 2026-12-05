@@ -5,7 +5,10 @@ import { AmountPad } from "./AmountPad";
 import { evaluate, formatExpr, pressKey, startPad } from "./calculator";
 import type { PadKey, PadState } from "./calculator";
 import { CategoryPanel } from "./CategoryPanel";
-import { ConfirmSheet } from "./BottomSheet";
+import { AccountEditHost } from "./AccountEditHost";
+import { ChoiceSheet, ConfirmSheet } from "./BottomSheet";
+import { ReserveEditor } from "./ReserveEditor";
+import type { SettingsTarget } from "./settingsTarget";
 import { RecurrenceSheet, RepeatFields } from "./RecurrenceSheet";
 import { formatDateJa, formatMonthJa, isLocalDate, nowIso } from "./dateUtils";
 import {
@@ -132,6 +135,10 @@ interface Props {
   onClose: () => void;
   /** 給料明細の入力を開く（︙の「給料明細から入力」と、給料明細の一部の明細から）。渡さなければ項目を出さない */
   onOpenPayroll?: (target: { payrollId?: Id; batchId?: Id }) => void;
+  /** 設定の中の画面を開く（分類の追加・編集、繰り返しの編集）。入力の途中の内容は残したまま重ねて開く。渡さなければ項目を出さない（v1.9.0） */
+  onOpenSettings?: (target: SettingsTarget) => void;
+  /** 設定から戻ったあとなどに増える。変わったら資産・分類・取り置きを読み直す（入力中の内容は変えない） */
+  version?: number;
 }
 
 /** account = 資産（振替では出金）、to = 振替の入金、fee = 振替の手数料 */
@@ -199,7 +206,7 @@ function initialState(mode: EntryMode, today: string): FormState {
 }
 
 /** 入力画面（収入・支出・振替）。新規・編集・コピー */
-export function EntryView({ mode, today, simpleMode = false, showToast, onChanged, onClose, onOpenPayroll }: Props) {
+export function EntryView({ mode, today, simpleMode = false, showToast, onChanged, onClose, onOpenPayroll, onOpenSettings, version = 0 }: Props) {
   const [accounts, setAccounts] = useState<Account[] | null>(null);
   const [categories, setCategories] = useState<Category[]>([]);
   const [index, setIndex] = useState<SuggestIndex | null>(null);
@@ -244,6 +251,9 @@ export function EntryView({ mode, today, simpleMode = false, showToast, onChange
   const [saving, setSaving] = useState(false);
   const [lastAccountId, setLastAccountId] = useState<Id | null>(() => readPref(PREF_LAST_ACCOUNT));
   const [loadError, setLoadError] = useState("");
+  /** 資産の編集：選ぶ（どの資産か）／編集中（id が null なら追加）。取り置きの追加 */
+  const [accountEdit, setAccountEdit] = useState<null | "pick" | { id: Id | null }>(null);
+  const [reserveAdd, setReserveAdd] = useState(false);
 
   const contentRef = useRef<HTMLInputElement>(null);
   const memoRef = useRef<HTMLTextAreaElement>(null);
@@ -292,6 +302,25 @@ export function EntryView({ mode, today, simpleMode = false, showToast, onChange
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  /** 資産・分類・取り置きだけを読み直す（入力中の内容・開いているパネルは変えない） */
+  const reloadLists = useCallback(async () => {
+    try {
+      const [a, c, rs, rm] = await Promise.all([getAll("accounts"), getAll("categories"), getAll("reserves"), getAll("reserveMoves")]);
+      setAccounts(a);
+      setCategories(c);
+      setReserves(rs);
+      setReserveMoves(rm);
+    } catch {
+      // 読み直せなくても、いまの画面の入力は残す
+    }
+  }, []);
+  const loadedVersion = useRef(version);
+  useEffect(() => {
+    if (loadedVersion.current === version) return;
+    loadedVersion.current = version;
+    void reloadLists();
+  }, [version, reloadLists]);
 
   // パネルを開いたとき、入力中の行が隠れない位置までずらす
   useEffect(() => {
@@ -1097,6 +1126,14 @@ export function EntryView({ mode, today, simpleMode = false, showToast, onChange
                 </label>
               </div>
             )}
+            {existing?.recurringId && onOpenSettings && (
+              <div className="payroll-note" role="status">
+                <span>繰り返しから作った明細です</span>
+                <button type="button" className="text-btn" onClick={() => onOpenSettings({ page: "recurring", recurringId: existing.recurringId })}>
+                  繰り返しを編集
+                </button>
+              </div>
+            )}
             {existing?.payrollBatchId && onOpenPayroll && (
               <div className="payroll-note" role="status">
                 <span>給料明細の一部です</span>
@@ -1414,6 +1451,8 @@ export function EntryView({ mode, today, simpleMode = false, showToast, onChange
           lastUsedId={lastAccountId}
           onSelect={selectAccount}
           onClose={closePanel}
+          onAdd={() => setAccountEdit({ id: null })}
+          onEdit={() => setAccountEdit("pick")}
         />
       )}
       {panel === "to" && (
@@ -1425,10 +1464,19 @@ export function EntryView({ mode, today, simpleMode = false, showToast, onChange
           disabledId={tdraft.fromId}
           onSelect={selectTo}
           onClose={closePanel}
+          onAdd={() => setAccountEdit({ id: null })}
+          onEdit={() => setAccountEdit("pick")}
         />
       )}
       {panel === "category" && (
-        <CategoryPanel groups={selectableCategoryGroups(categories, kindOf(draft.type), draft.categoryId)} selectedId={draft.categoryId} onSelect={selectCategory} onClose={closePanel} />
+        <CategoryPanel
+          groups={selectableCategoryGroups(categories, kindOf(draft.type), draft.categoryId)}
+          selectedId={draft.categoryId}
+          onSelect={selectCategory}
+          onClose={closePanel}
+          onAdd={onOpenSettings && ((parentId) => onOpenSettings({ page: "categories", kind: kindOf(draft.type), ...(parentId ? { newLeafIn: parentId } : { newGroup: true }) }))}
+          onEdit={onOpenSettings && ((parentId) => onOpenSettings({ page: "categories", kind: kindOf(draft.type), groupId: parentId }))}
+        />
       )}
       {(panel === "amount" || panel === "fee") && (
         <AmountPad title={panel === "fee" ? "手数料" : "金額"} expr={pad.expr} onKey={padKey} onFinish={finishPad} onClose={closePanel} />
@@ -1464,7 +1512,42 @@ export function EntryView({ mode, today, simpleMode = false, showToast, onChange
         />
       )}
       {sheet === "reserve" && (
-        <ReservePicker reserves={reserveChoices} moves={reserveMoves} selected={reserveId} excludeTxId={existing?.id} onPick={setReserveId} onClose={() => setSheet(null)} />
+        <ReservePicker reserves={reserveChoices} moves={reserveMoves} selected={reserveId} excludeTxId={existing?.id} onPick={setReserveId} onClose={() => setSheet(null)} onAdd={() => { setSheet(null); setReserveAdd(true); }} />
+      )}
+      {reserveAdd && (
+        <ReserveEditor
+          reserve={null}
+          reserves={reserves}
+          showToast={showToast}
+          onDone={() => {
+            void reloadLists();
+            setReserveAdd(false);
+            setSheet("reserve");
+          }}
+          onClose={() => {
+            setReserveAdd(false);
+            setSheet("reserve");
+          }}
+        />
+      )}
+      {accountEdit === "pick" && (
+        <ChoiceSheet
+          title="どの資産を編集しますか"
+          options={accountList.filter((a) => a.deletedAt === null).map((a) => ({ value: a.id, label: a.name }))}
+          value={null}
+          onSelect={(id) => setAccountEdit({ id })}
+          onClose={() => setAccountEdit((cur) => (cur === "pick" ? null : cur))}
+        />
+      )}
+      {accountEdit !== null && accountEdit !== "pick" && (
+        <AccountEditHost
+          accountId={accountEdit.id}
+          onClose={(message) => {
+            setAccountEdit(null);
+            if (message) showToast(message);
+            void reloadLists();
+          }}
+        />
       )}
       {sheet === "settle" && <OutstandingPicker groups={outstandingGroups(reimburseSet, existing?.id)} onPick={pickSettle} onClose={() => setSheet(null)} />}
       {sheet === "repeat" && (

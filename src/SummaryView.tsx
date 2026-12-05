@@ -7,6 +7,8 @@ import { BarChart, Legend, LineChart, PieChart, formatCompact } from "./Charts";
 import type { PieSlice } from "./Charts";
 import { DayGroup } from "./DayGroup";
 import { Icon } from "./Icon";
+import { KebabMenu } from "./KebabMenu";
+import type { SettingsTarget } from "./settingsTarget";
 import { formatYen } from "./money";
 import { countedExpense, countedIncome, groupByDay, monthTitle, summarize, weekTitle } from "./periodLogic";
 import { fixedCategoryIds } from "./categoryLogic";
@@ -58,6 +60,10 @@ interface Props {
   /** 保存・削除などで増える。変わったら読み直す */
   version: number;
   onOpenSettings: () => void;
+  /** 設定の中の画面を直接開く（分類の編集・目安の一覧。戻ると集計へ戻る。v1.9.0） */
+  onOpenSettingsTo: (target: SettingsTarget) => void;
+  /** 開いたときに寄せる節（ホームのお知らせ「サブスクを見直す」から。表示する項目でオフでも、そのときは出す） */
+  focus?: "subscription" | null;
   onEdit: (tx: Transaction) => void;
   onChanged: () => void;
   onSettingsChange: (settings: Settings) => Promise<void>;
@@ -83,7 +89,7 @@ interface DrillStep {
 }
 
 /** 集計タブ：開閉なしで縦に並べる（キロクカレンダーと同じ考え方） */
-export function SummaryView({ tabBar, today, weekStart, settings, version, onOpenSettings, onEdit, onChanged, onSettingsChange }: Props) {
+export function SummaryView({ tabBar, today, weekStart, settings, version, focus = null, onOpenSettings, onOpenSettingsTo, onEdit, onChanged, onSettingsChange }: Props) {
   const { data, error } = useAllData(version);
   const [period, setPeriod] = useState<SummaryPeriod>(() => periodAround("month", today, undefined, weekStart));
   const [kind, setKind] = useState<CategoryKind>("expense");
@@ -106,6 +112,14 @@ export function SummaryView({ tabBar, today, weekStart, settings, version, onOpe
   const [assetSel, setAssetSel] = useState<Id[]>([]);
   const [adjusting, setAdjusting] = useState<Transaction | null>(null);
   const [toast, showToast] = useToast();
+  // ホームのお知らせから来たときは、サブスク見直しの節まで寄せる（データを読み込んだあと1回）
+  const subscriptionRef = useRef<HTMLDivElement>(null);
+  const focused = useRef(false);
+  useEffect(() => {
+    if (focus !== "subscription" || focused.current || !data || !subscriptionRef.current) return;
+    focused.current = true;
+    subscriptionRef.current.scrollIntoView({ block: "start" });
+  }, [focus, data]);
 
   const range = summaryRange(period, weekStart);
   const endMonth = today.slice(0, 7);
@@ -225,6 +239,9 @@ export function SummaryView({ tabBar, today, weekStart, settings, version, onOpe
         <button type="button" className="icon-btn" aria-label="設定" onClick={onOpenSettings}>
           <Icon name="settings" size={22} />
         </button>
+      )}
+      {path.length > 0 && selectedTag === null && path[path.length - 1].id !== null && (
+        <KebabMenu items={[{ label: "分類を編集", onSelect: () => onOpenSettingsTo({ page: "categories", kind, leafId: path[path.length - 1].id ?? undefined }) }]} />
       )}
     </header>
   );
@@ -434,7 +451,14 @@ export function SummaryView({ tabBar, today, weekStart, settings, version, onOpe
 
         {visible("category") && breakdown && categories && (
           <section className="card summary-section" aria-label={kind === "expense" ? "支出の内訳" : "収入の内訳"} style={{ order: sectionOrder.indexOf("category") + 1 }}>
-            <h2>{kind === "expense" ? "支出の内訳" : "収入の内訳"}</h2>
+            <div className="section-head-row">
+              <h2>{kind === "expense" ? "支出の内訳" : "収入の内訳"}</h2>
+              {kind === "expense" && (
+                <button type="button" className="text-btn" onClick={() => onOpenSettingsTo({ page: "targets" })}>
+                  目安
+                </button>
+              )}
+            </div>
             {comparisonNote && breakdown.rows.length > 0 && <p className="muted small comparison-range">{comparisonNote}</p>}
             <div className="segmented" role="group" aria-label="支出か収入か">
               {(["expense", "income"] as const).map((k) => (
@@ -603,8 +627,19 @@ export function SummaryView({ tabBar, today, weekStart, settings, version, onOpe
           </section>
         )}
 
-        {visible("subscription") && data && txs && (
-          <div style={{ order: sectionOrder.indexOf("subscription") + 1 }}><SubscriptionView transactions={txs} recurrings={data.recurrings} reviews={data.subscriptionReviews} today={today} showToast={showToast} onChanged={onChanged} /></div>
+        {(visible("subscription") || focus === "subscription") && data && txs && (
+          <div id="summary-subscription" ref={subscriptionRef} style={{ order: sectionOrder.indexOf("subscription") + 1 }}>
+            <SubscriptionView
+              transactions={txs}
+              recurrings={data.recurrings}
+              categories={data.categories}
+              reviews={data.subscriptionReviews}
+              today={today}
+              showToast={showToast}
+              onChanged={onChanged}
+              onEditCategory={(id) => onOpenSettingsTo({ page: "categories", kind: "expense", leafId: id })}
+            />
+          </div>
         )}
         <section className="card summary-section" aria-label="表示する項目" style={{ order: 10 }}>
           <button type="button" className="setting-row" onClick={() => setShowSections((current) => !current)}><span className="setting-label">表示する項目</span><Icon name="chevron-right" size={18} /></button>

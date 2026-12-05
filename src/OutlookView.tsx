@@ -1,4 +1,5 @@
 import { useMemo, useState } from "react";
+import { AccountEditHost } from "./AccountEditHost";
 import type { EntryMode } from "./EntryView";
 import { InfoNote } from "./InfoNote";
 import type { ReactNode } from "react";
@@ -49,6 +50,8 @@ export function OutlookView({ tabBar, today, version, settings, onOpenSettings, 
   const [months, setMonths] = useState<OutlookMonths>(readMonths);
   const [page, setPage] = useState<{ openId: Id | null; adding: boolean } | null>(null);
   const [addingReserve, setAddingReserve] = useState(false);
+  /** 資産を足す（「資産と明細を入れると」の案内のボタンから） */
+  const [addingAccount, setAddingAccount] = useState(false);
   const [toast, showToast] = useToast();
   const { bundle, error, reload } = useBudgetBundle(version);
 
@@ -111,6 +114,14 @@ export function OutlookView({ tabBar, today, version, settings, onOpenSettings, 
         {firstUse && (
           <section className="card outlook-card" aria-label="給料日ごとの見通し">
             <p className="empty-note small">資産と明細を入れると、先の見通しが出ます。</p>
+            <div className="actions">
+              <button type="button" className="secondary-btn" onClick={() => onAdd(today)}>
+                明細を入力
+              </button>
+              <button type="button" className="primary-btn" onClick={() => setAddingAccount(true)}>
+                ＋ 資産を追加
+              </button>
+            </div>
           </section>
         )}
 
@@ -193,6 +204,16 @@ export function OutlookView({ tabBar, today, version, settings, onOpenSettings, 
             changed();
           }}
           onClose={() => setAddingReserve(false)}
+        />
+      )}
+      {addingAccount && (
+        <AccountEditHost
+          accountId={null}
+          onClose={(message) => {
+            setAddingAccount(false);
+            if (message) showToast(message);
+            changed();
+          }}
         />
       )}
       {toast}

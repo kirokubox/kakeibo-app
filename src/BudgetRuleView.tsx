@@ -25,6 +25,8 @@ interface Props {
   onSave: (next: Settings) => Promise<void>;
   onBack: () => void;
   showToast: (message: string, ms?: number) => void;
+  /** 分類の目安の一覧を開く（v1.9.0。目安が1つも無いときの入口。ホームには空のカードを出さない） */
+  onOpenTargets?: () => void;
 }
 
 /** 数を増やす・減らす（日数など） */
@@ -63,7 +65,7 @@ function initialForm(settings: Settings, today: string) {
 }
 
 /** 予算の決め方を決める画面（設定の「給料日と予算」から）。自動／区切りの合計／1日の額／日の種類ごと */
-export function BudgetRuleView({ settings, today, onSave, onBack, showToast }: Props) {
+export function BudgetRuleView({ settings, today, onSave, onBack, showToast, onOpenTargets }: Props) {
   const init = useMemo(() => initialForm(settings, today), [settings, today]);
   const [method, setMethod] = useState<Method>(init.method);
   const [total, setTotal] = useState<number | null>(init.total);
@@ -263,6 +265,15 @@ export function BudgetRuleView({ settings, today, onSave, onBack, showToast }: P
           </p>
         )}
         {method === "auto" && !unchangedAuto && <p className="settings-foot">自動に戻すと、今の区切りの予算を自動の計算に入れ替えます。これまでの日の額の記録は残ります。</p>}
+
+        {onOpenTargets && (
+          <button type="button" className="link-row" onClick={onOpenTargets}>
+            <span>分類の目安</span>
+            <span className="link-row-value">
+              <Icon name="chevron-right" size={18} />
+            </span>
+          </button>
+        )}
 
         <div className="actions save-band">
           <button type="button" className="primary-btn" disabled={!canSave} onClick={() => void save()}>

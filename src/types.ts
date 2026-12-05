@@ -138,6 +138,8 @@ export interface Payroll extends Base {
   lines: PayrollLine[];
   /** 行ごとの前回の金額（キーは lineId）。次の月の初期値にする */
   lastAmounts?: Record<string, number>;
+  /** 設定の給料日と違う支給日のまま使う（副業など。「このままにする」を選んだひな形。次から違いを知らせない）。無ければ聞く（v1.9.0） */
+  paydayDiffOk?: boolean;
 }
 
 export interface Reserve extends Base {

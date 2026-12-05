@@ -13,10 +13,12 @@ interface Props {
   excludeTxId?: Id;
   onPick: (id: Id | null) => void;
   onClose: () => void;
+  /** 「＋ 取り置きを追加」（選ぶ場所から作れるようにする）。渡さなければ出さない */
+  onAdd?: () => void;
 }
 
 /** 支出の入力で「取り置きから払う」取り置きを選ぶシート */
-export function ReservePicker({ reserves, moves, selected, excludeTxId, onPick, onClose }: Props) {
+export function ReservePicker({ reserves, moves, selected, excludeTxId, onPick, onClose, onAdd }: Props) {
   const groups = reservePickerGroups(reserves, moves, selected, excludeTxId);
   const choice = (r: Reserve, empty: boolean) => <li key={r.id}>
     <button type="button" className={`choice${r.id === selected ? " selected" : ""}${empty ? " dim" : ""}`} aria-pressed={r.id === selected} onClick={() => { onPick(r.id); onClose(); }}>
@@ -45,6 +47,13 @@ export function ReservePicker({ reserves, moves, selected, excludeTxId, onPick, 
             <span className="choice-label">使わない</span>
           </button>
         </li>
+        {onAdd && (
+          <li>
+            <button type="button" className="choice" onClick={onAdd}>
+              <span className="choice-label">＋ 取り置きを追加</span>
+            </button>
+          </li>
+        )}
       </ul>
     </BottomSheet>
   );

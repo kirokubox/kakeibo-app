@@ -85,6 +85,8 @@ interface Common {
   limitText?: string | null;
   /** 自分で決めた月の予算か（メニューの文言が変わる） */
   manual?: boolean;
+  /** 予算の決め方（日の額・日の種類）の設定を開く。︙に常に出す（自分で決めているとき・かんたん表示でも。v1.9.0） */
+  onOpenRule?: () => void;
   /** 今週・今月の切り替え（あるときは見出しの代わりに出し、期間は下に小さく） */
   switcher?: ReactNode;
 }
@@ -108,14 +110,19 @@ function CardHead({ switcher, label, period, menu }: { switcher?: ReactNode; lab
   );
 }
 
-/** 決め直しの確認つき︙メニュー */
-function RecalcMenu({ label, onRecalc }: { label: string; onRecalc: () => Promise<void> }) {
+/** 決め直しの確認つき︙メニュー。onRecalc が無いとき（自分で決めている・かんたん表示）は「予算の決め方」だけ出す */
+function RecalcMenu({ label, onRecalc, onOpenRule }: { label: string; onRecalc?: () => Promise<void>; onOpenRule?: () => void }) {
   const [asking, setAsking] = useState(false);
   const [busy, setBusy] = useState(false);
+  const items = [
+    ...(onRecalc ? [{ label: "予算を再設定", onSelect: () => setAsking(true) }] : []),
+    ...(onOpenRule ? [{ label: "予算の決め方", onSelect: onOpenRule }] : []),
+  ];
+  if (items.length === 0) return null;
   return (
     <>
-      <KebabMenu items={[{ label: "予算を再設定", onSelect: () => setAsking(true) }]} />
-      {asking && (
+      <KebabMenu items={items} />
+      {asking && onRecalc && (
         <ConfirmSheet
           title={`${label}を決め直しますか`}
           message="今あるデータで、期間のはじめの時点の使える額から計算しなおします。給料明細を遅れて入れたときや、大きな入力漏れを直したときに使います。"
@@ -170,11 +177,11 @@ type BarExtras = Pick<BarProps, "dayAmounts" | "dayTypeIds" | "onPickDay">;
 const CAPPED_NOTE = "予算より使える額が少ないため、使える額で出しています";
 
 /** 一番大きい数字のカード(今週)。設定 homeMainFigure で「あと◯円」か「使った額」を大きく出す */
-export function WeekCard({ week, bars, dayAmounts, dayTypeIds, onPickDay, topCategories, figure, today, hasData, onRecalc, limitText, manual, switcher, simple = false }: Common & BarExtras & { week: BudgetFigure; bars: BarProps["bars"]; topCategories: Array<{ id: string | null; name: string; amount: number }>; figure: HomeMainFigure; today: string; hasData: boolean; /** かんたん表示：予算の決め直しの「…」を出さない */ simple?: boolean }) {
+export function WeekCard({ week, bars, dayAmounts, dayTypeIds, onPickDay, topCategories, figure, today, hasData, onRecalc, onOpenRule, limitText, manual, switcher, simple = false }: Common & BarExtras & { week: BudgetFigure; bars: BarProps["bars"]; topCategories: Array<{ id: string | null; name: string; amount: number }>; figure: HomeMainFigure; today: string; hasData: boolean; /** かんたん表示：予算の決め直しの「…」を出さない */ simple?: boolean }) {
   const budget = week.budget;
   return (
     <section className="card home-card main-card" aria-label="今週">
-      <CardHead switcher={switcher} label="今週" period={periodLabel(week.start, week.end)} menu={!simple && !manual && <RecalcMenu label="今週の予算" onRecalc={onRecalc} />} />
+      <CardHead switcher={switcher} label="今週" period={periodLabel(week.start, week.end)} menu={<RecalcMenu label="今週の予算" onRecalc={!simple && !manual ? onRecalc : undefined} onOpenRule={onOpenRule} />} />
       {week.remaining === null || budget === null ? (
         !hasData ? (
           <span className="home-hint">明細を入れると、今週の予算が決まります</span>
@@ -223,11 +230,11 @@ export function WeekCard({ week, bars, dayAmounts, dayTypeIds, onPickDay, topCat
 }
 
 /** 今月の予算のカード */
-export function MonthCard({ month, hasData, onRecalc, onOpenPayroll, limitText, manual, switcher, today }: Common & { month: BudgetFigure & { weeks?: Array<{ start: string; end: string; amount: number }>; topCategories?: Array<{ id: string | null; name: string; amount: number }>; yutoriSpent?: number }; hasData: boolean; today: string }) {
+export function MonthCard({ month, hasData, onRecalc, onOpenRule, onOpenPayroll, onOpenYutori, limitText, manual, switcher, today }: Common & { /** ゆとりの詳細を開く（「ゆとりから使った額」の行から） */ onOpenYutori?: () => void; month: BudgetFigure & { weeks?: Array<{ start: string; end: string; amount: number }>; topCategories?: Array<{ id: string | null; name: string; amount: number }>; yutoriSpent?: number }; hasData: boolean; today: string }) {
   const budget = month.budget;
   return (
     <section className={`card home-card${switcher ? " main-card" : ""}`} aria-label="今月の予算">
-      <CardHead switcher={switcher} label="今月の予算" period={periodLabel(month.start, month.end)} menu={!manual && <RecalcMenu label="今月の予算" onRecalc={onRecalc} />} />
+      <CardHead switcher={switcher} label="今月の予算" period={periodLabel(month.start, month.end)} menu={<RecalcMenu label="今月の予算" onRecalc={!manual ? onRecalc : undefined} onOpenRule={onOpenRule} />} />
       {month.remaining === null || budget === null ? (
         !hasData ? (
           <span className="home-hint">明細を入れると、今月の予算が決まります</span>
@@ -257,7 +264,13 @@ export function MonthCard({ month, hasData, onRecalc, onOpenPayroll, limitText, 
           </span>
           {month.yutoriSpent !== undefined && month.yutoriSpent > 0 && (
             <span className="home-sub">
-              <span>ゆとりから使った額 {formatYen(month.yutoriSpent)}</span>
+              {onOpenYutori ? (
+                <button type="button" className="link-btn" onClick={onOpenYutori}>
+                  ゆとりから使った額 {formatYen(month.yutoriSpent)} ›
+                </button>
+              ) : (
+                <span>ゆとりから使った額 {formatYen(month.yutoriSpent)}</span>
+              )}
             </span>
           )}
           {month.weeks && month.weeks.length > 0 && <WeekBars weeks={month.weeks} today={today} />}
@@ -272,7 +285,7 @@ export function MonthCard({ month, hasData, onRecalc, onOpenPayroll, limitText, 
 const TARGET_ROWS_SHOWN = 4;
 
 /** 分類の目安のカード（v1.6.0）：目安を入れた分類だけ、1行ずつ「名前　使った額／目安」と細いバー。4行を超えたら「すべて ›」でたたむ。無ければ何も出さない */
-export function TargetCard({ targets, start, end }: { targets: CategoryTargetRow[]; start: string; end: string }) {
+export function TargetCard({ targets, start, end, onEdit }: { targets: CategoryTargetRow[]; start: string; end: string; /** 目安の一覧を開く（見出しの右の「編集」） */ onEdit?: () => void }) {
   const [all, setAll] = useState(false);
   const [open, setOpen] = useState<string[]>([]);
   if (targets.length === 0) return null;
@@ -281,7 +294,10 @@ export function TargetCard({ targets, start, end }: { targets: CategoryTargetRow
     <section className="card home-card" aria-label="分類の目安">
       <div className="home-card-head">
         <span className="home-label">分類の目安（{periodLabel(start, end)}）</span>
-        {targets.length > TARGET_ROWS_SHOWN && <button type="button" className="link-btn target-more" aria-expanded={all} onClick={() => setAll((v) => !v)}>{all ? "たたむ" : "すべて ›"}</button>}
+        <span className="target-head-actions">
+          {targets.length > TARGET_ROWS_SHOWN && <button type="button" className="link-btn target-more" aria-expanded={all} onClick={() => setAll((v) => !v)}>{all ? "たたむ" : "すべて ›"}</button>}
+          {onEdit && <button type="button" className="link-btn target-more" onClick={onEdit}>編集</button>}
+        </span>
       </div>
       <ul className="target-list">
         {shown.map((t) => (

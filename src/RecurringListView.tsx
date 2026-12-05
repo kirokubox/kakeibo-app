@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { formatDateJa } from "./dateUtils";
 import { categoryNames } from "./entryLogic";
 import { EntryView, entryKey } from "./EntryView";
@@ -9,11 +9,16 @@ import { estimatedTransactions, isEnded, nextOccurrence, ruleLabel } from "./rec
 import { SHIFT_LABELS } from "./accountLogic";
 import { getAll } from "./storage";
 import { useToast } from "./Toast";
-import type { Account, Category, Recurring, Transaction } from "./types";
+import type { ShowToast } from "./Toast";
+import type { Account, Category, Id, Recurring, Transaction } from "./types";
 
 interface Props {
   today: string;
   onBack: () => void;
+  /** 外から直接開くときの、その繰り返し（編集を開き、閉じたら onBack で元の画面へ戻る。v1.9.0） */
+  initialRecurringId?: Id | null;
+  /** 直接開いたときの知らせの出し先（元の画面へ戻ったあとも見えるように） */
+  notify?: ShowToast;
 }
 
 type View = "list" | "estimated";
@@ -27,7 +32,7 @@ const REC_ORDERS: Array<[RecOrder, string]> = [
   ["amount", "金額"],
 ];
 
-export function RecurringListView({ today, onBack }: Props) {
+export function RecurringListView({ today, onBack, initialRecurringId = null, notify }: Props) {
   const [recurrings, setRecurrings] = useState<Recurring[] | null>(null);
   const [transactions, setTransactions] = useState<Transaction[]>([]);
   const [accounts, setAccounts] = useState<Account[]>([]);
@@ -53,6 +58,21 @@ export function RecurringListView({ today, onBack }: Props) {
   useEffect(() => {
     void load();
   }, [load]);
+
+  // 外から直接開く：読み込んだところで、その繰り返しの編集を開く（無くなっていたら元の画面へ）
+  const directId = useRef(initialRecurringId);
+  useEffect(() => {
+    if (!directId.current || recurrings === null) return;
+    const rec = recurrings.find((r) => r.id === directId.current && r.deletedAt === null);
+    if (rec) setEntry({ kind: "recurring", rec });
+    else onBack();
+    directId.current = null;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [recurrings]);
+  const closeEntry = () => {
+    setEntry(null);
+    if (initialRecurringId) onBack();
+  };
 
   const accountNames = useMemo(() => new Map(accounts.map((a) => [a.id, a.name])), [accounts]);
   // 探す・並べ替え（v0.19.0。本人「繰り返しの項目が多くなると探しにくくて2重登録してた」）
@@ -101,9 +121,9 @@ export function RecurringListView({ today, onBack }: Props) {
         key={entryKey(entry)}
         mode={entry}
         today={today}
-        showToast={showToast}
+        showToast={notify ?? showToast}
         onChanged={() => void load()}
-        onClose={() => setEntry(null)}
+        onClose={closeEntry}
       />
     </div>
   );

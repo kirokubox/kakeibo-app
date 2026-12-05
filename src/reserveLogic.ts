@@ -325,3 +325,11 @@ export function reserveSpentIn(moves: readonly ReserveMove[], reserveId: Id, spa
   }
   return sum;
 }
+
+// ---- かんたん表示の取り置き（v1.9.0） ----
+
+/** 取り置きを使っているか。ゆとり以外の取り置き（閉じていない）がある、またはゆとりに残高がある。かんたん表示のホームに取り置きの行を出すか決める */
+export function usesReserves(reserves: readonly Reserve[], moves: readonly ReserveMove[]): boolean {
+  if (reserves.some((r) => r.deletedAt === null && !r.closedAt && r.id !== YUTORI_ID)) return true;
+  return balanceOf(YUTORI_ID, moves) > 0;
+}

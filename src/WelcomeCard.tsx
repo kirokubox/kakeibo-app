@@ -5,10 +5,12 @@ interface Props {
   onGoCategories: () => void;
   onAdd: () => void;
   onOpenSettings: () => void;
+  /** 設定のデータの節（バックアップから追加）へ */
+  onOpenBackup: () => void;
 }
 
 /** ホームの先頭の「はじめに」：資産も明細もないとき（はじめて開いた人）だけ出す */
-export function WelcomeCard({ onGoAssets, onGoCategories, onAdd, onOpenSettings }: Props) {
+export function WelcomeCard({ onGoAssets, onGoCategories, onAdd, onOpenSettings, onOpenBackup }: Props) {
   const steps: Array<{ no: string; label: string; run: () => void }> = [
     { no: "①", label: "資産（財布・銀行・カードなど）を足す", run: onGoAssets },
     { no: "②", label: "分類を確かめる", run: onGoCategories },
@@ -33,7 +35,10 @@ export function WelcomeCard({ onGoAssets, onGoCategories, onAdd, onOpenSettings 
         ))}
       </ul>
       <p className="field-hint welcome-note">
-        ほかの家計簿のデータやバックアップがあれば、設定の「バックアップから追加」から読み込めます。
+        ほかの家計簿のデータやバックアップがあれば、読み込めます。
+        <button type="button" className="text-btn" onClick={onOpenBackup}>
+          バックアップから追加
+        </button>
         <button type="button" className="text-btn" onClick={onOpenSettings}>
           「かんたん表示」を設定
         </button>

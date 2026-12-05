@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AccountPanel } from "./AccountPanel";
 import { SHIFT_LABELS } from "./accountLogic";
 import { BottomSheet, ChoiceSheet, ConfirmSheet, SheetClose } from "./BottomSheet";
@@ -19,13 +19,18 @@ import {
   blankPayroll,
   moveLine,
   normalizePayMonths,
+  paydayDiffMessage,
+  paydayDiffers,
   payScheduleText,
   payrollTotals,
+  settingsFollowingPayroll,
   validatePayroll,
+  withPaydayDiffOk,
 } from "./payrollLogic";
 import { payrollForecast } from "./scheduleLogic";
 import { getAll, newBase, newId, saveRecord, softDelete } from "./storage";
 import { useToast } from "./Toast";
+import type { ShowToast } from "./Toast";
 import type { Account, Category, HolidayShift, Id, Payroll, PayrollLine, Settings } from "./types";
 
 interface Props {
@@ -34,6 +39,13 @@ interface Props {
   onBack: () => void;
   /** 「この月を入れる」 */
   onEnterMonth: (payrollId: Id) => void;
+  /** 設定を保存する（「区切りもこの日にする」） */
+  onSettingsChange: (next: Settings) => Promise<void>;
+  /** 外から直接開くとき：そのひな形の編集（payrollId）／新しいひな形（newTemplate）。閉じる・保存すると onBack で元の画面へ戻る（v1.9.0） */
+  initialPayrollId?: Id | null;
+  initialNew?: boolean;
+  /** 直接開いたときの知らせの出し先（元の画面へ戻ったあとも見えるように） */
+  notify?: ShowToast;
 }
 
 const SHIFT_OPTIONS = (["before", "after", "none"] as const).map((value) => ({ value, label: SHIFT_LABELS[value] }));
@@ -47,7 +59,7 @@ function monthsText(months: readonly number[] | undefined): string {
 }
 
 /** 設定の「給料明細」：ひな形の一覧と、ひな形の編集 */
-export function PayrollTemplateView({ settings, today, onBack, onEnterMonth }: Props) {
+export function PayrollTemplateView({ settings, today, onBack, onEnterMonth, onSettingsChange, initialPayrollId = null, initialNew = false, notify }: Props) {
   const [payrolls, setPayrolls] = useState<Payroll[] | null>(null);
   const [accounts, setAccounts] = useState<Account[]>([]);
   const [categories, setCategories] = useState<Category[]>([]);
@@ -71,7 +83,22 @@ export function PayrollTemplateView({ settings, today, onBack, onEnterMonth }: P
     void load();
   }, [load]);
 
+  // 外から直接開く：読み込んだところで、そのひな形の編集（無ければ新しいひな形）を開く
+  const direct = initialPayrollId !== null || initialNew;
+  const pendingDirect = useRef(direct);
+  useEffect(() => {
+    if (!pendingDirect.current || payrolls === null) return;
+    pendingDirect.current = false;
+    const found = initialPayrollId ? payrolls.find((x) => x.id === initialPayrollId && x.deletedAt === null) : undefined;
+    if (found) setEditing({ payroll: found, isNew: false });
+    else if (initialNew) setEditing({ payroll: blankPayroll(newBase(), settings.payday, settings.paydayHolidayShift), isNew: true });
+    else onBack();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [payrolls]);
+
   const active = useMemo(() => (payrolls ?? []).filter((p) => p.deletedAt === null).sort((a, b) => a.createdAt.localeCompare(b.createdAt)), [payrolls]);
+
+  if (pendingDirect.current && !editing) return <p className="muted pad">読み込んでいます…</p>;
 
   if (editing) {
     return (
@@ -81,12 +108,18 @@ export function PayrollTemplateView({ settings, today, onBack, onEnterMonth }: P
           isNew={editing.isNew}
           accounts={accounts}
           categories={categories}
-          showToast={showToast}
-          onBack={() => setEditing(null)}
+          settings={settings}
+          onSettingsChange={onSettingsChange}
+          showToast={notify ?? showToast}
+          onBack={() => {
+            setEditing(null);
+            if (direct) onBack();
+          }}
           onDone={(message) => {
             setEditing(null);
-            showToast(message);
+            (notify ?? showToast)(message);
             void load();
+            if (direct) onBack();
           }}
         />
         {toast}
@@ -160,19 +193,23 @@ interface EditorProps {
   isNew: boolean;
   accounts: Account[];
   categories: Category[];
+  settings: Settings;
+  onSettingsChange: (next: Settings) => Promise<void>;
   showToast: (text: string) => void;
   onBack: () => void;
   onDone: (message: string) => void;
 }
 
 type Panel = { type: "account" } | { type: "line"; lineId: Id } | null;
-type Sheet = null | "months" | "day" | "shift" | "delete" | "discard";
+type Sheet = null | "months" | "day" | "shift" | "delete" | "discard" | "paydayDiff";
 
-function PayrollEditor({ payroll: initial, isNew, accounts, categories, showToast, onBack, onDone }: EditorProps) {
+function PayrollEditor({ payroll: initial, isNew, accounts, categories, settings, onSettingsChange, showToast, onBack, onDone }: EditorProps) {
   const [p, setP] = useState<Payroll>(initial);
   const [panel, setPanel] = useState<Panel>(null);
   const [sheet, setSheet] = useState<Sheet>(null);
   const [saving, setSaving] = useState(false);
+  /** 保存したあと、設定の給料日と違うとき：保存したひな形（「区切りもこの日にする」「このままにする」を聞く） */
+  const [diffAsk, setDiffAsk] = useState<Payroll | null>(null);
   /** 行ごとの「入る月」を選んでいる行 */
   const [lineMonthsId, setLineMonthsId] = useState<Id | null>(null);
   const [initialJson] = useState(() => JSON.stringify(initial));
@@ -238,10 +275,45 @@ function PayrollEditor({ payroll: initial, isNew, accounts, categories, showToas
     setSaving(true);
     try {
       await saveRecord("payrolls", record);
+      // 設定の給料日（予算の区切り）と違う支給日で保存したときは、区切りも合わせるか聞く
+      if (paydayDiffers(record, settings)) {
+        setDiffAsk(record);
+        setSheet("paydayDiff");
+        setSaving(false);
+        return;
+      }
       onDone(isNew ? "給料明細のひな形を追加しました" : "給料明細のひな形を保存しました");
     } catch (e) {
       showToast(e instanceof Error ? e.message : "保存できませんでした");
       setSaving(false);
+    }
+  };
+
+  const savedMessage = isNew ? "給料明細のひな形を追加しました" : "給料明細のひな形を保存しました";
+
+  /** 「区切りもこの日にする」：設定の給料日と休日ならを、このひな形に合わせる */
+  const followPayday = async () => {
+    if (!diffAsk || saving) return;
+    setSaving(true);
+    try {
+      await onSettingsChange(settingsFollowingPayroll(settings, diffAsk));
+      onDone(`${savedMessage}。予算の区切りの給料日も${diffAsk.day >= 31 ? "末日" : `毎月${diffAsk.day}日`}にしました`);
+    } catch (e) {
+      setSaving(false);
+      showToast(e instanceof Error ? e.message : "設定を保存できませんでした");
+    }
+  };
+
+  /** 「このままにする」：このひな形には次から聞かない（副業など、違って当然の場合） */
+  const keepPayday = async () => {
+    if (!diffAsk || saving) return;
+    setSaving(true);
+    try {
+      await saveRecord("payrolls", withPaydayDiffOk(diffAsk));
+      onDone(savedMessage);
+    } catch (e) {
+      setSaving(false);
+      showToast(e instanceof Error ? e.message : "保存できませんでした");
     }
   };
 
@@ -472,6 +544,21 @@ function PayrollEditor({ payroll: initial, isNew, accounts, categories, showToas
       )}
       {sheet === "shift" && (
         <ChoiceSheet<HolidayShift> title="休日なら" options={SHIFT_OPTIONS} value={p.holidayShift} onSelect={(v) => setP({ ...p, holidayShift: v })} onClose={() => setSheet(null)} />
+      )}
+      {sheet === "paydayDiff" && diffAsk && (
+        <BottomSheet title="給料日が違います" onClose={() => onDone(savedMessage)} headerAction={<SheetClose onClick={() => onDone(savedMessage)} />}>
+          <p className="sheet-message">
+            このひな形の支給日（{payScheduleText(diffAsk)}）は、{paydayDiffMessage(settings)}。予算は設定の給料日で区切っています。
+          </p>
+          <div className="sheet-actions">
+            <button type="button" className="secondary-btn" disabled={saving} onClick={() => void keepPayday()}>
+              このままにする
+            </button>
+            <button type="button" className="primary-btn" disabled={saving} onClick={() => void followPayday()}>
+              区切りもこの日にする
+            </button>
+          </div>
+        </BottomSheet>
       )}
       {sheet === "delete" && (
         <ConfirmSheet

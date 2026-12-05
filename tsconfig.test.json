@@ -53,6 +53,7 @@
     "src/cardDebitLogic.ts",
     "src/destinationLogic.ts",
     "src/mergeLogic.ts",
+    "src/settingsTarget.ts",
     "tests/fixtures.ts",
     "tests/v140.test.ts",
     "tests/v160.test.ts",
@@ -96,6 +97,7 @@
     "tests/plannedIncome.test.ts",
     "tests/payMonths.test.ts",
     "tests/v170.test.ts",
-    "tests/v180.test.ts"
+    "tests/v180.test.ts",
+    "tests/v190.test.ts"
   ]
 }
