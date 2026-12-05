@@ -274,33 +274,31 @@ const TARGET_ROWS_SHOWN = 4;
 /** 分類の目安のカード（v1.6.0）：目安を入れた分類だけ、1行ずつ「名前　使った額／目安」と細いバー。4行を超えたら「すべて ›」でたたむ。無ければ何も出さない */
 export function TargetCard({ targets, start, end }: { targets: CategoryTargetRow[]; start: string; end: string }) {
   const [all, setAll] = useState(false);
+  const [open, setOpen] = useState<string[]>([]);
   if (targets.length === 0) return null;
   const shown = all ? targets : targets.slice(0, TARGET_ROWS_SHOWN);
   return (
     <section className="card home-card" aria-label="分類の目安">
       <div className="home-card-head">
         <span className="home-label">分類の目安（{periodLabel(start, end)}）</span>
+        {targets.length > TARGET_ROWS_SHOWN && <button type="button" className="link-btn target-more" aria-expanded={all} onClick={() => setAll((v) => !v)}>{all ? "たたむ" : "すべて ›"}</button>}
       </div>
       <ul className="target-list">
         {shown.map((t) => (
           <li key={t.id} className={t.spent > t.target ? "over" : ""}>
-            <span className="target-line">
+            <button type="button" className="target-line target-row" disabled={!t.children?.length} aria-expanded={t.children?.length ? open.includes(t.id) : undefined} onClick={() => setOpen((v) => v.includes(t.id) ? v.filter((id) => id !== t.id) : [...v, t.id])}>
               <span className="target-name">{t.name}</span>
               <span className="target-amount">
-                {formatYen(t.spent)}／{formatYen(t.target)}
+                {formatYen(t.spent)}／{formatYen(t.target)}{t.summed && <small> 合計</small>}
               </span>
-            </span>
+            </button>
             <span className="target-track" role="img" aria-label={`${t.name}：目安の${Math.round((t.spent / t.target) * 100)}%`}>
               <span className="target-fill" style={{ width: `${Math.min(100, (t.spent / t.target) * 100)}%` }} />
             </span>
+            {t.children && open.includes(t.id) && <ul className="target-list target-children">{t.children.map((c) => <li key={c.id} className={c.spent > c.target ? "over" : ""}><span className="target-line"><span className="target-name">{c.name}</span><span className="target-amount">{formatYen(c.spent)}／{formatYen(c.target)}</span></span><span className="target-track"><span className="target-fill" style={{ width: `${Math.min(100, c.spent / c.target * 100)}%` }} /></span></li>)}</ul>}
           </li>
         ))}
       </ul>
-      {targets.length > TARGET_ROWS_SHOWN && (
-        <button type="button" className="link-btn target-more" aria-expanded={all} onClick={() => setAll((v) => !v)}>
-          {all ? "たたむ" : "すべて ›"}
-        </button>
-      )}
     </section>
   );
 }

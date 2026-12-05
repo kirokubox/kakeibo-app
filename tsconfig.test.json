@@ -52,6 +52,7 @@
     "src/csvImport.ts",
     "src/cardDebitLogic.ts",
     "src/destinationLogic.ts",
+    "src/mergeLogic.ts",
     "tests/fixtures.ts",
     "tests/v140.test.ts",
     "tests/v160.test.ts",
@@ -94,6 +95,7 @@
     "tests/cardDebitLogic.test.ts",
     "tests/plannedIncome.test.ts",
     "tests/payMonths.test.ts",
-    "tests/v170.test.ts"
+    "tests/v170.test.ts",
+    "tests/v180.test.ts"
   ]
 }

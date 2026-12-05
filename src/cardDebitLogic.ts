@@ -53,10 +53,12 @@ export function upcomingCardDebits(data: DebitData, today: string, horizonDays: 
   const limit = addDays(today, horizonDays);
   const txs = data.transactions.filter((t) => t.deletedAt === null);
   const accounts = data.accounts.filter((a) => a.deletedAt === null);
+  const balancesToday = computeBalancesUntil(accounts, txs, today);
   const list: Array<Omit<CardDebit, "shortfall">> = [];
 
   for (const card of accounts) {
     if (card.group !== "card" || !card.card) continue;
+    if (card.hidden && (balancesToday.get(card.id) ?? 0) >= 0) continue;
     const pay = accounts.find((a) => a.id === card.card!.paymentAccountId) ?? null;
     const base = { cardId: card.id, cardName: card.name, paymentAccountId: pay?.id ?? null, paymentAccountName: pay?.name ?? "口座未設定" };
     const transfersTo = txs.filter((t) => t.type === "transfer" && t.toAccountId === card.id);

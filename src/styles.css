@@ -887,6 +887,9 @@ button.home-card:active { background: var(--kb-surface-2); }
 /* v1.6.0 分類の目安（ホーム）・収入の行き先（集計） */
 .target-list { display: grid; gap: var(--kb-space-3); margin: 0; padding: 0; list-style: none; }
 .target-line { display: flex; justify-content: space-between; gap: var(--kb-space-3); font-size: var(--kb-fs-m); }
+.target-row { width: 100%; padding: 0; border: 0; background: transparent; color: inherit; text-align: left; }
+.target-row:not(:disabled) { cursor: pointer; }
+.target-children { margin-top: var(--kb-space-2); padding-left: var(--kb-space-4); }
 .target-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .target-amount { flex: none; color: var(--kb-text-2); font-size: var(--kb-fs-s); font-variant-numeric: tabular-nums; }
 .target-track { display: block; height: 6px; margin-top: var(--kb-space-1); border-radius: var(--kb-radius-pill); background: var(--kb-surface-2); overflow: hidden; }

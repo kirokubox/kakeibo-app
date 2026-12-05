@@ -13,6 +13,7 @@ import {
 import { BottomSheet, ChoiceSheet, ConfirmSheet } from "./BottomSheet";
 import { Icon } from "./Icon";
 import { KebabMenu } from "./KebabMenu";
+import { MergeSheet } from "./MergeSheet";
 import { formatYen } from "./money";
 import { NumberSheet } from "./NumberSheet";
 import { validatePayday } from "./settingsLogic";
@@ -52,7 +53,7 @@ export function AccountEditor({ account, accounts, balance, onBack, onDone }: Pr
 
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
-  const [sheet, setSheet] = useState<null | "pay" | "day" | "hideConfirm" | "delete" | { blocked: string }>(null);
+  const [sheet, setSheet] = useState<null | "pay" | "day" | "hideConfirm" | "delete" | "merge" | { blocked: string }>(null);
 
   const isCard = group === "card";
   const banks = accounts.filter((a) => a.deletedAt === null && a.group === "bank" && a.id !== account?.id);
@@ -154,7 +155,7 @@ export function AccountEditor({ account, accounts, balance, onBack, onDone }: Pr
           <Icon name="chevron-left" size={22} />
         </button>
         <h1 className="topbar-title">{isNew ? "資産を追加" : "資産を編集"}</h1>
-        {!isNew && <KebabMenu items={[{ label: "削除", danger: true, onSelect: () => void handleDeleteClick() }]} />}
+        {!isNew && <KebabMenu items={[{ label: "ほかの資産にまとめる", onSelect: () => setSheet("merge") }, { label: "削除", danger: true, onSelect: () => void handleDeleteClick() }]} />}
       </header>
       <main className="content">
         {error && (
@@ -305,6 +306,7 @@ export function AccountEditor({ account, accounts, balance, onBack, onDone }: Pr
           onClose={() => setSheet(null)}
         />
       )}
+      {sheet === "merge" && account && <MergeSheet source={account} kind="account" onDone={onDone} onClose={() => setSheet(null)} />}
       {typeof sheet === "object" && sheet !== null && (
         <BottomSheet title="削除できません" onClose={() => setSheet(null)}>
           <p className="sheet-message">{sheet.blocked}</p>

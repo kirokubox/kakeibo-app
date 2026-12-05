@@ -167,8 +167,9 @@ interface FilterSheetProps {
 /** 絞り込みのシート（選ぶとすぐ反映する） */
 function FilterSheet({ filter, accounts, categories, count, onApply, onClose }: FilterSheetProps) {
   const onChange = onApply;
-  const liveAccounts = accounts.filter((a) => a.deletedAt === null);
-  const cats = categories.filter((c) => c.deletedAt === null);
+  const [includeHidden, setIncludeHidden] = useState(false);
+  const liveAccounts = accounts.filter((a) => a.deletedAt === null && (!a.hidden || includeHidden || filter.accountIds.includes(a.id)));
+  const cats = categories.filter((c) => c.deletedAt === null && (!c.hidden || includeHidden || filter.categoryIds.includes(c.id)));
   const groupsFor = (kind: "expense" | "income") =>
     cats
       .filter((c) => c.kind === kind && c.parentId === null)
@@ -258,6 +259,9 @@ function FilterSheet({ filter, accounts, categories, count, onApply, onClose }: 
             ))}
           </div>
         ))}
+        <button type="button" className="text-btn" aria-pressed={includeHidden} onClick={() => setIncludeHidden((v) => !v)}>
+          {includeHidden ? "非表示を隠す" : "非表示も含める"}
+        </button>
       </div>
     </BottomSheet>
   );

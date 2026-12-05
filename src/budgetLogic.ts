@@ -192,6 +192,8 @@ export interface CategoryTargetRow {
   /** 区切りの中で使った額（払った出どころに関係なく、その分類の支出全部。立替分は除く） */
   spent: number;
   target: number;
+  children?: CategoryTargetRow[];
+  summed?: boolean;
 }
 
 /**
@@ -199,15 +201,24 @@ export interface CategoryTargetRow {
  * 給料明細の控除は数えない。使った割合が大きい順（同じなら並び順）。目安が1つも無ければ空
  */
 export function categoryTargetRows(txs: readonly Transaction[], categories: readonly Category[], span: DateSpan): CategoryTargetRow[] {
-  const targeted = categories.filter((c) => c.deletedAt === null && c.kind === "expense" && c.parentId !== null && !!c.monthlyTarget);
+  const targeted = categories.filter((c) => c.deletedAt === null && c.kind === "expense" && !!c.monthlyTarget);
   if (targeted.length === 0) return [];
   const spent = new Map<Id, number>();
   for (const t of txs) {
     if (t.deletedAt !== null || t.type !== "expense" || t.payrollId || !t.categoryId || !inRange(t.date, span)) continue;
     spent.set(t.categoryId, (spent.get(t.categoryId) ?? 0) + countedExpense(t));
   }
-  return targeted
-    .map((c, i) => ({ row: { id: c.id, name: c.name, spent: spent.get(c.id) ?? 0, target: c.monthlyTarget! }, i }))
+  const leaves = categories.filter((c) => c.deletedAt === null && c.kind === "expense" && c.parentId !== null);
+  const groups = categories.filter((c) => c.deletedAt === null && c.kind === "expense" && c.parentId === null);
+  return groups.map((p, i) => {
+    const childTargets = leaves.filter((c) => c.parentId === p.id && !!c.monthlyTarget)
+      .map((c) => ({ id: c.id, name: c.name, spent: spent.get(c.id) ?? 0, target: c.monthlyTarget! }));
+    let row: CategoryTargetRow | null = null;
+    if (p.monthlyTarget) row = { id: p.id, name: p.name, spent: leaves.filter((c) => c.parentId === p.id).reduce((n, c) => n + (spent.get(c.id) ?? 0), 0), target: p.monthlyTarget, children: childTargets };
+    else if (childTargets.length >= 2) row = { id: p.id, name: p.name, spent: leaves.filter((c) => c.parentId === p.id).reduce((n, c) => n + (spent.get(c.id) ?? 0), 0), target: childTargets.reduce((n, c) => n + c.target, 0), children: childTargets, summed: true };
+    else if (childTargets.length === 1) row = childTargets[0];
+    return { row, i };
+  }).filter((x): x is { row: CategoryTargetRow; i: number } => x.row !== null)
     .sort((a, b) => b.row.spent / b.row.target - a.row.spent / a.row.target || a.i - b.i)
     .map((x) => x.row);
 }

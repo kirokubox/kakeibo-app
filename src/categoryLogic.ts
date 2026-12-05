@@ -102,3 +102,8 @@ export function defaultCostTypeForNew(): CostType {
 export function isValidTarget(n: number): boolean {
   return Number.isInteger(n) && n > 0 && n <= 99_999_999;
 }
+
+export function childTargetSummary(children: readonly Category[], parentTarget: number | null): { total: number; over: number; showSum: boolean } {
+  const total = children.filter((c) => c.deletedAt === null).reduce((sum, c) => sum + (c.monthlyTarget ?? 0), 0);
+  return { total, over: parentTarget ? Math.max(0, total - parentTarget) : 0, showSum: !parentTarget && total > 0 };
+}

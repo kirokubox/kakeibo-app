@@ -71,7 +71,9 @@ export function incomeDestination(data: DestinationData, range: DateRange, appli
     else if (c && costTypeOf(c) === "fixed") fixed += a;
     else {
       variable += a;
-      if (c && c.monthlyTarget) variableBy.set(c.id, (variableBy.get(c.id) ?? 0) + a);
+      const parent = c?.parentId ? byId.get(c.parentId) : undefined;
+      const selected = parent?.monthlyTarget ? parent : c?.monthlyTarget ? c : undefined;
+      if (selected) variableBy.set(selected.id, (variableBy.get(selected.id) ?? 0) + a);
     }
   }
   const savings = savingsOf(data, range);

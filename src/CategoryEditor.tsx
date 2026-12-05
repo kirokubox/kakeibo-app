@@ -13,6 +13,7 @@ import {
 import type { DeleteCheck } from "./categoryLogic";
 import { Icon } from "./Icon";
 import { KebabMenu } from "./KebabMenu";
+import { MergeSheet } from "./MergeSheet";
 import { getAllData, newBase, saveRecord, softDelete } from "./storage";
 import { YenInput } from "./YenInput";
 import type { Category, CategoryKind, CostType, Id } from "./types";
@@ -126,7 +127,7 @@ export function CategoryEditor({ leaf, kind, parentId, categories, onBack, onDon
   const [hidden, setHidden] = useState(leaf?.hidden ?? false);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
-  const [sheet, setSheet] = useState<null | "parent" | "delete">(null);
+  const [sheet, setSheet] = useState<null | "parent" | "delete" | "merge">(null);
 
   const parents = categories.filter((c) => c.deletedAt === null && c.kind === kind && c.parentId === null && (!c.hidden || c.id === parent));
   const parentName = categories.find((c) => c.id === parent)?.name ?? "";
@@ -178,7 +179,7 @@ export function CategoryEditor({ leaf, kind, parentId, categories, onBack, onDon
           <Icon name="chevron-left" size={22} />
         </button>
         <h1 className="topbar-title">{isNew ? "小分類を追加" : "小分類を編集"}</h1>
-        {!isNew && <KebabMenu items={[{ label: "削除", danger: true, onSelect: () => setSheet("delete") }]} />}
+        {!isNew && <KebabMenu items={[{ label: "ほかの分類にまとめる", onSelect: () => setSheet("merge") }, { label: "削除", danger: true, onSelect: () => setSheet("delete") }]} />}
       </header>
       <main className="content">
         {error && (
@@ -255,6 +256,7 @@ export function CategoryEditor({ leaf, kind, parentId, categories, onBack, onDon
       {sheet === "delete" && leaf && (
         <CategoryDeleteDialog category={leaf} categories={categories} onDone={onDone} onClose={() => setSheet(null)} />
       )}
+      {sheet === "merge" && leaf && <MergeSheet source={leaf} kind="category" onDone={onDone} onClose={() => setSheet(null)} />}
     </>
   );
 }

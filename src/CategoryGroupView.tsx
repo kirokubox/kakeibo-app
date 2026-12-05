@@ -1,10 +1,11 @@
 import { useState } from "react";
 import { CategoryDeleteDialog } from "./CategoryEditor";
-import { COST_TYPE_LABELS, buildGroups, costTypeOf, isDuplicateCategoryName, nextCategoryOrder } from "./categoryLogic";
+import { COST_TYPE_LABELS, buildGroups, childTargetSummary, costTypeOf, isDuplicateCategoryName, nextCategoryOrder } from "./categoryLogic";
 import { Icon } from "./Icon";
 import { KebabMenu } from "./KebabMenu";
 import { changedOrders, moveInOrder } from "./orderUtils";
 import { formatYen } from "./money";
+import { YenInput } from "./YenInput";
 import { newBase, saveRecord, saveRecords } from "./storage";
 import type { Category, CategoryKind, Id } from "./types";
 
@@ -29,12 +30,14 @@ export function CategoryGroupView({ parentId, kind, categories, onBack, onChange
 
   const [name, setName] = useState(parent?.name ?? "");
   const [hidden, setHidden] = useState(parent?.hidden ?? false);
+  const [target, setTarget] = useState<number | null>(parent?.monthlyTarget ?? null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [reordering, setReordering] = useState(false);
   const [deleting, setDeleting] = useState(false);
 
   const leaves = group?.children ?? [];
+  const childTarget = childTargetSummary(leaves, target);
 
   const handleSave = async () => {
     const trimmed = name.trim();
@@ -44,7 +47,9 @@ export function CategoryGroupView({ parentId, kind, categories, onBack, onChange
     setError("");
     try {
       if (parent) {
-        await saveRecord("categories", { ...parent, name: trimmed, hidden });
+        const record = { ...parent, name: trimmed, hidden, monthlyTarget: kind === "expense" && target && target > 0 ? target : undefined };
+        if (record.monthlyTarget === undefined) delete record.monthlyTarget;
+        await saveRecord("categories", record);
         onChanged("保存しました");
       } else {
         const record: Category = {
@@ -55,6 +60,7 @@ export function CategoryGroupView({ parentId, kind, categories, onBack, onChange
           order: nextCategoryOrder(categories, kind, null),
           tagMode: "none",
           hidden: false,
+          ...(kind === "expense" && target && target > 0 ? { monthlyTarget: target } : {}),
         };
         await saveRecord("categories", record);
         onChanged("大分類を追加しました", record.id);
@@ -77,7 +83,7 @@ export function CategoryGroupView({ parentId, kind, categories, onBack, onChange
     }
   };
 
-  const unchanged = parent !== null && name.trim() === parent.name && hidden === parent.hidden;
+  const unchanged = parent !== null && name.trim() === parent.name && hidden === parent.hidden && (target ?? null) === (parent.monthlyTarget ?? null);
 
   return (
     <>
@@ -113,6 +119,7 @@ export function CategoryGroupView({ parentId, kind, categories, onBack, onChange
             </label>
             <input id="grp-name" className="text-input" type="text" value={name} maxLength={30} autoComplete="off" onChange={(e) => setName(e.target.value)} />
           </div>
+          {kind === "expense" && <div className="field"><label className="field-label" htmlFor="grp-target">月の目安</label><YenInput id="grp-target" value={target} onChange={setTarget} ariaLabel="大分類の月の目安" />{childTarget.over > 0 ? <p className="field-hint">小分類の合計が大分類の目安を超えています（{formatYen(childTarget.over)}）</p> : childTarget.showSum ? <p className="field-hint">小分類の合計 {formatYen(childTarget.total)}</p> : null}</div>}
           {!isNew && (
             <label className="toggle-row">
               <span>
@@ -122,11 +129,6 @@ export function CategoryGroupView({ parentId, kind, categories, onBack, onChange
               <input type="checkbox" checked={hidden} onChange={(e) => setHidden(e.target.checked)} />
             </label>
           )}
-          <div className="actions">
-            <button type="button" className="primary-btn" disabled={busy || unchanged} onClick={() => void handleSave()}>
-              {isNew ? "追加" : "名前などを保存"}
-            </button>
-          </div>
         </section>
 
         {!isNew && (
@@ -178,6 +180,7 @@ export function CategoryGroupView({ parentId, kind, categories, onBack, onChange
             </button>
           </div>
         )}
+        <div className="actions save-band"><button type="button" className="primary-btn wide" disabled={busy || unchanged} onClick={() => void handleSave()}>保存</button></div>
       </main>
       {deleting && parent && <CategoryDeleteDialog category={parent} categories={categories} onDone={onLeave} onClose={() => setDeleting(false)} />}
     </>

@@ -77,7 +77,7 @@ test("集計のタグ別：固定費と控除は分類・給料明細で決め�
   assert.deepEqual(b.rows.map((r) => [r.tag, r.amount]), [["daily", 300], ["satisfied", 400], ["regret", 800], ["fixed", 1600], ["deduction", 3200]]);
 });
 
-test("分類の目安：払った出どころに関係なく数える（取り置きから払った分も入る）。立替分・控除・目安なしは除く。使った割合の大きい順", () => {
+test("分類の目安：払った出どころを問わず数え、立替分・控除を除く。大分類行は目安なしの小分類も数える", () => {
   const txs = [
     tx("a", { categoryId: "cMeal", amount: 6000 }), // 20%
     tx("b", { categoryId: "cHobby", amount: 5000, reserveId: "rs1" }), // 取り置きから払った分も入る 50%
@@ -87,7 +87,8 @@ test("分類の目安：払った出どころに関係なく数える（取り�
     tx("f", { categoryId: "cMeal", amount: 700, date: "2026-11-02" }), // 期間の外
   ];
   const rows = categoryTargetRows(txs, cats, OCT);
-  assert.deepEqual(rows.map((r) => [r.name, r.spent, r.target]), [["趣味", 6500, 10000], ["食費", 6000, 30000], ["税", 0, 5000]]);
+  assert.deepEqual(rows.map((r) => [r.name, r.spent, r.target]), [["食", 16500, 45000]]);
+  assert.deepEqual(rows[0].children?.map((r) => [r.name, r.spent, r.target]), [["食費", 6000, 30000], ["趣味", 6500, 10000], ["税", 0, 5000]]);
   assert.deepEqual(categoryTargetRows(txs, cats.map((c) => ({ ...c, monthlyTarget: undefined })), OCT), []); // 目安が1つも無ければ空
 });
 
@@ -97,7 +98,7 @@ test("ホームの数字に分類の目安が入る（今月の区切りの中�
   const d = emptyData();
   const home: BudgetData = { ...d, accounts: [account("a1", { openingBalance: 500000 })], categories: cats, transactions: [tx("a", { date: "2026-10-12", categoryId: "cMeal", amount: 4000 })] };
   const h = summarizeHome(home, [], S, "2026-10-20");
-  assert.deepEqual(h.targets.map((t) => [t.name, t.spent]), [["食費", 4000], ["趣味", 0], ["税", 0]]);
+  assert.deepEqual(h.targets.map((t) => [t.name, t.spent]), [["食", 4000]]);
   const none = summarizeHome({ ...home, categories: cats.map((c) => ({ ...c, monthlyTarget: undefined })) }, [], S, "2026-10-20");
   assert.deepEqual(none.targets, []);
 });
