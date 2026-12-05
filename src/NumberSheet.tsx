@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { PadKeys, usePadKeyboard } from "./AmountPad";
-import { BottomSheet } from "./BottomSheet";
+import { BottomSheet, SheetClose } from "./BottomSheet";
 import { formatExpr, hasOperator, padValue, pressKey, startPad } from "./calculator";
 import type { PadKey, PadState } from "./calculator";
 
@@ -53,7 +53,7 @@ export function NumberSheet({ title, description, value, kind, validate, onSave,
 
   const shown = pad.expr === "" ? "" : digits ? pad.expr : formatExpr(pad.expr);
   return (
-    <BottomSheet title={title} onClose={onClose}>
+    <BottomSheet title={title} onClose={onClose} headerAction={<SheetClose onClick={onClose} />}>
       {description && <p className="sheet-message">{description}</p>}
       <div className="pad-display in-sheet" aria-label={title} aria-live="polite">
         <span className={`pad-display-value${pad.fresh ? " selected" : ""}`}>{shown === "" ? <span className="entry-ph">0</span> : shown}</span>
@@ -67,11 +67,6 @@ export function NumberSheet({ title, description, value, kind, validate, onSave,
       )}
       <div className="sheet-pad">
         <PadKeys onKey={key} onFinish={() => void save()} finishable={!busy && error === null} calc={false} finishLabel="保存" variant={digits ? "digits" : "amount"} />
-      </div>
-      <div className="sheet-actions">
-        <button type="button" className="secondary-btn" onClick={onClose}>
-          やめる
-        </button>
       </div>
     </BottomSheet>
   );

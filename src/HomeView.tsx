@@ -36,7 +36,7 @@ interface Props {
   version: number;
   settings: Settings;
   onOpenSettings: () => void;
-  /** 設定を保存する（日の種類の付け替え。すぐ効く） */
+  /** 設定を保存（日の種類の付け替え。すぐ効く） */
   onSettingsChange: (next: Settings) => Promise<void>;
   onAdd: (date: string) => void;
   onEdit: (tx: Transaction) => void;
@@ -124,8 +124,8 @@ export function HomeView({ tabBar, today, version, settings, onOpenSettings, onS
   const notices: Array<{ key: string; text: string; action?: { label: string; run: () => void } }> = [];
   if (summary) {
     const backup = backupNotice(settings, summary.hasTransactions, today);
-    if (backup) notices.push({ key: "backup", text: backup, action: { label: "保存する", run: onOpenSettings } });
-    if (estimated.length > 0) notices.push({ key: "estimated", text: `見込みのままの明細 ${estimated.length}件`, action: { label: "直す", run: () => onEdit(estimated[0]) } });
+    if (backup) notices.push({ key: "backup", text: backup, action: { label: "保存", run: onOpenSettings } });
+    if (estimated.length > 0) notices.push({ key: "estimated", text: `見込みのままの明細 ${estimated.length}件`, action: { label: "編集", run: () => onEdit(estimated[0]) } });
     if (bundle && isReviewDue(bundle.subscriptionReviews, bundle.transactions, today)) {
       notices.push({ key: "subscription", text: "サブスクを見直す時期です", action: { label: "見直す", run: onGoSummary } });
     }
@@ -145,7 +145,7 @@ export function HomeView({ tabBar, today, version, settings, onOpenSettings, onS
       notices.push({
         key: `reserve-${o.reserve.id}`,
         text: `取り置き「${o.reserve.name}」の使う月（${formatMonthJa(o.reserve.targetMonth ?? "")}）を過ぎました。残り${formatYen(o.balance)}`,
-        action: { label: "戻す・延ばす", run: () => setOverdue(o) },
+        action: { label: "戻す・延期", run: () => setOverdue(o) },
       });
     }
     if (bundle) {
@@ -154,7 +154,7 @@ export function HomeView({ tabBar, today, version, settings, onOpenSettings, onS
           notices.push({
             key: "yutori-fill",
             text: `ゆとりが${formatYen(n.amount)}マイナスです。後から入れた明細で、週の余りが減りました`,
-            action: { label: "使える額から埋める", run: () => moveYutori("assign", n.amount, `${formatYen(n.amount)}を使える額から埋めました`) },
+            action: { label: "使える額で補う", run: () => moveYutori("assign", n.amount, `${formatYen(n.amount)}を使える額から埋めました`) },
           });
         } else {
           notices.push({
@@ -166,7 +166,7 @@ export function HomeView({ tabBar, today, version, settings, onOpenSettings, onS
       }
     }
     if (summary.salaryPending) {
-      notices.push({ key: "salary", text: `${formatMonthDayWeekday(summary.salaryPending)}の給料明細がまだです`, action: { label: "入れる", run: onOpenPayroll } });
+      notices.push({ key: "salary", text: `${formatMonthDayWeekday(summary.salaryPending)}の給料明細がまだです`, action: { label: "入力", run: onOpenPayroll } });
     }
   }
 
@@ -294,7 +294,7 @@ export function HomeView({ tabBar, today, version, settings, onOpenSettings, onS
                 </ul>
                 <div className="more-row">
                   <button type="button" className="text-btn" onClick={onGoEntries}>
-                    明細をもっと見る
+                    すべて表示
                   </button>
                 </div>
               </section>
@@ -350,7 +350,7 @@ export function HomeView({ tabBar, today, version, settings, onOpenSettings, onS
                   .then(() => { setOverdue(null); onChanged(); showToast(`「${o.reserve.name}」の使う月を${formatMonthJa(next.targetMonth ?? "")}にしました`); })
                   .catch((e) => showToast(e instanceof Error ? e.message : "保存できませんでした"));
               }}>
-                <span className="choice-label">使う月を来月に延ばす</span>
+                <span className="choice-label">来月に延期</span>
               </button>
             </li>
             <li>

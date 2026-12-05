@@ -78,7 +78,7 @@ function shortDay(date: string): string {
 }
 
 interface Common {
-  /** 今の額で決め直す(まだ決まっていなければ決める) */
+  /** 予算を再設定(まだ決まっていなければ決める) */
   onRecalc: () => Promise<void>;
   onOpenPayroll?: () => void;
   /** 自分で決めた月の予算で出しているとき：使い切れる上限（今の自動の計算）を小さく併記する文章 */
@@ -114,12 +114,12 @@ function RecalcMenu({ label, onRecalc }: { label: string; onRecalc: () => Promis
   const [busy, setBusy] = useState(false);
   return (
     <>
-      <KebabMenu items={[{ label: "今の額で決め直す", onSelect: () => setAsking(true) }]} />
+      <KebabMenu items={[{ label: "予算を再設定", onSelect: () => setAsking(true) }]} />
       {asking && (
         <ConfirmSheet
           title={`${label}を決め直しますか`}
           message="今あるデータで、期間のはじめの時点の使える額から計算しなおします。給料明細を遅れて入れたときや、大きな入力漏れを直したときに使います。"
-          confirmLabel="決め直す"
+          confirmLabel="再設定"
           busy={busy}
           onConfirm={() => {
             setBusy(true);
@@ -180,10 +180,10 @@ export function WeekCard({ week, bars, dayAmounts, dayTypeIds, onPickDay, topCat
           <span className="home-hint">明細を入れると、今週の予算が決まります</span>
         ) : week.waiting ? (
           <>
-            <span className="home-hint">給料明細を入れると今週の予算が決まります</span>
+            <span className="home-hint">給料明細を入力すると今週の予算が決まります</span>
             <div>
               <button type="button" className="secondary-btn" onClick={() => void onRecalc()}>
-                今の額で決める
+                予算を設定
               </button>
             </div>
           </>
@@ -233,15 +233,15 @@ export function MonthCard({ month, hasData, onRecalc, onOpenPayroll, limitText, 
           <span className="home-hint">明細を入れると、今月の予算が決まります</span>
         ) : month.waiting ? (
           <>
-            <span className="home-hint">給料明細を入れると今月の予算が決まります</span>
+            <span className="home-hint">給料明細を入力すると今月の予算が決まります</span>
             <div className="home-actions">
               {onOpenPayroll && (
                 <button type="button" className="primary-btn" onClick={onOpenPayroll}>
-                  給料明細を入れる
+                  給料明細を入力
                 </button>
               )}
               <button type="button" className="secondary-btn" onClick={() => void onRecalc()}>
-                今の額で決める
+                予算を設定
               </button>
             </div>
           </>

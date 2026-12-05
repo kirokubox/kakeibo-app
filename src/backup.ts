@@ -485,7 +485,7 @@ export function validateBackup(input: unknown): ValidationResult {
   const fail = (reason: string): ValidationResult => ({ ok: false, reason });
   if (!isRecord(input)) return fail("バックアップファイルの形式ではありません（オブジェクトではありません）");
   let data: Rec = input;
-  if (data.app !== BACKUP_APP_NAME) return fail(`${BACKUP_APP_NAME} のバックアップではありません（app が "${String(data.app)}" です）`);
+  if (data.app !== BACKUP_APP_NAME) return fail(`おかね感覚のバックアップではありません（app が "${String(data.app)}" です）`);
   if (data.schemaVersion !== BACKUP_SCHEMA_VERSION) {
     return fail(`このバージョンでは読み込めません（schemaVersion が ${String(data.schemaVersion)} です。読めるのは ${BACKUP_SCHEMA_VERSION} だけです）`);
   }

@@ -34,7 +34,7 @@ export function PlannedIncomeView({ bundle, today, onChanged, showToast }: Props
 
   const row = (p: PlannedIncome) => {
     const sub: string[] = [formatMonthJa(p.month)];
-    if (isIncomeDone(p)) sub.push("入った");
+    if (isIncomeDone(p)) sub.push("入金");
     if (p.accountId) sub.push(accountName.get(p.accountId) ?? "資産不明");
     return (
       <li key={p.id}>
@@ -78,18 +78,18 @@ export function PlannedIncomeView({ bundle, today, onChanged, showToast }: Props
                   onClick={() => {
                     saveRecord("plannedIncomes", reopenIncome(sheet.planned))
                       .then(() => {
-                        showToast("「入った」を取り消しました");
+                        showToast("入金を取り消しました");
                         setSheet(null);
                         onChanged();
                       })
                       .catch(fail);
                   }}
                 >
-                  <span className="choice-label">「入った」を取り消す</span>
+                  <span className="choice-label">入金を取り消す</span>
                 </button>
               ) : (
                 <button type="button" className="choice" onClick={() => setSheet({ kind: "done", planned: sheet.planned })}>
-                  <span className="choice-label">入った</span>
+                  <span className="choice-label">入金</span>
                 </button>
               )}
             </li>
@@ -117,6 +117,7 @@ export function PlannedIncomeView({ bundle, today, onChanged, showToast }: Props
             onChanged();
           }}
           onClose={() => setSheet(null)}
+          onDelete={sheet.planned ? () => setSheet({ kind: "delete", planned: sheet.planned! }) : undefined}
         />
       )}
       {sheet?.kind === "done" && (
@@ -126,7 +127,7 @@ export function PlannedIncomeView({ bundle, today, onChanged, showToast }: Props
           onPick={(txId) => {
             saveRecord("plannedIncomes", markIncomeDone(sheet.planned, txId, nowIso()))
               .then(() => {
-                showToast("「入った」にしました");
+                showToast("入金を記録しました");
                 setSheet(null);
                 onChanged();
               })
@@ -164,6 +165,7 @@ function PlannedIncomeEditor({
   showToast,
   onDone,
   onClose,
+  onDelete,
 }: {
   planned: PlannedIncome | null;
   bundle: BudgetBundle;
@@ -171,6 +173,7 @@ function PlannedIncomeEditor({
   showToast: ShowToast;
   onDone: () => void;
   onClose: () => void;
+  onDelete?: () => void;
 }) {
   const [name, setName] = useState(planned?.name ?? "");
   const [month, setMonth] = useState(planned?.month ?? today.slice(0, 7));
@@ -199,7 +202,7 @@ function PlannedIncomeEditor({
   };
 
   return (
-    <BottomSheet title={planned ? "予定収入を直す" : "予定収入を追加"} onClose={onClose}>
+    <BottomSheet title={planned ? "予定収入を編集" : "予定収入を追加"} onClose={onClose}>
       <div className="form">
         <div className="field">
           <label className="field-label" htmlFor="pincome-name">
@@ -235,11 +238,10 @@ function PlannedIncomeEditor({
             {error}
           </p>
         )}
+        <button type="button" className="text-btn" onClick={onClose}>キャンセル</button>
       </div>
-      <div className="sheet-actions">
-        <button type="button" className="secondary-btn" onClick={onClose}>
-          やめる
-        </button>
+      <div className={`sheet-actions save-band${onDelete ? " split" : ""}`}>
+        {onDelete && <button type="button" className="secondary-btn danger-text" onClick={onDelete}>削除</button>}
         <button type="button" className="primary-btn" disabled={busy} onClick={() => void save()}>
           保存
         </button>
@@ -251,7 +253,7 @@ function PlannedIncomeEditor({
 function DoneSheet({ planned, bundle, onPick, onClose }: { planned: PlannedIncome; bundle: BudgetBundle; onPick: (txId: string | null) => void; onClose: () => void }) {
   const candidates = useMemo(() => incomeDoneCandidates(planned, bundle.transactions, bundle.plannedIncomes), [planned, bundle.transactions, bundle.plannedIncomes]);
   return (
-    <BottomSheet title="入った" onClose={onClose}>
+    <BottomSheet title="入金" onClose={onClose}>
       <p className="sheet-message">{formatMonthJa(planned.month)}の収入から、この予定収入にあたる明細を選びます。</p>
       {candidates.length > 0 && (
         <ul className="list done-candidates">
@@ -271,10 +273,10 @@ function DoneSheet({ planned, bundle, onPick, onClose }: { planned: PlannedIncom
       {candidates.length === 0 && <p className="muted small">その月の収入はありません。</p>}
       <div className="sheet-actions stack">
         <button type="button" className="secondary-btn" onClick={() => onPick(null)}>
-          明細なしで済みにする
+          入金（明細なし）
         </button>
         <button type="button" className="text-btn" onClick={onClose}>
-          やめる
+          キャンセル
         </button>
       </div>
     </BottomSheet>

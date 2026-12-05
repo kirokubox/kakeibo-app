@@ -53,17 +53,17 @@ export function ReserveEditor({ reserve, reserves, showToast, onDone, onClose }:
   };
 
   return (
-    <BottomSheet title={reserve ? "取り置きを直す" : "取り置きを作る"} onClose={onClose}>
+    <BottomSheet title={reserve ? "取り置きを編集" : "取り置きを作る"} onClose={onClose}>
       <div className="form">
         {!isYutori && (
         <div className="field">
           <span className="field-label">種類</span>
           <div className="segmented" role="group" aria-label="取り置きの種類">
             <button type="button" className={`seg${repeat ? "" : " on"}`} aria-pressed={!repeat} onClick={() => setRepeat(false)}>
-              1回きり
+              1回
             </button>
             <button type="button" className={`seg${repeat ? " on" : ""}`} aria-pressed={repeat} onClick={() => setRepeat(true)}>
-              くり返し使う
+              繰り返し
             </button>
           </div>
           <p className="field-hint">
@@ -98,11 +98,9 @@ export function ReserveEditor({ reserve, reserves, showToast, onDone, onClose }:
             {error}
           </p>
         )}
+        <button type="button" className="text-btn" onClick={onClose}>キャンセル</button>
       </div>
-      <div className="sheet-actions">
-        <button type="button" className="secondary-btn" onClick={onClose}>
-          やめる
-        </button>
+      <div className="sheet-actions save-band">
         <button type="button" className="primary-btn" disabled={busy} onClick={() => void save()}>
           保存
         </button>

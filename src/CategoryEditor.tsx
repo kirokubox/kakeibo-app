@@ -220,7 +220,8 @@ export function CategoryEditor({ leaf, kind, parentId, categories, onBack, onDon
             </label>
           )}
         </section>
-        <div className="actions">
+        <div className={`actions save-band${isNew ? "" : " split"}`}>
+          {!isNew && <button type="button" className="secondary-btn danger-text" disabled={busy} onClick={() => setSheet("delete")}>削除</button>}
           <button type="button" className="primary-btn wide" disabled={busy} onClick={() => void handleSave()}>
             保存
           </button>

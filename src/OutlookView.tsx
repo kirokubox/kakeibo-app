@@ -219,7 +219,7 @@ function OutlookTable({ columns }: { columns: OutlookColumn[] }) {
           {([
             ["期首", selected.openAssets], ["収入", selected.income], ["予定収入", selected.plannedIncome],
             ["立替の戻り", selected.reimbIncome], ["決まった出費", selected.fixed],
-            ["予定出費", selected.planned], ["取り置き済み", selected.plannedReserved],
+            ["予定出費", selected.planned], ["取り置き", selected.plannedReserved],
             ["変動費", selected.variable], ["カード引き落とし（参考）", selected.cardDebit],
             ["収支", selected.net], ["期末", selected.closing],
           ] as const).map(([label, value]) => <div className="row" key={label}><dt>{label}</dt><dd>{value === null ? "—" : <Yen value={value} />}</dd></div>)}

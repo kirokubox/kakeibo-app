@@ -264,10 +264,7 @@ export function BudgetRuleView({ settings, today, onSave, onBack, showToast }: P
         )}
         {method === "auto" && !unchangedAuto && <p className="settings-foot">自動に戻すと、今の区切りの予算を自動の計算に入れ替えます。これまでの日の額の記録は残ります。</p>}
 
-        <div className="sheet-actions">
-          <button type="button" className="secondary-btn" disabled={busy} onClick={onBack}>
-            やめる
-          </button>
+        <div className="actions save-band">
           <button type="button" className="primary-btn" disabled={!canSave} onClick={() => void save()}>
             保存
           </button>

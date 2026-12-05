@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { BottomSheet, ConfirmSheet } from "./BottomSheet";
+import { BottomSheet, ConfirmSheet, SheetClose } from "./BottomSheet";
 import type { BudgetBundle } from "./budgetStore";
 import { formatMonthJa, nowIso } from "./dateUtils";
 import { Icon } from "./Icon";
@@ -62,7 +62,7 @@ export function ReserveDetailView({ reserve, bundle, today, usable, manualBudget
   const names = useMemo(() => new Map(bundle.reserves.map((r) => [r.id, r.name])), [bundle.reserves]);
   const nameOf = (id: Id) => names.get(id) ?? "取り置き";
 
-  const items: MenuItem[] = [{ label: isYutori ? "名前を直す" : "名前や目標を直す", onSelect: () => setSheet("edit") }];
+  const items: MenuItem[] = [{ label: isYutori ? "名前を編集" : "名前や目標を編集", onSelect: () => setSheet("edit") }];
   if (!isYutori) items.push(
     closed
       ? {
@@ -284,7 +284,7 @@ export function ReserveDetailView({ reserve, bundle, today, usable, manualBudget
               残したまま閉じる
             </button>
             <button type="button" className="text-btn" onClick={() => setSheet(null)}>
-              やめる
+              キャンセル
             </button>
           </div>
         </BottomSheet>
@@ -366,7 +366,7 @@ export function ReserveMoveSheet({ kind, balance, usable, onSave, onClose, creat
   };
 
   return (
-    <BottomSheet title={created ? `取り置き「${created.name}」に入れる` : kind === "assign" ? "取り置きに入れる" : "使える額に戻す"} onClose={onClose}>
+    <BottomSheet title={created ? `取り置き「${created.name}」に入れる` : kind === "assign" ? "取り置きに入れる" : "使える額に戻す"} onClose={onClose} headerAction={<SheetClose onClick={onClose} label={created ? "あとで" : "閉じる"} />}>
       <p className="field-hint">{reserveName ?? created?.name ?? "取り置き"}　残高 <Yen value={balance} />{kind === "assign" && usable !== null && <>　使える額 <Yen value={usable} /></>}</p>
       <p className="sheet-message">
         {created
@@ -387,10 +387,7 @@ export function ReserveMoveSheet({ kind, balance, usable, onSave, onClose, creat
           {failure || error}
         </p>
       ) : null}
-      <div className="sheet-actions">
-        <button type="button" className="secondary-btn" onClick={onClose}>
-          {created ? "あとで入れる" : "やめる"}
-        </button>
+      <div className="sheet-actions save-band">
         <button type="button" className="primary-btn" disabled={busy || error !== null} onClick={() => void save()}>
           {kind === "assign" ? "入れる" : "戻す"}
         </button>
@@ -432,7 +429,7 @@ function TransferSheet({ from, balance, bundle, today, onSave, onClose }: Transf
   };
 
   return (
-    <BottomSheet title={`「${from.name}」から移す`} onClose={onClose}>
+    <BottomSheet title={`「${from.name}」から移す`} onClose={onClose} headerAction={<SheetClose onClick={onClose} />}>
       <p className="field-hint">{from.name}　残高 <Yen value={balance} /></p>
       <p className="sheet-message">
         移せるのは残高の<Yen value={balance} />までです。日付は今日（{shortDate(today)}）です。
@@ -458,10 +455,7 @@ function TransferSheet({ from, balance, bundle, today, onSave, onClose }: Transf
           {failure || error}
         </p>
       ) : null}
-      <div className="sheet-actions">
-        <button type="button" className="secondary-btn" onClick={onClose}>
-          やめる
-        </button>
+      <div className="sheet-actions save-band">
         <button type="button" className="primary-btn" disabled={busy || error !== null || !to} onClick={() => void save()}>
           移す
         </button>

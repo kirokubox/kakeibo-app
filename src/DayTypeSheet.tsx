@@ -20,7 +20,7 @@ export function DayTypeSheet({ date, info, onPick, onClose }: Props) {
       title={`${formatMonthDayWeekday(date)}は`}
       options={[
         ...info.types.map((t) => ({ value: t.id, label: t.name, description: `日の額 ${formatYen(t.amount)}` })),
-        ...(info.overridden ? [{ value: RESET, label: "元に戻す", description: "決め方どおりの種類にします" }] : []),
+        ...(info.overridden ? [{ value: RESET, label: "自動に戻す", description: "決め方に合わせる" }] : []),
       ]}
       value={info.typeId}
       onSelect={(v) => onPick(v === RESET ? null : v)}

@@ -264,7 +264,8 @@ export function AccountEditor({ account, accounts, balance, onBack, onDone }: Pr
           )}
         </section>
 
-        <div className="actions">
+        <div className={`actions save-band${isNew ? "" : " split"}`}>
+          {!isNew && <button type="button" className="secondary-btn danger-text" disabled={busy} onClick={() => void handleDeleteClick()}>削除</button>}
           <button type="button" className="primary-btn wide" disabled={busy} onClick={handleSave}>
             保存
           </button>

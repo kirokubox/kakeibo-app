@@ -138,7 +138,7 @@ export function PayrollEntryView({ payrollId, batchId, today, showToast, onClose
   if (!payroll) {
     return (
       <div className="payroll-screen">
-        {header("給料明細を入れる", onClose)}
+        {header("給料明細を入力", onClose)}
         <main className="payroll-body">
           {batchId ? (
             <p className="notice danger" role="alert">
@@ -217,7 +217,7 @@ export function PayrollEntryView({ payrollId, batchId, today, showToast, onClose
 
   return (
     <div className="payroll-screen">
-      {header(batchId ? "給料明細を直す" : "給料明細を入れる", onClose)}
+      {header(batchId ? "給料明細を編集" : "給料明細を入力", onClose)}
       <main className="payroll-body">
         <section className="card">
           <p className="list-name">{payroll.name}</p>
@@ -294,6 +294,7 @@ export function PayrollEntryView({ payrollId, batchId, today, showToast, onClose
           </label>
         )}
         <p className="field-hint">チェックを外した行と、金額が0円の行は、明細を作りません。{batchId ? "行を消す・チェックを外すと、対応する明細は削除されます。" : ""}</p>
+        <button type="button" className="text-btn" onClick={onClose}>キャンセル</button>
       </main>
 
       {panel && panelLine ? (
@@ -313,9 +314,6 @@ export function PayrollEntryView({ payrollId, batchId, today, showToast, onClose
         <>
           <TakeHome totals={totals} />
           <footer className="entry-footer">
-            <button type="button" className="secondary-btn" onClick={onClose}>
-              やめる
-            </button>
             <button type="button" className="primary-btn save-btn" disabled={saving} onClick={() => void save()}>
               保存
             </button>

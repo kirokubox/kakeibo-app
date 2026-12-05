@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { computeBalances } from "./accountLogic";
-import { BottomSheet } from "./BottomSheet";
+import { BottomSheet, SheetClose } from "./BottomSheet";
 import { nextCardPayment } from "./businessDay";
 import {
   columnsReady,
@@ -49,7 +49,7 @@ interface Props {
   onBack: () => void;
   /** 明細を直す（入力画面で編集） */
   onEditTx: (tx: Transaction) => void;
-  /** 「支出として入れる」：内容・金額・日付が入った入力画面を開く */
+  /** 「支出で入力」：内容・金額・日付が入った入力画面を開く */
   onOpenEntry: (mode: EntryMode) => void;
   onChanged: () => void;
 }
@@ -290,7 +290,7 @@ export function ReconcileView({ card, accounts, today, version, showToast, onBac
                           </span>
                           <span className="list-amount">{signed(r.amount)}</span>
                           <button type="button" className="text-btn" onClick={() => openFromRow(r)}>
-                            {r.amount < 0 ? "収入として入れる" : "支出として入れる"}
+                            {r.amount < 0 ? "収入で入力" : "支出で入力"}
                           </button>
                         </li>
                       ))}
@@ -406,7 +406,7 @@ export function ReconcileView({ card, accounts, today, version, showToast, onBac
       {confirming && requested !== null && (
         <BottomSheet title="照合を確定する" onClose={() => !busy && setConfirming(false)}>
           <p className="sheet-message">
-            請求額 {formatYen(requested)}、明細 {checkedTxs.length}件（請求の日付 {formatDateJa(paymentDate)}）を照合済みにします。
+            請求額 {formatYen(requested)}、明細 {checkedTxs.length}件（請求の日付 {formatDateJa(paymentDate)}）を照合します。
             {adjustDiff && diff !== 0 && diff !== null ? ` 差額 ${signed(diff)} は残高修正として記録します。` : ""}
           </p>
           {existingTransfer && (
@@ -424,7 +424,7 @@ export function ReconcileView({ card, accounts, today, version, showToast, onBac
           )}
           <div className="sheet-actions">
             <button type="button" className="secondary-btn" disabled={busy} onClick={() => setConfirming(false)}>
-              やめる
+              キャンセル
             </button>
             <button type="button" className="primary-btn" disabled={busy} onClick={() => void confirm()}>
               確定する
@@ -434,7 +434,7 @@ export function ReconcileView({ card, accounts, today, version, showToast, onBac
       )}
 
       {mapping && (
-        <BottomSheet title="列を選んでください" onClose={() => setMapping(null)}>
+        <BottomSheet title="列を選んでください" onClose={() => setMapping(null)} headerAction={<SheetClose onClick={() => setMapping(null)} />}>
           <p className="sheet-message">見出しから列を見つけられませんでした。どの列が何かを選んでください。</p>
           <div className="form">
             {(
@@ -464,10 +464,7 @@ export function ReconcileView({ card, accounts, today, version, showToast, onBac
               </div>
             ))}
           </div>
-          <div className="sheet-actions">
-            <button type="button" className="secondary-btn" onClick={() => setMapping(null)}>
-              やめる
-            </button>
+          <div className="sheet-actions save-band">
             <button
               type="button"
               className="primary-btn"

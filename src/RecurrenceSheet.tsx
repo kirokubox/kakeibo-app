@@ -204,16 +204,13 @@ export function RecurrenceSheet({ initial, anchorDate, startDate, onDecide, onRe
       <p className="field-hint repeat-summary">
         {repeatLabel(draft)}。決定して保存すると、今の入力が1回目になり、あとは日が来たら自動で入ります。
       </p>
-      <div className="sheet-actions between">
+      {!initial && <button type="button" className="text-btn" onClick={onClose}>キャンセル</button>}
+      <div className={`sheet-actions save-band${initial ? " split" : ""}`}>
         {initial ? (
-          <button type="button" className="text-btn" onClick={onRemove}>
-            繰り返しをやめる
+          <button type="button" className="secondary-btn danger-text" onClick={onRemove}>
+            繰り返しなし
           </button>
-        ) : (
-          <button type="button" className="secondary-btn" onClick={onClose}>
-            やめる
-          </button>
-        )}
+        ) : null}
         <button type="button" className="primary-btn" disabled={problem !== null} onClick={() => onDecide(draft)}>
           決定
         </button>

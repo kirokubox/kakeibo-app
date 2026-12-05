@@ -75,7 +75,7 @@ export function AdjustSheet({ account, mode, today, showToast, onChanged, onClos
       return;
     }
     onChanged();
-    showToast("合っていたことを記録しました");
+    showToast("一致を記録しました");
     onClose();
   };
 
@@ -107,7 +107,7 @@ export function AdjustSheet({ account, mode, today, showToast, onChanged, onClos
       onChanged();
       const original = editing;
       showToast("削除しました", 5000, {
-        label: "元に戻す",
+        label: "取り消す",
         onClick: () => {
           saveRecord("transactions", { ...original, deletedAt: null })
             .then((restored) => {
@@ -130,7 +130,7 @@ export function AdjustSheet({ account, mode, today, showToast, onChanged, onClos
     return (
       <ConfirmSheet
         title="この残高修正を削除しますか"
-        message="削除したあと、数秒のあいだは「元に戻す」で戻せます。"
+        message="削除したあと、数秒のあいだは「取り消す」で戻せます。"
         confirmLabel="削除する"
         danger
         busy={busy}
@@ -186,19 +186,12 @@ export function AdjustSheet({ account, mode, today, showToast, onChanged, onClos
           </p>
         )}
       </div>
-      <div className="sheet-actions between">
-        {editing ? (
-          <button type="button" className="danger-btn" disabled={busy} onClick={() => setConfirmDelete(true)}>
-            削除
-          </button>
-        ) : (
-          <button type="button" className="secondary-btn" onClick={onClose}>
-            やめる
-          </button>
-        )}
+      {!editing && <button type="button" className="text-btn" onClick={onClose}>キャンセル</button>}
+      <div className={`sheet-actions save-band${editing ? " split" : ""}`}>
+        {editing && <button type="button" className="secondary-btn danger-text" disabled={busy} onClick={() => setConfirmDelete(true)}>削除</button>}
         {matched ? (
           <button type="button" className="primary-btn" onClick={() => void saveMatched()}>
-            合っていたことを記録
+            一致を記録
           </button>
         ) : (
           <button type="button" className="primary-btn" disabled={!canSave} onClick={() => void save()}>

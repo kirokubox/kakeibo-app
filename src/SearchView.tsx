@@ -1,7 +1,7 @@
 import { useDeferredValue, useMemo, useState } from "react";
 import { AdjustSheet } from "./AdjustSheet";
 import { useAllData } from "./allData";
-import { BottomSheet, ConfirmSheet } from "./BottomSheet";
+import { BottomSheet } from "./BottomSheet";
 import { DayGroup } from "./DayGroup";
 import { Icon } from "./Icon";
 import { formatYen } from "./money";
@@ -146,7 +146,7 @@ export function SearchView({ today, version, onBack, onEdit, onChanged }: Props)
         {any && data && results.length === 0 && <p className="empty-note">見つかりませんでした</p>}
         <div className="fab-space" aria-hidden="true" />
       </main>
-      {sheet && data && <FilterSheet filter={filter} accounts={data.accounts} categories={data.categories} onApply={update} onClose={() => setSheet(false)} />}
+      {sheet && data && <FilterSheet filter={filter} accounts={data.accounts} categories={data.categories} count={results.length} onApply={update} onClose={() => setSheet(false)} />}
       {adjusting && data?.accounts.find((a) => a.id === adjusting.accountId) && (
         <AdjustSheet account={data.accounts.find((a) => a.id === adjusting.accountId)!} mode={{ kind: "edit", tx: adjusting }} today={today} showToast={showToast} onChanged={onChanged} onClose={() => setAdjusting(null)} />
       )}
@@ -159,19 +159,14 @@ interface FilterSheetProps {
   filter: SearchFilter;
   accounts: ReadonlyArray<{ id: Id; name: string; deletedAt: string | null; hidden: boolean }>;
   categories: readonly Category[];
+  count: number;
   onApply: (patch: Partial<SearchFilter>) => void;
   onClose: () => void;
 }
 
 /** 絞り込みのシート（選ぶとすぐ反映する） */
-function FilterSheet({ filter, accounts, categories, onApply, onClose }: FilterSheetProps) {
-  const [draft, setDraft] = useState<SearchFilter>(filter);
-  const [confirmClose, setConfirmClose] = useState(false);
-  const onChange = (patch: Partial<SearchFilter>) => setDraft((current) => ({ ...current, ...patch }));
-  const close = () => {
-    if (JSON.stringify(draft) === JSON.stringify(filter)) onClose();
-    else setConfirmClose(true);
-  };
+function FilterSheet({ filter, accounts, categories, count, onApply, onClose }: FilterSheetProps) {
+  const onChange = onApply;
   const liveAccounts = accounts.filter((a) => a.deletedAt === null);
   const cats = categories.filter((c) => c.deletedAt === null);
   const groupsFor = (kind: "expense" | "income") =>
@@ -180,23 +175,22 @@ function FilterSheet({ filter, accounts, categories, onApply, onClose }: FilterS
       .sort((a, b) => a.order - b.order)
       .map((p) => ({ parent: p, children: cats.filter((c) => c.parentId === p.id).sort((a, b) => a.order - b.order) }));
   return (
-    <>
-    <BottomSheet title="絞り込み" onClose={close} footer={<button type="button" className="primary-btn save-btn" onClick={() => { onApply(draft); onClose(); }}>結果を見る</button>}>
+    <BottomSheet title="絞り込み" onClose={onClose} headerAction={<button type="button" className="text-btn" onClick={() => onApply({ ...emptyFilter(), text: filter.text })}>クリア</button>} footer={<button type="button" className="primary-btn save-btn" onClick={onClose}>{count.toLocaleString("ja-JP")}件を表示</button>}>
       <div className="filter-sheet">
         <div className="field">
           <span className="field-label">期間</span>
           <div className="chips">
             {PERIOD_OPTIONS.map(([v, label]) => (
-              <button key={v} type="button" className={`chip${draft.period === v ? " on" : ""}`} aria-pressed={draft.period === v} onClick={() => onChange({ period: v })}>
+              <button key={v} type="button" className={`chip${filter.period === v ? " on" : ""}`} aria-pressed={filter.period === v} onClick={() => onChange({ period: v })}>
                 {label}
               </button>
             ))}
           </div>
-          {draft.period === "custom" && (
+          {filter.period === "custom" && (
             <div className="date-range">
-              <input type="date" className="text-input" aria-label="開始日" value={draft.customStart} onChange={(e) => onChange({ customStart: e.target.value })} />
+              <input type="date" className="text-input" aria-label="開始日" value={filter.customStart} onChange={(e) => onChange({ customStart: e.target.value })} />
               <span className="unit">〜</span>
-              <input type="date" className="text-input" aria-label="終了日" value={draft.customEnd} onChange={(e) => onChange({ customEnd: e.target.value })} />
+              <input type="date" className="text-input" aria-label="終了日" value={filter.customEnd} onChange={(e) => onChange({ customEnd: e.target.value })} />
             </div>
           )}
         </div>
@@ -205,7 +199,7 @@ function FilterSheet({ filter, accounts, categories, onApply, onClose }: FilterS
           <span className="field-label">種類</span>
           <div className="chips">
             {TYPE_ORDER.map((t) => (
-              <button key={t} type="button" className={`chip${draft.types.includes(t) ? " on" : ""}`} aria-pressed={draft.types.includes(t)} onClick={() => onChange({ types: toggle(draft.types, t) })}>
+              <button key={t} type="button" className={`chip${filter.types.includes(t) ? " on" : ""}`} aria-pressed={filter.types.includes(t)} onClick={() => onChange({ types: toggle(filter.types, t) })}>
                 {SEARCH_TYPE_LABELS[t]}
               </button>
             ))}
@@ -216,7 +210,7 @@ function FilterSheet({ filter, accounts, categories, onApply, onClose }: FilterS
           <span className="field-label">タグ</span>
           <div className="chips">
             {TAG_ORDER.map((t) => (
-              <button key={t} type="button" className={`chip${draft.tags.includes(t) ? " on" : ""}`} aria-pressed={draft.tags.includes(t)} onClick={() => onChange({ tags: toggle(draft.tags, t) })}>
+              <button key={t} type="button" className={`chip${filter.tags.includes(t) ? " on" : ""}`} aria-pressed={filter.tags.includes(t)} onClick={() => onChange({ tags: toggle(filter.tags, t) })}>
                 {SEARCH_TAG_LABELS[t]}
               </button>
             ))}
@@ -226,9 +220,9 @@ function FilterSheet({ filter, accounts, categories, onApply, onClose }: FilterS
         <div className="field">
           <span className="field-label">金額（円）</span>
           <div className="amount-range">
-            <YenInput value={draft.amountMin} onChange={(v) => onChange({ amountMin: v })} ariaLabel="金額の下限" />
+            <YenInput value={filter.amountMin} onChange={(v) => onChange({ amountMin: v })} ariaLabel="金額の下限" />
             <span className="unit">〜</span>
-            <YenInput value={draft.amountMax} onChange={(v) => onChange({ amountMax: v })} ariaLabel="金額の上限" />
+            <YenInput value={filter.amountMax} onChange={(v) => onChange({ amountMax: v })} ariaLabel="金額の上限" />
           </div>
           <p className="field-hint">空欄は、そちら側に制限なし。</p>
         </div>
@@ -237,7 +231,7 @@ function FilterSheet({ filter, accounts, categories, onApply, onClose }: FilterS
           <span className="field-label">資産（複数選べます）</span>
           <div className="chips">
             {liveAccounts.map((a) => (
-              <button key={a.id} type="button" className={`chip${draft.accountIds.includes(a.id) ? " on" : ""}`} aria-pressed={draft.accountIds.includes(a.id)} onClick={() => onChange({ accountIds: toggle(draft.accountIds, a.id) })}>
+              <button key={a.id} type="button" className={`chip${filter.accountIds.includes(a.id) ? " on" : ""}`} aria-pressed={filter.accountIds.includes(a.id)} onClick={() => onChange({ accountIds: toggle(filter.accountIds, a.id) })}>
                 {a.name}
                 {a.hidden ? "（非表示）" : ""}
               </button>
@@ -251,11 +245,11 @@ function FilterSheet({ filter, accounts, categories, onApply, onClose }: FilterS
             {groupsFor(kind).map(({ parent, children }) => (
               <div key={parent.id} className="cat-group">
                 <div className="chips">
-                  <button type="button" className={`chip strong${draft.categoryIds.includes(parent.id) ? " on" : ""}`} aria-pressed={draft.categoryIds.includes(parent.id)} onClick={() => onChange({ categoryIds: toggle(draft.categoryIds, parent.id) })}>
+                  <button type="button" className={`chip strong${filter.categoryIds.includes(parent.id) ? " on" : ""}`} aria-pressed={filter.categoryIds.includes(parent.id)} onClick={() => onChange({ categoryIds: toggle(filter.categoryIds, parent.id) })}>
                     {parent.name}
                   </button>
                   {children.map((c) => (
-                    <button key={c.id} type="button" className={`chip${draft.categoryIds.includes(c.id) ? " on" : ""}`} aria-pressed={draft.categoryIds.includes(c.id)} onClick={() => onChange({ categoryIds: toggle(draft.categoryIds, c.id) })}>
+                    <button key={c.id} type="button" className={`chip${filter.categoryIds.includes(c.id) ? " on" : ""}`} aria-pressed={filter.categoryIds.includes(c.id)} onClick={() => onChange({ categoryIds: toggle(filter.categoryIds, c.id) })}>
                       {c.name}
                     </button>
                   ))}
@@ -264,10 +258,7 @@ function FilterSheet({ filter, accounts, categories, onApply, onClose }: FilterS
             ))}
           </div>
         ))}
-        <button type="button" className="text-btn" onClick={() => setDraft({ ...emptyFilter(), text: filter.text })}>絞り込みを全部外す</button>
       </div>
     </BottomSheet>
-    {confirmClose && <ConfirmSheet title="絞り込みをやめますか" message="選んだ条件は適用されません。" confirmLabel="やめる" cancelLabel="戻る" onConfirm={onClose} onClose={() => setConfirmClose(false)} />}
-    </>
   );
 }

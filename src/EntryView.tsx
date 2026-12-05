@@ -230,8 +230,9 @@ export function EntryView({ mode, today, simpleMode = false, showToast, onChange
   const [similar, setSimilar] = useState<{ lines: string[]; andContinue: boolean } | null>(null);
   const similarOk = useRef(false);
   const [initialRepeatJson, setInitialRepeatJson] = useState(() => JSON.stringify(initialRepeat()));
-  /** 見込みの明細を開いたときの「実額にした」のチェック */
+  /** 見込みの明細を開いたときの「実額」のチェック */
   const [actual, setActual] = useState(false);
+  const [typed, setTyped] = useState(false);
   const [panel, setPanel] = useState<Panel>(null);
   const [pad, setPad] = useState<PadState>({ expr: "", fresh: false });
   const [error, setError] = useState<ErrorKey | null>(null);
@@ -479,7 +480,7 @@ export function EntryView({ mode, today, simpleMode = false, showToast, onChange
     advance("category", d);
   };
 
-  const padKey = (key: PadKey) => setPad((p) => pressKey(p, key));
+  const padKey = (key: PadKey) => { setTyped(true); setPad((p) => pressKey(p, key)); };
 
   const finishPad = () => {
     const r = evaluate(pad.expr);
@@ -728,7 +729,7 @@ export function EntryView({ mode, today, simpleMode = false, showToast, onChange
       }
     }
     similarOk.current = false;
-    // 見込みの明細：金額を変えた・「実額にした」にチェックを入れたら、見込みの印を外す
+    // 見込みの明細：金額を変えた・「実額」にチェックを入れたら、見込みの印を外す
     if (existing?.estimated && shouldClearEstimated(existing.amount, record.amount, actual)) delete record.estimated;
     setSaving(true);
     try {
@@ -855,7 +856,7 @@ export function EntryView({ mode, today, simpleMode = false, showToast, onChange
   };
 
   const goBack = () => {
-    if (dirty) setSheet("discard");
+    if (dirty && typed) setSheet("discard");
     else onClose();
   };
 
@@ -926,10 +927,10 @@ export function EntryView({ mode, today, simpleMode = false, showToast, onChange
     setExisting(undefined);
     setDecided(null);
     setPanel(null);
-    showToast("コピーして新しく入力します");
+    showToast("複製します");
   };
 
-  /** 繰り返しの編集の︙「終わりにする」：終わりの日＝今日 */
+  /** 繰り返しの編集の︙「終了」：終わりの日＝今日 */
   const endRepeatNow = async () => {
     if (mode.kind !== "recurring") return;
     try {
@@ -962,7 +963,7 @@ export function EntryView({ mode, today, simpleMode = false, showToast, onChange
     ? []
     : isRecMode
     ? [
-        { label: "終わりにする", onSelect: () => void endRepeatNow() },
+        { label: "終了", onSelect: () => void endRepeatNow() },
         { label: "削除", onSelect: () => setSheet("deleteRec"), danger: true },
       ]
     : [
@@ -973,7 +974,7 @@ export function EntryView({ mode, today, simpleMode = false, showToast, onChange
         { label: "よく使う入力に登録", onSelect: () => void registerFavorite() },
         ...(isEdit
           ? [
-              { label: "コピーして新しく入力", onSelect: copyAsNew },
+              { label: "複製", onSelect: copyAsNew },
               { label: "削除", onSelect: () => setSheet("delete"), danger: true },
             ]
           : []),
@@ -1050,7 +1051,7 @@ export function EntryView({ mode, today, simpleMode = false, showToast, onChange
   );
 
   return (
-    <div className="entry-screen">
+    <div className="entry-screen" onInputCapture={(e) => { const target = e.target; if (target instanceof HTMLTextAreaElement || (target instanceof HTMLInputElement && ["text", "number", "search"].includes(target.type))) setTyped(true); }}>
       <header className="topbar">
         <button type="button" className="icon-btn" aria-label="戻る" onClick={goBack}>
           <Icon name="chevron-left" size={22} />
@@ -1100,7 +1101,7 @@ export function EntryView({ mode, today, simpleMode = false, showToast, onChange
                     disabled={curAmount !== null && curAmount !== existing.amount}
                     onChange={(e) => setActual(e.target.checked)}
                   />
-                  実額にした
+                  実額
                 </label>
               </div>
             )}
@@ -1171,7 +1172,7 @@ export function EntryView({ mode, today, simpleMode = false, showToast, onChange
                       <span className="entry-value">{toAccount ? toAccount.name : <span className="entry-ph">選んでください</span>}</span>
                     </button>
                   </div>
-                  <button type="button" className="swap-btn" aria-label="出金と入金を入れ替える" onClick={swapAccounts}>
+                  <button type="button" className="swap-btn" aria-label="入れ替え" onClick={swapAccounts}>
                     <Icon name="swap" size={22} />
                   </button>
                 </div>
@@ -1225,7 +1226,7 @@ export function EntryView({ mode, today, simpleMode = false, showToast, onChange
                   <span>手数料 {feeText === "" ? "0" : feeText}円</span>
                   {feeNow > 0 && (
                     <button type="button" className="text-btn" onClick={clearFee}>
-                      なしにする
+                      なし
                     </button>
                   )}
                 </div>
@@ -1440,7 +1441,9 @@ export function EntryView({ mode, today, simpleMode = false, showToast, onChange
 
       {panel === null && (
         <footer className="entry-footer">
-          {!isRecLike && !isFavMode && (
+          {isEdit && <button type="button" className="secondary-btn danger-text" disabled={saving} onClick={() => setSheet("delete")}>削除</button>}
+          {isRecMode && <button type="button" className="secondary-btn danger-text" disabled={saving} onClick={() => setSheet("deleteRec")}>削除</button>}
+          {!isEdit && !isRecLike && !isFavMode && (
             <button type="button" className="secondary-btn" disabled={saving} onClick={() => void save(true)}>
               続ける
             </button>
@@ -1490,7 +1493,7 @@ export function EntryView({ mode, today, simpleMode = false, showToast, onChange
         <ConfirmSheet
           title="似た繰り返しがあります"
           message={[...similar.lines, "", "同じものを二重に作っていないか確かめてください。別のものなら、このまま作れます。"].join("\n")}
-          confirmLabel="このまま作る"
+          confirmLabel="作成"
           onConfirm={() => {
             similarOk.current = true;
             setSheet(null);
@@ -1512,9 +1515,10 @@ export function EntryView({ mode, today, simpleMode = false, showToast, onChange
       )}
       {sheet === "discard" && (
         <ConfirmSheet
-          title="入力した内容を捨てますか"
+          title="入力した内容を破棄しますか"
           message="ここまでの入力は保存されません。"
-          confirmLabel="捨てる"
+          confirmLabel="破棄"
+          cancelLabel="キャンセル"
           danger
           onConfirm={onClose}
           onClose={() => setSheet(null)}

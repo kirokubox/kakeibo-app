@@ -304,7 +304,7 @@ export function SettingsView({ settings, initialCategoryPage = null, persistence
           <h2>表示</h2>
           <div className="setting-list">
             <SwitchRow label="かんたん表示" checked={settings.simpleMode === true} onChange={(v) => void change({ simpleMode: v })} />
-            <SettingRow label="ホームの一番大きい数字" value={settings.homeMainFigure === "remaining" ? "今週あと◯円" : "今週使った額"} onClick={() => setSheet("figure")} />
+            <SettingRow label="ホームの主な数字" value={settings.homeMainFigure === "remaining" ? "今週あと◯円" : "今週使った額"} onClick={() => setSheet("figure")} />
             <SettingRow label="週の始まり" value={settings.weekStart === "sunday" ? "日曜" : "月曜"} onClick={() => setSheet("weekStart")} />
           </div>
         </section>
@@ -334,7 +334,7 @@ export function SettingsView({ settings, initialCategoryPage = null, persistence
             <SettingRow label="バックアップから追加" value="" onClick={busy ? undefined : () => fileInput.current?.click()} />
             <SettingRow label="バックアップのお知らせ" value={`${settings.backupReminderDays}日ごと`} onClick={() => setSheet("reminder")} />
             <SettingRow label="AIに渡す書き出し" value="" onClick={() => setAiPage(true)} />
-            <SettingRow label="消えにくくする設定" value={PERSISTENCE_TEXT[persistence]} onClick={persistence === "denied" ? () => void handlePersist() : undefined} />
+            <SettingRow label="消えにくい保存" value={PERSISTENCE_TEXT[persistence]} onClick={persistence === "denied" ? () => void handlePersist() : undefined} />
           </div>
           <input ref={fileInput} type="file" accept="application/json,.json" hidden onChange={(e) => void handleFile(e.target.files?.[0])} />
           {preview && totals && (
@@ -400,7 +400,7 @@ export function SettingsView({ settings, initialCategoryPage = null, persistence
                   読み込む
                 </button>
                 <button type="button" className="secondary-btn" disabled={busy} onClick={() => setPreview(null)}>
-                  やめる
+                  キャンセル
                 </button>
               </div>
             </div>
@@ -452,7 +452,7 @@ export function SettingsView({ settings, initialCategoryPage = null, persistence
         />
       )}
       {sheet === "figure" && (
-        <ChoiceSheet title="ホームの一番大きい数字" options={FIGURE_OPTIONS} value={settings.homeMainFigure} onSelect={(v) => void change({ homeMainFigure: v })} onClose={() => setSheet(null)} />
+        <ChoiceSheet title="ホームの主な数字" options={FIGURE_OPTIONS} value={settings.homeMainFigure} onSelect={(v) => void change({ homeMainFigure: v })} onClose={() => setSheet(null)} />
       )}
       {toast}
     </>

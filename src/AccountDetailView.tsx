@@ -159,7 +159,7 @@ export function AccountDetailView({ account, accounts, balance, today, version, 
           {isCard && <p className="field-hint">請求額は、利用日から2〜3か月遅れて載るものがあります。「照合」で、請求額と明細を合わせられます。</p>}
           <div className="actions">
             <button type="button" className="secondary-btn" onClick={() => setAdjust({ kind: "new" })}>
-              残高を合わせる
+              残高修正
             </button>
             {isCard && (
               <button type="button" className="secondary-btn" onClick={() => setSub("reconcile")}>
@@ -175,7 +175,7 @@ export function AccountDetailView({ account, accounts, balance, today, version, 
         </section>
         {check && drift !== null && drift !== 0 && (
           <p className="notice warning" role="status">
-            {formatDateJa(check.date)}に確かめた残高から {drift > 0 ? "＋" : "−"}{formatYen(Math.abs(drift))} 変わっています。{formatDateJa(check.date)}以前の明細が、あとから足された・直された・消されたかもしれません。合っていれば「残高を合わせる」で、もう一度確かめてください。
+            {formatDateJa(check.date)}に確かめた残高から {drift > 0 ? "＋" : "−"}{formatYen(Math.abs(drift))} 変わっています。{formatDateJa(check.date)}以前の明細が、あとから足された・直された・消されたかもしれません。合っていれば「残高修正」で、もう一度確かめてください。
           </p>
         )}
         {loadError && (

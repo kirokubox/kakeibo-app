@@ -216,11 +216,11 @@ test("入力チェック", () => {
   assert.equal(validateEntryDraft(d), null);
 });
 
-test("画面の言葉：精算の行は「天引きで払う後払い」。内部の種類(settlement)は変えない", () => {
-  assert.equal(PAYROLL_KIND_LABELS.settlement, "天引きで払う後払い");
+test("画面の言葉：精算の行は「天引きの後払い」。内部の種類(settlement)は変えない", () => {
+  assert.equal(PAYROLL_KIND_LABELS.settlement, "天引きの後払い");
   assert.equal(PAYROLL_KIND_LABELS.pay, "支給");
   assert.equal(PAYROLL_KIND_LABELS.deduction, "控除");
-  assert.equal(addLineLabel("settlement"), "＋ 天引きで払う後払いを追加");
+  assert.equal(addLineLabel("settlement"), "＋ 天引きの後払いを追加");
   assert.equal(addLineLabel("pay"), "＋ 支給の行を追加");
   assert.equal(addLineLabel("deduction"), "＋ 控除の行を追加");
   assert.match(SETTLEMENT_NOTE, /給料から天引きで払う分/);
@@ -231,5 +231,5 @@ test("画面の言葉：精算の行は「天引きで払う後払い」。内�
   assert.equal(line.kind, "settlement");
   // 入力チェックの文章にも新しい言葉が出る
   const p = blankPayroll({ id: "p", createdAt: T0, updatedAt: T0, deletedAt: null }, 25, "before");
-  assert.equal(validatePayroll({ ...p, name: "テスト", accountId: "a", lines: [line] }), "天引きで払う後払いの資産を選んでください");
+  assert.equal(validatePayroll({ ...p, name: "テスト", accountId: "a", lines: [line] }), "天引きの後払いの資産を選んでください");
 });

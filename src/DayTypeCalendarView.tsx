@@ -68,7 +68,7 @@ export function DayTypeCalendarView({ settings, today, onSettingsChange, onBack,
               return (
                 <span className={`cal-type${info.typeId === OFF_TYPE_ID ? " off" : ""}`}>
                   {name}
-                  {info.overridden && <span className="cal-dot" aria-label="付け替え済み">●</span>}
+                  {info.overridden && <span className="cal-dot" aria-label="付け替え">●</span>}
                 </span>
               );
             }}

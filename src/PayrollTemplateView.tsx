@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { AccountPanel } from "./AccountPanel";
 import { SHIFT_LABELS } from "./accountLogic";
-import { BottomSheet, ChoiceSheet, ConfirmSheet } from "./BottomSheet";
+import { BottomSheet, ChoiceSheet, ConfirmSheet, SheetClose } from "./BottomSheet";
 import { categoryNames, selectableAccounts } from "./entryLogic";
 import { Icon } from "./Icon";
 import { KebabMenu } from "./KebabMenu";
@@ -174,6 +174,10 @@ function PayrollEditor({ payroll: initial, isNew, accounts, categories, showToas
   const [saving, setSaving] = useState(false);
   const [initialJson] = useState(() => JSON.stringify(initial));
   const dirty = JSON.stringify(p) !== initialJson;
+  /** 閉じるときに聞くのは、文字や金額を打ったときだけ（名前・行の名前・金額が変わった）。日付・口座・種類を選んだだけなら聞かない */
+  const typedKey = (x: Payroll) => JSON.stringify([x.name, x.lines.map((l) => [l.label, l.amount])]);
+  const [initialTyped] = useState(() => typedKey(initial));
+  const typed = typedKey(p) !== initialTyped;
   /** はじめて開いたときだけ出す短い説明（「わかった」で閉じて、二度と出さない。localStorage が使えなくても動く） */
   const [intro, setIntro] = useState(() => readPref(PREF_PAYROLL_INTRO) !== "1");
 
@@ -245,7 +249,7 @@ function PayrollEditor({ payroll: initial, isNew, accounts, categories, showToas
   return (
     <div className="payroll-screen">
       <header className="topbar">
-        <button type="button" className="icon-btn" aria-label="戻る" onClick={() => (dirty ? setSheet("discard") : onBack())}>
+        <button type="button" className="icon-btn" aria-label="戻る" onClick={() => (dirty && typed ? setSheet("discard") : onBack())}>
           <Icon name="chevron-left" size={22} />
         </button>
         <h1 className="topbar-title">{isNew ? "給料明細のひな形を追加" : "給料明細のひな形"}</h1>
@@ -276,7 +280,7 @@ function PayrollEditor({ payroll: initial, isNew, accounts, categories, showToas
                   setIntro(false);
                 }}
               >
-                わかった
+                閉じる
               </button>
             </div>
           </section>
@@ -400,6 +404,7 @@ function PayrollEditor({ payroll: initial, isNew, accounts, categories, showToas
         <>
           <TakeHome totals={totals} />
           <footer className="entry-footer">
+            {!isNew && <button type="button" className="secondary-btn danger-text" disabled={saving} onClick={() => setSheet("delete")}>削除</button>}
             <button type="button" className="primary-btn save-btn" disabled={saving} onClick={() => void save()}>
               保存
             </button>
@@ -446,7 +451,7 @@ function PayrollEditor({ payroll: initial, isNew, accounts, categories, showToas
         />
       )}
       {sheet === "discard" && (
-        <ConfirmSheet title="変更を捨てますか" message="ここまでの変更は保存されません。" confirmLabel="捨てる" danger onConfirm={onBack} onClose={() => setSheet(null)} />
+        <ConfirmSheet title="入力した内容を破棄しますか" message="ここまでの入力は保存されません。" confirmLabel="破棄" cancelLabel="キャンセル" danger onConfirm={onBack} onClose={() => setSheet(null)} />
       )}
     </div>
   );
@@ -460,7 +465,7 @@ function PayMonthsSheet({ value, onDecide, onClose }: { value: number[] | undefi
   const [picked, setPicked] = useState<number[]>(value ?? []);
   const toggle = (m: number) => setPicked((cur) => (cur.includes(m) ? cur.filter((x) => x !== m) : [...cur, m].sort((a, b) => a - b)));
   return (
-    <BottomSheet title="支給する月" onClose={onClose}>
+    <BottomSheet title="支給する月" onClose={onClose} headerAction={<SheetClose onClick={onClose} />}>
       <div className="segmented" role="group" aria-label="支給の周期">
         <button type="button" className={`seg${!yearly ? " on" : ""}`} aria-pressed={!yearly} onClick={() => setYearly(false)}>
           毎月
@@ -481,10 +486,7 @@ function PayMonthsSheet({ value, onDecide, onClose }: { value: number[] | undefi
           </div>
         </>
       )}
-      <div className="sheet-actions">
-        <button type="button" className="secondary-btn" onClick={onClose}>
-          やめる
-        </button>
+      <div className="sheet-actions save-band">
         <button type="button" className="primary-btn" disabled={yearly && picked.length === 0} onClick={() => onDecide(yearly ? normalizePayMonths(picked) : undefined)}>
           決める
         </button>

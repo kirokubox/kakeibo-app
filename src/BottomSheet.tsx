@@ -8,10 +8,20 @@ interface SheetProps {
   onClose: () => void;
   children: ReactNode;
   footer?: ReactNode;
+  headerAction?: ReactNode;
+}
+
+/** シート右上の×（帯に「キャンセル」を置かない代わりの閉じる手段） */
+export function SheetClose({ onClick, label = "閉じる", disabled }: { onClick: () => void; label?: string; disabled?: boolean }) {
+  return (
+    <button type="button" className="icon-btn small" aria-label={label} disabled={disabled} onClick={onClick}>
+      <Icon name="close" size={20} />
+    </button>
+  );
 }
 
 /** 下から出るシート。選択肢・確認・短い入力で使う（段階3の入力でも使う形） */
-export function BottomSheet({ title, onClose, children, footer }: SheetProps) {
+export function BottomSheet({ title, onClose, children, footer, headerAction }: SheetProps) {
   const backdrop = useBackdropClose(onClose);
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -25,7 +35,7 @@ export function BottomSheet({ title, onClose, children, footer }: SheetProps) {
     <div className="sheet-backdrop" {...backdrop}>
       <div className={`sheet${footer ? " sheet-with-footer" : ""}`} role="dialog" aria-modal="true" aria-label={title}>
         <div className="sheet-head">
-          <h2>{title}</h2>
+          <h2>{title}</h2>{headerAction}
         </div>
         {footer ? <><div className="sheet-body">{children}</div><div className="sheet-footer">{footer}</div></> : children}
       </div>
@@ -88,7 +98,7 @@ interface ConfirmProps {
 }
 
 /** 確認のシート */
-export function ConfirmSheet({ title, message, confirmLabel, cancelLabel = "やめる", danger, busy, onConfirm, onClose }: ConfirmProps) {
+export function ConfirmSheet({ title, message, confirmLabel, cancelLabel = "キャンセル", danger, busy, onConfirm, onClose }: ConfirmProps) {
   return (
     <BottomSheet title={title} onClose={onClose}>
       <p className="sheet-message">{message}</p>
