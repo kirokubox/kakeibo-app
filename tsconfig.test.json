@@ -93,6 +93,7 @@
     "tests/yutori.test.ts",
     "tests/cardDebitLogic.test.ts",
     "tests/plannedIncome.test.ts",
-    "tests/payMonths.test.ts"
+    "tests/payMonths.test.ts",
+    "tests/v170.test.ts"
   ]
 }

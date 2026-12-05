@@ -104,3 +104,31 @@ export function TakeHome({ totals }: { totals: PayrollTotals }) {
     </div>
   );
 }
+
+interface EntryRowProps {
+  label: string;
+  targetName: string;
+  amount: number;
+  enabled: boolean;
+  kindLabel: string;
+  onToggle: (enabled: boolean) => void;
+  onOpen: () => void;
+  onAmount: (amount: number) => void;
+}
+
+/**
+ * 毎月の入力の1行（v1.7.0）：「☑ 項目名 …… 金額」。毎月触るのは ☑（今月その項目があるか）と金額だけ。
+ * 項目名と分類は文字で見せ、押すと開いて直す
+ */
+export function PayrollEntryRow({ label, targetName, amount, enabled, kindLabel, onToggle, onOpen, onAmount }: EntryRowProps) {
+  return (
+    <li className={`payroll-entry-row${enabled ? "" : " off"}`}>
+      <input type="checkbox" className="line-check" aria-label={`${label || kindLabel}を入れる`} checked={enabled} onChange={(e) => onToggle(e.target.checked)} />
+      <button type="button" className="payroll-entry-name" onClick={onOpen} aria-label={`${label || kindLabel}を編集`}>
+        <span className="payroll-entry-label">{label || <span className="entry-ph">項目名</span>}</span>
+        <span className="payroll-entry-target">{targetName || "分類を選ぶ"}</span>
+      </button>
+      <YenInput value={amount === 0 ? null : amount} onChange={(n) => onAmount(n ?? 0)} ariaLabel={`${label || kindLabel}の金額`} />
+    </li>
+  );
+}

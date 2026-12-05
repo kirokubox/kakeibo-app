@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { markPlannedDone } from "./plannedLogic";
+import { savePlannedPaid } from "./plannedStore";
 import { AccountPanel } from "./AccountPanel";
 import { AmountPad } from "./AmountPad";
 import { evaluate, formatExpr, pressKey, startPad } from "./calculator";
@@ -7,7 +7,7 @@ import type { PadKey, PadState } from "./calculator";
 import { CategoryPanel } from "./CategoryPanel";
 import { ConfirmSheet } from "./BottomSheet";
 import { RecurrenceSheet, RepeatFields } from "./RecurrenceSheet";
-import { formatDateJa, isLocalDate, nowIso } from "./dateUtils";
+import { formatDateJa, formatMonthJa, isLocalDate, nowIso } from "./dateUtils";
 import {
   TAG_LABELS,
   applyHint,
@@ -776,10 +776,10 @@ export function EntryView({ mode, today, simpleMode = false, showToast, onChange
         try {
           const p = (await getAll("plannedExpenses")).find((x) => x.id === mode.plannedId && x.deletedAt === null);
           if (p && p.doneAt === undefined) {
-            await saveRecord("plannedExpenses", markPlannedDone(p, saved.id, nowIso()));
+            const nextPlanned = await savePlannedPaid(p, saved, reserves);
             // 取り置きと同じ名前（まとめて作ったもの）なら、名前をくり返さない（トーストが長くなりすぎるため。v1.4.0）
             const sameName = saved.type === "expense" && saved.reserveId !== undefined && reserves.some((r) => r.id === saved!.reserveId && r.name === p.name);
-            plannedDoneToast = sameName ? "。予定出費も済みにしました" : `・「${p.name}」を済みにしました`;
+            plannedDoneToast = (sameName ? "。予定出費も済みにしました" : `・「${p.name}」を済みにしました`) + (nextPlanned ? `。次は${formatMonthJa(nextPlanned.month)}の予定出費` : "");
           }
         } catch {
           plannedDoneToast = "・予定出費は済みにできませんでした（見通しで済みにしてください）";

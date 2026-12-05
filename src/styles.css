@@ -905,3 +905,13 @@ button.home-card:active { background: var(--kb-surface-2); }
 .dest-remaining { background: #cfd8dc; }
 .list-name .legend-dot { margin-right: var(--kb-space-2); }
 .dest-list .list-row { min-height: 0; padding-top: var(--kb-space-2); padding-bottom: var(--kb-space-2); }
+
+/* ---- v1.7.0：給料明細の毎月の入力は1項目1行（☑ 項目名 …… 金額） ---- */
+.payroll-entry-row { display: flex; align-items: center; gap: var(--kb-space-2); padding: var(--kb-space-2) var(--kb-space-4); border-top: 1px solid var(--kb-line); min-height: 56px; }
+.payroll-entry-row:first-of-type { border-top: 0; }
+.payroll-entry-row.off .payroll-entry-name, .payroll-entry-row.off .yen-input { opacity: 0.5; }
+.payroll-entry-name { flex: 1; min-width: 0; display: flex; flex-direction: column; align-items: flex-start; gap: 2px; padding: var(--kb-space-1) 0; border: 0; background: transparent; text-align: left; color: var(--kb-text); font: inherit; min-height: 44px; justify-content: center; }
+.payroll-entry-label { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--kb-fs-m); }
+.payroll-entry-target { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--kb-fs-s); color: var(--kb-text-2); }
+.payroll-entry-row .yen-input { flex: none; width: 128px; }
+.line-months-btn { display: flex; justify-content: space-between; align-items: center; width: 100%; min-height: 44px; padding: 0 var(--kb-space-3); border: 1px solid var(--kb-line); border-radius: var(--kb-radius-m); background: var(--kb-surface); color: var(--kb-text); font: inherit; font-size: var(--kb-fs-s); }

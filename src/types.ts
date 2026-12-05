@@ -126,8 +126,8 @@ export interface Favorite extends Base {
 
 /** lineId は行ごとの固定のid（前回の金額を行の順番ではなく行に結びつけるため） */
 export type PayrollLine =
-  | { lineId: Id; kind: "pay" | "deduction"; categoryId: Id; label: string; amount: number; variable?: boolean }
-  | { lineId: Id; kind: "settlement"; accountId: Id; label: string; amount: number; variable?: boolean }; // 社員証などの精算（支出にしない）。variable＝毎月変わる行（残業代など。見通しの手取りから除く）
+  | { lineId: Id; kind: "pay" | "deduction"; categoryId: Id; label: string; amount: number; variable?: boolean; months?: number[] }
+  | { lineId: Id; kind: "settlement"; accountId: Id; label: string; amount: number; variable?: boolean; months?: number[] }; // months＝入る月（1〜12、小さい順。無い＝毎月。v1.7.0）。 社員証などの精算（支出にしない）。variable＝毎月変わる行（残業代など。見通しの手取りから除く）
 export interface Payroll extends Base {
   name: string;
   accountId: Id;
@@ -182,6 +182,10 @@ export interface PlannedExpense extends Base {
   doneTxId?: Id;
   /** 済みにした時刻。済みの判定はこれで行う（明細なしでも済みにできるため） */
   doneAt?: string;
+  /** 繰り返し（v1.7.0）：◯か月ごと（毎年＝12）。無い＝繰り返さない。払ったら、払った月から数えて次の1件を作る */
+  repeatMonths?: number;
+  /** 払ったときに作った次の1件（支払いを取り消すとき、手つかずならいっしょに消す） */
+  nextId?: Id;
 }
 
 /** 予定収入（予定出費の逆）。賞与など、入る月は分かるが額が決まっていない収入。見通しにだけ入り、使える額・予算には入れない */

@@ -259,9 +259,9 @@ const checkPayroll: Check = (v, at) => {
       if (!isRecord(line)) {
         linesProblem = `${p} がオブジェクトではありません`;
       } else if (line.kind === "settlement") {
-        linesProblem = first(reqId(line, "lineId", p), reqId(line, "accountId", p), reqStr(line, "label", p), reqYen(line, "amount", p), opt(line, "variable", p, isBool, "true/false"));
+        linesProblem = first(reqId(line, "lineId", p), reqId(line, "accountId", p), reqStr(line, "label", p), reqYen(line, "amount", p), opt(line, "variable", p, isBool, "true/false"), opt(line, "months", p, isValidPayMonths, "1〜12 の整数の配列（重なりなし・1つ以上）"));
       } else if (line.kind === "pay" || line.kind === "deduction") {
-        linesProblem = first(reqId(line, "lineId", p), reqId(line, "categoryId", p), reqStr(line, "label", p), reqYen(line, "amount", p), opt(line, "variable", p, isBool, "true/false"));
+        linesProblem = first(reqId(line, "lineId", p), reqId(line, "categoryId", p), reqStr(line, "label", p), reqYen(line, "amount", p), opt(line, "variable", p, isBool, "true/false"), opt(line, "months", p, isValidPayMonths, "1〜12 の整数の配列（重なりなし・1つ以上）"));
       } else {
         linesProblem = `${p}.kind が pay / deduction / settlement のどれかではありません`;
       }
@@ -320,6 +320,8 @@ const checkPlanned: Check = (v, at) =>
     opt(v, "reserveId", at, isNonEmptyStr, "文字列"),
     opt(v, "doneTxId", at, isNonEmptyStr, "文字列"),
     opt(v, "doneAt", at, isIsoDateTime, "時刻つきの日時"),
+    opt(v, "repeatMonths", at, (x): x is number => Number.isSafeInteger(x) && (x as number) >= 1 && (x as number) <= 120, "1〜120 の整数（月の数）"),
+    opt(v, "nextId", at, isNonEmptyStr, "文字列"),
   );
 
 const checkPlannedIncome: Check = (v, at) =>

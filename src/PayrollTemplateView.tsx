@@ -15,6 +15,7 @@ import {
   SETTLEMENT_NOTE,
   addLineLabel,
   blankLine,
+  lineMonthsText,
   blankPayroll,
   moveLine,
   normalizePayMonths,
@@ -172,6 +173,8 @@ function PayrollEditor({ payroll: initial, isNew, accounts, categories, showToas
   const [panel, setPanel] = useState<Panel>(null);
   const [sheet, setSheet] = useState<Sheet>(null);
   const [saving, setSaving] = useState(false);
+  /** 行ごとの「入る月」を選んでいる行 */
+  const [lineMonthsId, setLineMonthsId] = useState<Id | null>(null);
   const [initialJson] = useState(() => JSON.stringify(initial));
   const dirty = JSON.stringify(p) !== initialJson;
   /** 閉じるときに聞くのは、文字や金額を打ったときだけ（名前・行の名前・金額が変わった）。日付・口座・種類を選んだだけなら聞かない */
@@ -215,7 +218,18 @@ function PayrollEditor({ payroll: initial, isNew, accounts, categories, showToas
       const last = p.lastAmounts?.[l.lineId];
       if (last !== undefined && before && before.amount === l.amount) lastAmounts[l.lineId] = last;
     }
-    const record: Payroll = { ...p, name: p.name.trim(), lines: p.lines.map((l) => ({ ...l, label: l.label.trim() })) };
+    const record: Payroll = {
+      ...p,
+      name: p.name.trim(),
+      lines: p.lines.map((l) => {
+        const line = { ...l, label: l.label.trim() };
+        // 入る月：12か月すべて・空は「毎月」なので保存しない
+        const lm = normalizePayMonths(l.months);
+        if (lm) line.months = lm;
+        else delete line.months;
+        return line;
+      }),
+    };
     const months = normalizePayMonths(p.months);
     if (months) record.months = months;
     else delete record.months;
@@ -336,12 +350,18 @@ function PayrollEditor({ payroll: initial, isNew, accounts, categories, showToas
                       label={l.label}
                       amount={l.amount}
                       extra={
-                        l.kind === "settlement" ? undefined : (
-                          <label className="check-row small">
-                            <input type="checkbox" checked={l.variable === true} onChange={(e) => patchLine(l.lineId, { variable: e.target.checked ? true : undefined })} />
-                            <span>毎月変わる（残業代・休日出勤など。見通しの手取りから除く）</span>
-                          </label>
-                        )
+                        <>
+                          <button type="button" className="line-months-btn" onClick={() => setLineMonthsId(l.lineId)}>
+                            <span>入る月　{lineMonthsText(l.months)}</span>
+                            <Icon name="chevron-right" size={18} />
+                          </button>
+                          {l.kind !== "settlement" && (
+                            <label className="check-row small">
+                              <input type="checkbox" checked={l.variable === true} onChange={(e) => patchLine(l.lineId, { variable: e.target.checked ? true : undefined })} />
+                              <span>毎月変わる（残業代・休日出勤など。見通しの手取りから除く）</span>
+                            </label>
+                          )}
+                        </>
                       }
                       trailing={
                         <span className="move-btns">
@@ -412,6 +432,20 @@ function PayrollEditor({ payroll: initial, isNew, accounts, categories, showToas
         </>
       )}
 
+      {lineMonthsId && p.lines.some((l) => l.lineId === lineMonthsId) && (
+        <PayMonthsSheet
+          title="入る月"
+          everyLabel="毎月"
+          pickLabel="月を選ぶ"
+          hint="入る月だけ、毎月の入力で最初から ☑ が付き、見通しにも入ります（例：通勤費の4月と10月）。"
+          value={p.lines.find((l) => l.lineId === lineMonthsId)?.months}
+          onDecide={(months) => {
+            patchLine(lineMonthsId, { months });
+            setLineMonthsId(null);
+          }}
+          onClose={() => setLineMonthsId(null)}
+        />
+      )}
       {sheet === "months" && (
         <PayMonthsSheet
           value={p.months}
@@ -460,24 +494,40 @@ function PayrollEditor({ payroll: initial, isNew, accounts, categories, showToas
 const MONTHS = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12] as const;
 
 /** 支給する月：毎月／毎年（月を複数選ぶ。例：賞与の6月と12月） */
-function PayMonthsSheet({ value, onDecide, onClose }: { value: number[] | undefined; onDecide: (months: number[] | undefined) => void; onClose: () => void }) {
+function PayMonthsSheet({
+  value,
+  onDecide,
+  onClose,
+  title = "支給する月",
+  everyLabel = "毎月",
+  pickLabel = "毎年（月を選ぶ）",
+  hint = "支給する月をすべて選びます（例：賞与なら6月と12月）。選んだ月だけ、見通しに手取りの見込みが入ります。",
+}: {
+  value: number[] | undefined;
+  onDecide: (months: number[] | undefined) => void;
+  onClose: () => void;
+  title?: string;
+  everyLabel?: string;
+  pickLabel?: string;
+  hint?: string;
+}) {
   const [yearly, setYearly] = useState(value !== undefined && value.length > 0);
   const [picked, setPicked] = useState<number[]>(value ?? []);
   const toggle = (m: number) => setPicked((cur) => (cur.includes(m) ? cur.filter((x) => x !== m) : [...cur, m].sort((a, b) => a - b)));
   return (
-    <BottomSheet title="支給する月" onClose={onClose} headerAction={<SheetClose onClick={onClose} />}>
+    <BottomSheet title={title} onClose={onClose} headerAction={<SheetClose onClick={onClose} />}>
       <div className="segmented" role="group" aria-label="支給の周期">
         <button type="button" className={`seg${!yearly ? " on" : ""}`} aria-pressed={!yearly} onClick={() => setYearly(false)}>
-          毎月
+          {everyLabel}
         </button>
         <button type="button" className={`seg${yearly ? " on" : ""}`} aria-pressed={yearly} onClick={() => setYearly(true)}>
-          毎年（月を選ぶ）
+          {pickLabel}
         </button>
       </div>
       {yearly && (
         <>
-          <p className="field-hint">支給する月をすべて選びます（例：賞与なら6月と12月）。選んだ月だけ、見通しに手取りの見込みが入ります。</p>
-          <div className="pay-month-grid" role="group" aria-label="支給する月">
+          <p className="field-hint">{hint}</p>
+          <div className="pay-month-grid" role="group" aria-label={title}>
             {MONTHS.map((m) => (
               <button key={m} type="button" className={`chip${picked.includes(m) ? " on" : ""}`} aria-pressed={picked.includes(m)} onClick={() => toggle(m)}>
                 {m}月

@@ -1,10 +1,10 @@
 import { useEffect, useMemo, useState } from "react";
-import { ChoiceSheet } from "./BottomSheet";
+import { BottomSheet, ChoiceSheet, SheetClose } from "./BottomSheet";
 import { formatDateJa, isLocalDate, nowIso } from "./dateUtils";
 import { categoryNames } from "./entryLogic";
 import { Icon } from "./Icon";
 import { formatYen } from "./money";
-import { PayrollLineRow, TakeHome, TargetPanel } from "./PayrollParts";
+import { PayrollEntryRow, TakeHome, TargetPanel } from "./PayrollParts";
 import {
   PAYROLL_KINDS,
   PAYROLL_KIND_LABELS,
@@ -46,6 +46,8 @@ export function PayrollEntryView({ payrollId, batchId, today, showToast, onClose
   const [chosenId, setChosenId] = useState<Id | null>(payrollId);
   const [draft, setDraft] = useState<PayrollEntryDraft | null>(null);
   const [panel, setPanel] = useState<{ lineId: Id } | null>(null);
+  /** 行を押して開く、項目名と分類の編集シート */
+  const [editLineId, setEditLineId] = useState<Id | null>(null);
   const [addSheet, setAddSheet] = useState(false);
   const [saving, setSaving] = useState(false);
   const [loadError, setLoadError] = useState("");
@@ -99,7 +101,7 @@ export function PayrollEntryView({ payrollId, batchId, today, showToast, onClose
   const addLine = (kind: PayrollLineKind) => {
     const line: PayrollEntryLine = { lineId: newId(), kind, categoryId: null, accountId: null, label: "", amount: 0, enabled: true, extra: true };
     setDraft((d) => (d ? { ...d, lines: [...d.lines, line] } : d));
-    setPanel({ lineId: line.lineId });
+    setEditLineId(line.lineId);
   };
 
   const header = (title: string, back: () => void) => (
@@ -176,6 +178,7 @@ export function PayrollEntryView({ payrollId, batchId, today, showToast, onClose
   if (!draft) return null;
   const totals = payrollTotals(draft.lines);
   const panelLine = panel ? draft.lines.find((l) => l.lineId === panel.lineId) : undefined;
+  const editLine = editLineId ? draft.lines.find((l) => l.lineId === editLineId) : undefined;
 
   const save = async () => {
     if (saving) return;
@@ -244,37 +247,15 @@ export function PayrollEntryView({ payrollId, batchId, today, showToast, onClose
             ) : (
               <ul className="list">
                 {lines.map((l) => (
-                  <PayrollLineRow
+                  <PayrollEntryRow
                     key={l.lineId}
-                    kind={l.kind}
-                    targetName={targetName(l)}
                     label={l.label}
+                    targetName={targetName(l)}
                     amount={l.amount}
-                    dim={!l.enabled}
-                    disabled={!l.enabled}
-                    leading={
-                      <input
-                        type="checkbox"
-                        className="line-check"
-                        aria-label={`${l.label || PAYROLL_KIND_LABELS[l.kind]}を入れる`}
-                        checked={l.enabled}
-                        onChange={(e) => patchLine(l.lineId, { enabled: e.target.checked })}
-                      />
-                    }
-                    trailing={
-                      l.extra ? (
-                        <button
-                          type="button"
-                          className="icon-btn small"
-                          aria-label="この行を消す"
-                          onClick={() => setDraft({ ...draft, lines: draft.lines.filter((x) => x.lineId !== l.lineId) })}
-                        >
-                          <Icon name="trash" size={18} />
-                        </button>
-                      ) : undefined
-                    }
-                    onPickTarget={() => setPanel({ lineId: l.lineId })}
-                    onLabel={(label) => patchLine(l.lineId, { label })}
+                    enabled={l.enabled}
+                    kindLabel={PAYROLL_KIND_LABELS[l.kind]}
+                    onToggle={(enabled) => patchLine(l.lineId, { enabled })}
+                    onOpen={() => setEditLineId(l.lineId)}
                     onAmount={(amount) => patchLine(l.lineId, { amount })}
                   />
                 ))}
@@ -319,6 +300,48 @@ export function PayrollEntryView({ payrollId, batchId, today, showToast, onClose
             </button>
           </footer>
         </>
+      )}
+
+      {editLine && !panel && (
+        <BottomSheet title="項目を編集" onClose={() => setEditLineId(null)} headerAction={<SheetClose onClick={() => setEditLineId(null)} />}>
+          <div className="form">
+            <label className="field">
+              <span className="field-label">項目名</span>
+              <input
+                className="text-input"
+                type="text"
+                autoComplete="off"
+                value={editLine.label}
+                placeholder={editLine.kind === "pay" ? "例 通勤費" : editLine.kind === "deduction" ? "例 所得税" : "例 社員食堂"}
+                onChange={(e) => patchLine(editLine.lineId, { label: e.target.value })}
+              />
+            </label>
+            <div className="field">
+              <span className="field-label">{editLine.kind === "settlement" ? "資産" : "分類"}</span>
+              <button type="button" className="select-btn" onClick={() => setPanel({ lineId: editLine.lineId })}>
+                <span>{targetName(editLine) || <span className="entry-ph">選んでください</span>}</span>
+                <Icon name="chevron-right" size={18} />
+              </button>
+            </div>
+            {editLine.extra && (
+              <button
+                type="button"
+                className="text-btn danger-text"
+                onClick={() => {
+                  setDraft({ ...draft, lines: draft.lines.filter((x) => x.lineId !== editLine.lineId) });
+                  setEditLineId(null);
+                }}
+              >
+                この行を消す
+              </button>
+            )}
+          </div>
+          <div className="sheet-actions save-band">
+            <button type="button" className="primary-btn" onClick={() => setEditLineId(null)}>
+              決める
+            </button>
+          </div>
+        </BottomSheet>
       )}
 
       {addSheet && <ChoiceSheet title="追加する行" options={KIND_OPTIONS} value={null} onSelect={addLine} onClose={() => setAddSheet(false)} />}

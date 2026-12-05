@@ -76,6 +76,19 @@ export function entryMonthOf(p: Pick<Payroll, "months">, today: string): string 
   return ym;
 }
 
+// ---- 行ごとの入る月（v1.7.0。通勤費のように半年ごとに入る行） ----
+
+/** その月（YYYY-MM）に入る行か。months が無ければ毎月 */
+export function isLineMonth(l: { months?: number[] }, ym: string): boolean {
+  if (!l.months || l.months.length === 0) return true;
+  return l.months.includes(Number(ym.slice(5, 7)));
+}
+
+/** 画面に出す入る月：「毎月」「4月・10月」 */
+export function lineMonthsText(months: readonly number[] | undefined): string {
+  return months && months.length > 0 ? months.map((m) => `${m}月`).join("・") : "毎月";
+}
+
 /** 保存前のチェック。エラーの文章（なければ null） */
 export function validatePayroll(p: Pick<Payroll, "name" | "accountId" | "day" | "lines" | "months">): string | null {
   if (p.name.trim() === "") return "名前を入れてください";
@@ -86,6 +99,7 @@ export function validatePayroll(p: Pick<Payroll, "name" | "accountId" | "day" | 
     const what = l.kind === "settlement" ? PAYROLL_KIND_LABELS[l.kind] : `${PAYROLL_KIND_LABELS[l.kind]}の行`;
     if (l.kind === "settlement" ? !l.accountId : !l.categoryId) return `${what}の${l.kind === "settlement" ? "資産" : "分類"}を選んでください`;
     if (!isYen(l.amount) || l.amount < 0 || l.amount > MAX_AMOUNT) return `${what}の金額を0円以上の整数で入れてください`;
+    if (l.months !== undefined && !isValidPayMonths(l.months)) return `${what}の入る月を1つ以上選んでください`;
   }
   return null;
 }
@@ -156,7 +170,7 @@ export interface PayrollEntryDraft {
   saveToTemplate: boolean;
 }
 
-function fromTemplateLine(p: Payroll, l: PayrollLine): PayrollEntryLine {
+function fromTemplateLine(p: Payroll, l: PayrollLine, enabled = true): PayrollEntryLine {
   return {
     lineId: l.lineId,
     kind: l.kind,
@@ -164,14 +178,16 @@ function fromTemplateLine(p: Payroll, l: PayrollLine): PayrollEntryLine {
     accountId: l.kind === "settlement" ? l.accountId : null,
     label: l.label,
     amount: lineInitialAmount(p, l),
-    enabled: true,
+    enabled,
     extra: false,
   };
 }
 
 /** 新しい月の入力：日付は「今月（毎年のひな形は近い支給月）の支給日に休日の移動をした日」、金額は前回の金額（なければひな形の金額） */
 export function newEntryDraft(p: Payroll, today: string): PayrollEntryDraft {
-  return { date: payrollDateOf(p, entryMonthOf(p, today)), lines: p.lines.map((l) => fromTemplateLine(p, l)), saveToTemplate: true };
+  const ym = entryMonthOf(p, today);
+  // 行ごとの入る月：その月に入らない行は、最初からチェックを外す（金額はひな形のまま残る）
+  return { date: payrollDateOf(p, ym), lines: p.lines.map((l) => fromTemplateLine(p, l, isLineMonth(l, ym))), saveToTemplate: true };
 }
 
 /** 明細（収入・支出・振替）が指す行き先を行の形にそろえる */

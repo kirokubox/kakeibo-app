@@ -8,7 +8,7 @@ import { addDays, addMonths } from "./dateUtils.js";
 import { inflowOf, nextPaydayAfter, outflowOf, paydayOnOrBefore, recurringFlows, usableAccountIds, variableSpent } from "./budgetLogic.js";
 import { fixedCategoryIds } from "./categoryLogic.js";
 import type { BudgetSettings, CommittedItem, DateSpan } from "./budgetLogic.js";
-import { openPlannedIncomes, plannedStatuses, sortPlanned } from "./plannedLogic.js";
+import { futureOccurrences, openPlannedIncomes, plannedStatuses, sortPlanned } from "./plannedLogic.js";
 import { reserveBalances, spendByTx } from "./reserveLogic.js";
 import { isPayMonth } from "./payrollLogic.js";
 import { payrollForecast } from "./scheduleLogic.js";
@@ -174,13 +174,15 @@ export function buildOutlook(data: OutlookData, s: BudgetSettings, today: string
   const futureTxs = txs.filter((t) => t.date > today);
   const incomes = openPlannedIncomes(data.plannedIncomes ?? []);
   const debits = upcomingCardDebits({ accounts, transactions: txs, cardStatements: data.cardStatements ?? [] }, today, daysUntil(today, months, s));
-  const planned = sortPlanned(data.plannedExpenses.filter((p) => p.deletedAt === null && p.doneAt === undefined));
-  const statuses = plannedStatuses(planned, reserveBalances(data.reserveMoves.filter((m) => m.deletedAt === null)));
+  const openPlanned = sortPlanned(data.plannedExpenses.filter((p) => p.deletedAt === null && p.doneAt === undefined));
+  const statuses = plannedStatuses(openPlanned, reserveBalances(data.reserveMoves.filter((m) => m.deletedAt === null)));
   const { average, periods } = averageVariable(data, today, s);
   const spentMap = spendByTx(data.reserveMoves);
   const reimbOutstanding = outstandingSummary(outstandingGroups(txs)).total;
 
   const spans = futurePeriods(today, s, months);
+  // 繰り返しのある予定出費は、先の分も見込みとして入れる（取り置きは結ばない。v1.7.0）
+  const planned = sortPlanned([...openPlanned, ...futureOccurrences(openPlanned, today.slice(0, 7), spans[spans.length - 1].end.slice(0, 7))]);
   const currentSpent = variableSpent(txs, spans[0], spentMap, fixedCategoryIds(data.categories));
   const columns: OutlookColumn[] = [];
   let open = totals.usable;

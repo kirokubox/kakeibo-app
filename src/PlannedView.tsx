@@ -5,7 +5,9 @@ import { formatMonthJa, nowIso } from "./dateUtils";
 import { formatYen } from "./money";
 import { Yen } from "./Yen";
 import { shortDate } from "./periodLogic";
-import { doneCandidates, isPlannedDone, visiblePlanned, markPlannedDone, planSetAside, plannedStatuses, reopenPlanned, sortPlanned, validatePlannedDraft } from "./plannedLogic";
+import { doneCandidates, isPlannedDone, visiblePlanned, planSetAside, plannedStatuses, reopenWithNext, repeatText, skipPlanned, sortPlanned, validatePlannedDraft } from "./plannedLogic";
+import { savePlannedPaid } from "./plannedStore";
+import { NumberSheet } from "./NumberSheet";
 import { ReserveMoveSheet } from "./ReserveDetailView";
 import { balanceOf, newMove, reserveBalances, splitReserves } from "./reserveLogic";
 import { newBase, saveRecord, saveStores } from "./storage";
@@ -64,6 +66,7 @@ export function PlannedView({ bundle, today, usable, onChanged, showToast, onPay
   const row = (p: PlannedExpense) => {
     const st = statuses.get(p.id);
     const sub: string[] = [formatMonthJa(p.month)];
+    if (p.repeatMonths) sub.push(repeatText(p));
     if (isPlannedDone(p)) sub.push("支払い");
     else if (p.reserveId && st) sub.push(`取り置き ${formatYen(st.covered)}`);
     return (
@@ -109,8 +112,30 @@ export function PlannedView({ bundle, today, usable, onChanged, showToast, onPay
             setSheet(null);
             onPay(sheet.planned);
           }}
+          onSkip={() => {
+            const before = sheet.planned;
+            const skipped = skipPlanned(before, nowIso());
+            if (!skipped) return;
+            saveRecord("plannedExpenses", skipped)
+              .then(() => {
+                showToast(`見送りました。次は${formatMonthJa(skipped.month)}`, 6000, {
+                  label: "元に戻す",
+                  onClick: () => {
+                    saveRecord("plannedExpenses", before)
+                      .then(() => {
+                        showToast("見送りを取り消しました");
+                        onChanged();
+                      })
+                      .catch((e) => showToast(e instanceof Error ? e.message : "保存できませんでした"));
+                  },
+                });
+                setSheet(null);
+                onChanged();
+              })
+              .catch((e) => showToast(e instanceof Error ? e.message : "保存できませんでした"));
+          }}
           onReopen={() => {
-            saveRecord("plannedExpenses", reopenPlanned(sheet.planned))
+            saveStores({ plannedExpenses: reopenWithNext(sheet.planned, bundle.plannedExpenses, nowIso()) })
               .then(() => {
                 showToast("支払いを取り消しました");
                 setSheet(null);
@@ -157,9 +182,9 @@ export function PlannedView({ bundle, today, usable, onChanged, showToast, onPay
           planned={sheet.planned}
           bundle={bundle}
           onPick={(txId) => {
-            saveRecord("plannedExpenses", markPlannedDone(sheet.planned, txId, nowIso()))
-              .then(() => {
-                showToast("支払いを記録しました");
+            savePlannedPaid(sheet.planned, txId ? (bundle.transactions.find((t) => t.id === txId) ?? null) : null, bundle.reserves)
+              .then((next) => {
+                showToast(next ? `支払いを記録しました。次は${formatMonthJa(next.month)}` : "支払いを記録しました");
                 setSheet(null);
                 onChanged();
               })
@@ -196,6 +221,7 @@ function PlannedMenu({
   onEdit,
   onDone,
   onPay,
+  onSkip,
   onReopen,
   onDelete,
   onClose,
@@ -205,6 +231,7 @@ function PlannedMenu({
   onEdit: () => void;
   onDone: () => void;
   onPay: () => void;
+  onSkip: () => void;
   onReopen: () => void;
   onDelete: () => void;
   onClose: () => void;
@@ -237,6 +264,11 @@ function PlannedMenu({
               <button type="button" className="choice" onClick={onDone}>
                 <span className="choice-label">明細から支払いを記録</span>
               </button>
+              {planned.repeatMonths && (
+                <button type="button" className="choice" onClick={onSkip}>
+                  <span className="choice-label">見送り</span>
+                </button>
+              )}
             </>
           )}
         </li>
@@ -271,9 +303,14 @@ function PlannedEditor({
   const [month, setMonth] = useState(planned?.month ?? today.slice(0, 7));
   const [amount, setAmount] = useState<number | null>(planned?.amount ?? null);
   const [reserveId, setReserveId] = useState(planned?.reserveId ?? "");
+  // 繰り返し（月の単位だけ）：なし／○か月ごと／毎年（＝12か月ごと）
+  const [repeatKind, setRepeatKind] = useState<"none" | "months" | "yearly">(!planned?.repeatMonths ? "none" : planned.repeatMonths === 12 ? "yearly" : "months");
+  const [repeatN, setRepeatN] = useState(planned?.repeatMonths && planned.repeatMonths !== 12 ? planned.repeatMonths : 6);
+  const [nSheet, setNSheet] = useState(false);
+  const repeatMonths = repeatKind === "none" ? undefined : repeatKind === "yearly" ? 12 : repeatN;
   const [busy, setBusy] = useState(false);
   const [touched, setTouched] = useState(false);
-  const error = validatePlannedDraft({ name, month, amount });
+  const error = validatePlannedDraft({ name, month, amount, repeatMonths });
   // 結べる取り置き：閉じていないもの(いま結んでいるものは閉じていても出す)
   const choices = splitReserves(bundle.reserves).open.concat(bundle.reserves.filter((r) => r.deletedAt === null && r.id === planned?.reserveId && r.closedAt));
 
@@ -283,6 +320,8 @@ function PlannedEditor({
     setBusy(true);
     try {
       const next: PlannedExpense = { ...(planned ?? { ...newBase(), name: "", month: "", amount: 0 }), name: name.trim(), month, amount };
+      if (repeatMonths) next.repeatMonths = repeatMonths;
+      else delete next.repeatMonths;
       if (reserveId === NEW_RESERVE) {
         // 取り置きもまとめて作る（v1.4.0）：同じ名前・金額・月の1回きりの取り置きを作って結ぶ。データの形は今までと同じ（別の記録のまま）
         const plan = planSetAside({ ...next, reserveId: undefined }, bundle.reserves, newBase());
@@ -324,6 +363,21 @@ function PlannedEditor({
           <YenInput value={amount} onChange={setAmount} ariaLabel="金額" />
         </div>
         <div className="field">
+          <span className="field-label">繰り返し</span>
+          <div className="segmented" role="group" aria-label="繰り返し">
+            {([["none", "なし"], ["months", "○か月ごと"], ["yearly", "毎年"]] as const).map(([k, label]) => (
+              <button key={k} type="button" className={`seg${repeatKind === k ? " on" : ""}`} aria-pressed={repeatKind === k} onClick={() => setRepeatKind(k)}>
+                {label}
+              </button>
+            ))}
+          </div>
+          {repeatKind === "months" && (
+            <button type="button" className="select-btn" style={{ marginTop: "var(--kb-space-2)" }} onClick={() => setNSheet(true)}>
+              <span>{repeatN}か月ごと</span>
+            </button>
+          )}
+        </div>
+        <div className="field">
           <label className="field-label" htmlFor="planned-reserve">
             取り置き（なくてもよい）
           </label>
@@ -349,6 +403,16 @@ function PlannedEditor({
         )}
         <button type="button" className="text-btn" onClick={onClose}>キャンセル</button>
       </div>
+      {nSheet && (
+        <NumberSheet
+          title="繰り返しの間隔（月）"
+          kind="days"
+          value={repeatN}
+          validate={(n) => (n !== null && Number.isInteger(n) && n >= 1 && n <= 36 ? null : "1〜36か月で入れてください")}
+          onSave={(n) => setRepeatN(n)}
+          onClose={() => setNSheet(false)}
+        />
+      )}
       <div className={`sheet-actions save-band${onDelete ? " split" : ""}`}>
         {onDelete && <button type="button" className="secondary-btn danger-text" onClick={onDelete}>削除</button>}
         <button type="button" className="primary-btn" disabled={busy} onClick={() => void save()}>

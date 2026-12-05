@@ -2,7 +2,7 @@
 import { cardPaymentDateOf, paydayOf } from "./businessDay.js";
 import type { CardSchedule } from "./businessDay.js";
 import { addMonths } from "./dateUtils.js";
-import { lineInitialAmount, payrollDateOf, payrollTotals } from "./payrollLogic.js";
+import { isLineMonth, lineInitialAmount, payrollDateOf, payrollTotals } from "./payrollLogic.js";
 import { nextOccurrence, occurrencesBetween } from "./recurrence.js";
 import type { Occurrence } from "./recurrence.js";
 import type { Payroll, Recurring, Settings } from "./types.js";
@@ -52,6 +52,6 @@ export function cardPaymentsBetween(card: CardSchedule, from: string, to: string
  * 「毎月変わる」行（残業代など）は除く（前回の金額を毎月入る前提にしない）。
  */
 export function payrollForecast(p: Payroll, ym: string): { date: string; takeHome: number } {
-  const totals = payrollTotals(p.lines.filter((l) => !l.variable).map((l) => ({ kind: l.kind, amount: lineInitialAmount(p, l) })));
+  const totals = payrollTotals(p.lines.filter((l) => !l.variable && isLineMonth(l, ym)).map((l) => ({ kind: l.kind, amount: lineInitialAmount(p, l) })));
   return { date: payrollDateOf(p, ym), takeHome: totals.takeHome };
 }
