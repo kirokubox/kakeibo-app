@@ -1,22 +1,36 @@
 // 分類の整理（画面から切り離した純粋なロジック）
 import { byOrder } from "./orderUtils.js";
-import type { Category, CategoryKind, DataSet, Id, TagMode } from "./types.js";
+import type { Category, CategoryKind, CostType, DataSet, Id, Transaction } from "./types.js";
 
 export interface CategoryGroup {
   parent: Category;
   children: Category[]; // order 順。非表示の小分類も含む（論理削除済みは除く）
 }
 
-export const TAG_MODE_LABELS: Record<TagMode, string> = {
-  defaultDaily: "日常が初期値",
-  mustChoose: "満足か反省を選ぶ",
-  none: "タグなし",
+export const COST_TYPE_LABELS: Record<CostType, string> = { fixed: "固定費", variable: "変動費" };
+export const COST_TYPE_DESCRIPTIONS: Record<CostType, string> = {
+  fixed: "家賃・保険など、毎月ほぼ決まった額",
+  variable: "食費・日用品など、使い方で変わる額。予算に数えます",
 };
-export const TAG_MODE_DESCRIPTIONS: Record<TagMode, string> = {
-  defaultDaily: "入力のときに「日常」が入った状態で開きます",
-  mustChoose: "満足か反省を選ばないと保存できません",
-  none: "固定費など、タグを付けません",
-};
+
+/** お金の種類。無い古いデータは、今までのタグの設定から決める（タグなし→固定費、それ以外→変動費） */
+export function costTypeOf(c: Pick<Category, "costType" | "tagMode"> | undefined): CostType {
+  if (!c) return "variable";
+  return c.costType ?? (c.tagMode === "none" ? "fixed" : "variable");
+}
+
+/**
+ * 固定費の分類（支出の小分類）の id の集まり。変動費の数え方はこれで決める：支出で、控除でなく、この集まりに入らない分類のもの
+ * （分類が無い・分類が見つからない支出は、見えなくならないよう変動費に数える）
+ */
+export function fixedCategoryIds(categories: readonly Category[]): Set<Id> {
+  return new Set(categories.filter((c) => c.kind === "expense" && costTypeOf(c) === "fixed").map((c) => c.id));
+}
+
+/** 給料明細の控除から作られた支出か（固定費・変動費のどちらにも入れず「控除」として数える） */
+export function isPayrollDeduction(t: Pick<Transaction, "type" | "payrollId">): boolean {
+  return t.type === "expense" && !!t.payrollId;
+}
 
 /** 大分類ごとに小分類をまとめる（論理削除済みは除く。非表示は残す） */
 export function buildGroups(categories: readonly Category[], kind: CategoryKind): CategoryGroup[] {
@@ -79,7 +93,12 @@ export function checkCategoryDelete(category: Category, categories: readonly Cat
   return { ok: true };
 }
 
-/** 新しい小分類のタグの初期値：支出は「日常が初期値」、収入は none */
-export function defaultTagModeForNew(kind: CategoryKind): TagMode {
-  return kind === "expense" ? "defaultDaily" : "none";
+/** 新しい小分類のお金の種類の初期値：支出は変動費 */
+export function defaultCostTypeForNew(): CostType {
+  return "variable";
+}
+
+/** 目安の金額として使える値か（空欄＝目安なしは呼び出し側で扱う） */
+export function isValidTarget(n: number): boolean {
+  return Number.isInteger(n) && n > 0 && n <= 99_999_999;
 }

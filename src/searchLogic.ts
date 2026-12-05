@@ -105,7 +105,7 @@ export function searchTransactions(index: readonly SearchEntry[], f: SearchFilte
     const amount = Math.abs(tx.amount);
     if (f.amountMin !== null && amount < f.amountMin) continue;
     if (f.amountMax !== null && amount > f.amountMax) continue;
-    if (tags && !tags.has(tx.tag ?? "none")) continue;
+    if (tags && !tags.has(tx.tag === "satisfied" || tx.tag === "regret" ? tx.tag : "none")) continue; // 付けない＝タグなし・保存値 daily（古い「日常」）
     let all = true;
     for (const w of terms) {
       if (!hay.includes(w)) {
@@ -136,7 +136,7 @@ export interface FilterChip {
 }
 
 const TYPE_LABELS: Record<TxType, string> = { income: "収入", expense: "支出", transfer: "振替", adjustment: "残高修正" };
-const TAG_NAMES: Record<TagChoice, string> = { daily: "日常", satisfied: "満足", regret: "反省", none: "タグなし" };
+const TAG_NAMES: Record<TagChoice, string> = { daily: "付けない", satisfied: "満足", regret: "見直し", none: "付けない" };
 export { TYPE_LABELS as SEARCH_TYPE_LABELS, TAG_NAMES as SEARCH_TAG_LABELS };
 
 function yenText(n: number): string {

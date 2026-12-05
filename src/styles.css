@@ -883,3 +883,25 @@ button.home-card:active { background: var(--kb-surface-2); }
 .cal-type { display: block; font-size: 0.625rem; line-height: 1.25; color: var(--kb-text-2); white-space: nowrap; overflow: hidden; text-align: center; }
 .cal-type.off { color: var(--kb-accent-strong); font-weight: 600; }
 .cal-dot { margin-left: 1px; color: var(--kb-accent); font-size: 0.5rem; }
+
+/* v1.6.0 分類の目安（ホーム）・収入の行き先（集計） */
+.target-list { display: grid; gap: var(--kb-space-3); margin: 0; padding: 0; list-style: none; }
+.target-line { display: flex; justify-content: space-between; gap: var(--kb-space-3); font-size: var(--kb-fs-m); }
+.target-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.target-amount { flex: none; color: var(--kb-text-2); font-size: var(--kb-fs-s); font-variant-numeric: tabular-nums; }
+.target-track { display: block; height: 6px; margin-top: var(--kb-space-1); border-radius: var(--kb-radius-pill); background: var(--kb-surface-2); overflow: hidden; }
+.target-fill { display: block; height: 100%; border-radius: var(--kb-radius-pill); background: var(--kb-accent); }
+.target-list .over .target-fill { background: var(--kb-danger); }
+.target-list .over .target-amount { color: var(--kb-danger); }
+.target-more { align-self: flex-end; min-height: var(--kb-tap); padding: 0 var(--kb-space-2); border: 0; background: transparent; color: var(--kb-accent-strong); font-size: var(--kb-fs-s); }
+.dest-bar { position: relative; display: flex; height: 18px; border-radius: var(--kb-radius-s); background: var(--kb-surface-2); overflow: hidden; margin: var(--kb-space-2) 0; }
+.dest-seg { display: block; height: 100%; min-width: 2px; }
+.dest-line { position: absolute; top: 0; bottom: 0; width: 2px; margin-left: -1px; background: var(--kb-text); }
+.dest-deduction { background: #7d6b91; }
+.dest-fixed { background: #9aa5ab; }
+.dest-variable { background: #c2570c; }
+.dest-other { background: #e0a070; }
+.dest-savings { background: var(--kb-accent); }
+.dest-remaining { background: #cfd8dc; }
+.list-name .legend-dot { margin-right: var(--kb-space-2); }
+.dest-list .list-row { min-height: 0; padding-top: var(--kb-space-2); padding-bottom: var(--kb-space-2); }

@@ -1,10 +1,11 @@
 import { useEffect, useState } from "react";
 import { BottomSheet, ChoiceSheet, ConfirmSheet } from "./BottomSheet";
 import {
-  TAG_MODE_DESCRIPTIONS,
-  TAG_MODE_LABELS,
+  COST_TYPE_DESCRIPTIONS,
+  COST_TYPE_LABELS,
   checkCategoryDelete,
-  defaultTagModeForNew,
+  costTypeOf,
+  defaultCostTypeForNew,
   isDuplicateCategoryName,
   moveToParent,
   nextCategoryOrder,
@@ -13,9 +14,10 @@ import type { DeleteCheck } from "./categoryLogic";
 import { Icon } from "./Icon";
 import { KebabMenu } from "./KebabMenu";
 import { getAllData, newBase, saveRecord, softDelete } from "./storage";
-import type { Category, CategoryKind, Id, TagMode } from "./types";
+import { YenInput } from "./YenInput";
+import type { Category, CategoryKind, CostType, Id } from "./types";
 
-const TAG_MODES: TagMode[] = ["defaultDaily", "mustChoose", "none"];
+const COST_TYPES: CostType[] = ["fixed", "variable"];
 
 interface DeleteProps {
   category: Category;
@@ -119,7 +121,8 @@ export function CategoryEditor({ leaf, kind, parentId, categories, onBack, onDon
   const isNew = leaf === null;
   const [name, setName] = useState(leaf?.name ?? "");
   const [parent, setParent] = useState<Id>(leaf?.parentId ?? parentId);
-  const [tagMode, setTagMode] = useState<TagMode>(leaf?.tagMode ?? defaultTagModeForNew(kind));
+  const [costType, setCostType] = useState<CostType>(leaf ? costTypeOf(leaf) : defaultCostTypeForNew());
+  const [target, setTarget] = useState<number | null>(leaf?.monthlyTarget ?? null);
   const [hidden, setHidden] = useState(leaf?.hidden ?? false);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -127,6 +130,12 @@ export function CategoryEditor({ leaf, kind, parentId, categories, onBack, onDon
 
   const parents = categories.filter((c) => c.deletedAt === null && c.kind === kind && c.parentId === null && (!c.hidden || c.id === parent));
   const parentName = categories.find((c) => c.id === parent)?.name ?? "";
+
+  /** 種類と目安（支出の小分類だけ）。tagMode は古いバックアップとの互換で、種類に合わせて残す（固定費＝none、変動費＝defaultDaily） */
+  const costFields = (): Pick<Category, "tagMode" | "costType" | "monthlyTarget"> => {
+    if (kind !== "expense") return { tagMode: "none", costType: undefined, monthlyTarget: undefined };
+    return { tagMode: costType === "fixed" ? "none" : "defaultDaily", costType, monthlyTarget: target !== null && target > 0 ? target : undefined };
+  };
 
   const handleSave = async () => {
     const trimmed = name.trim();
@@ -139,7 +148,7 @@ export function CategoryEditor({ leaf, kind, parentId, categories, onBack, onDon
       if (leaf) {
         const moved = moveToParent(categories, leaf.id, parent);
         if (!moved) throw new Error("大分類を移せませんでした");
-        record = { ...moved, name: trimmed, hidden, tagMode: kind === "expense" ? tagMode : "none" };
+        record = { ...moved, name: trimmed, hidden, ...costFields() };
       } else {
         record = {
           ...newBase(),
@@ -147,10 +156,13 @@ export function CategoryEditor({ leaf, kind, parentId, categories, onBack, onDon
           parentId: parent,
           name: trimmed,
           order: nextCategoryOrder(categories, kind, parent),
-          tagMode: kind === "expense" ? tagMode : "none",
           hidden: false,
+          ...costFields(),
         };
       }
+      // 空の項目は持たない（古い版・バックアップの形のまま）
+      if (record.costType === undefined) delete record.costType;
+      if (record.monthlyTarget === undefined) delete record.monthlyTarget;
       await saveRecord("categories", record);
       onDone("保存しました");
     } catch (e) {
@@ -192,22 +204,31 @@ export function CategoryEditor({ leaf, kind, parentId, categories, onBack, onDon
           </div>
 
           {kind === "expense" && (
-            <div className="field">
-              <span className="field-label" id="cat-tag-label">
-                タグ
-              </span>
-              <div className="radio-list" role="radiogroup" aria-labelledby="cat-tag-label">
-                {TAG_MODES.map((m) => (
-                  <button key={m} type="button" role="radio" aria-checked={m === tagMode} className={`radio${m === tagMode ? " on" : ""}`} onClick={() => setTagMode(m)}>
-                    <span className="choice-text">
-                      <span className="choice-label">{TAG_MODE_LABELS[m]}</span>
-                      <span className="choice-desc">{TAG_MODE_DESCRIPTIONS[m]}</span>
-                    </span>
-                    {m === tagMode && <Icon name="check" size={20} />}
-                  </button>
-                ))}
+            <>
+              <div className="field">
+                <span className="field-label" id="cat-cost-label">
+                  お金の種類
+                </span>
+                <div className="radio-list" role="radiogroup" aria-labelledby="cat-cost-label">
+                  {COST_TYPES.map((m) => (
+                    <button key={m} type="button" role="radio" aria-checked={m === costType} className={`radio${m === costType ? " on" : ""}`} onClick={() => setCostType(m)}>
+                      <span className="choice-text">
+                        <span className="choice-label">{COST_TYPE_LABELS[m]}</span>
+                        <span className="choice-desc">{COST_TYPE_DESCRIPTIONS[m]}</span>
+                      </span>
+                      {m === costType && <Icon name="check" size={20} />}
+                    </button>
+                  ))}
+                </div>
               </div>
-            </div>
+              <div className="field">
+                <label className="field-label" htmlFor="cat-target">
+                  月の目安
+                </label>
+                <YenInput id="cat-target" value={target} onChange={setTarget} ariaLabel="月の目安" />
+                <p className="field-hint">入れると、ホームに使った額と並べて出ます</p>
+              </div>
+            </>
           )}
 
           {!isNew && (

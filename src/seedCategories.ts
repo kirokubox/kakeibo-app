@@ -5,10 +5,9 @@ import type { Category, CategoryKind, TagMode } from "./types.js";
 // 一般的な家計簿アプリでよく見る分け方にしてある。本人に合わせた分類・タグの設定は、アプリには入れず、
 // 「本人用の初期データ」（tools/convert-mmbak/make_profile.py で作るJSON）を「バックアップから追加」で読み込んで入れる。
 // 一覧の正本：172_家計簿_実装指示_改善1 §2-1
-//   タグの設定は「日常が初期値（defaultDaily）」と「タグなし（none）」だけ。
-//   「満足か反省を必ず選ぶ（mustChoose）」は一般向けには使わない（初めての人が保存できず戸惑うため）。
-// 大分類（親）は選んで記録するものではないので tagMode は none にしてある（タグは小分類で決まる）。
-// 収入の分類は収入・振替にタグを付けない決まりなので、すべて none。
+//   v1.6.0〜：お金の種類（固定費／変動費）は costType で持つ。下の D＝変動費、N＝固定費（tagMode は古いバックアップとの互換で残している）。
+// 大分類（親）は選んで記録するものではないので tagMode は none にしてある。
+// 収入の分類は種類を持たないので、すべて none。
 // 次の2つは計算が名前とIDに頼っているので、変えない：
 //   収入の大分類「給与」（seed:income:給与。給料の判定）／収入「一時収入＞立替返金」（seed:income:一時収入/立替返金。立替の返金の判定）
 
@@ -30,7 +29,7 @@ const EXPENSE: readonly Group[] = [
   { kind: "expense", name: "衣服・美容", children: [["服・靴", D], ["美容", D]] },
   { kind: "expense", name: "趣味・娯楽", children: [["趣味", D], ["本", D], ["旅行", D], ["その他", D]] },
   { kind: "expense", name: "交際費", children: [["交際費", D], ["プレゼント", D]] },
-  { kind: "expense", name: "健康・医療", children: [["病院・薬", N]] },
+  { kind: "expense", name: "健康・医療", children: [["病院・薬", D]] },
   { kind: "expense", name: "住まい", children: [["家賃", N], ["家具・家電", D]] },
   { kind: "expense", name: "水道光熱費", children: [["電気・ガス・水道", N]] },
   { kind: "expense", name: "通信費", children: [["携帯・ネット", N]] },
@@ -89,6 +88,8 @@ export function buildSeedCategories(now: string = SEED_TIMESTAMP): Category[] {
         name,
         order: index,
         tagMode,
+        // お金の種類（v1.6.0）：今までのタグなし＝固定費、それ以外＝変動費。収入には付けない
+        ...(group.kind === "expense" ? { costType: tagMode === "none" ? ("fixed" as const) : ("variable" as const) } : {}),
         hidden: false,
       });
     });

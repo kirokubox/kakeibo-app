@@ -41,6 +41,9 @@ const cats: Category[] = [
 ];
 const OCT = { start: "2026-10-01", end: "2026-10-31" };
 
+/** 固定費の分類の id（テスト用） */
+const FIXED: ReadonlySet<string> = new Set(["cFix"]);
+
 test("分類の前月・前年同月差は金額差、貯蓄率は収入ゼロなら空欄", () => {
   assert.equal(categoryDifference(2500, 3000), -500);
   assert.equal(categoryDifference(2500, 0), 2500);
@@ -166,19 +169,20 @@ test("タグ別：日常・満足・反省・なし（立替を除く）と直�
     tx("a", { tag: "daily", amount: 1000 }),
     tx("b", { tag: "satisfied", amount: 2000 }),
     tx("c", { tag: "regret", amount: 500 }),
-    tx("d", { amount: 4000, reimbursement: { counterparty: "テスト", amount: 1000 } }), // タグなし 3,000
+    tx("d", { amount: 4000, categoryId: "cFix", reimbursement: { counterparty: "テスト", amount: 1000 } }), // 固定費の分類 3,000
+    tx("g", { amount: 2000, payrollId: "pr1", tag: "daily" }), // 給料明細の控除
     tx("e", { type: "income", amount: 99999 }),
     tx("f", { tag: "daily", amount: 300, date: "2026-09-10" }),
   ];
-  const b = tagBreakdown(list, OCT);
-  assert.equal(b.total, 6500);
+  const b = tagBreakdown(list, OCT, FIXED);
+  assert.equal(b.total, 8500);
   assert.deepEqual(
     b.rows.map((r) => [r.tag, r.amount]),
-    [["daily", 1000], ["satisfied", 2000], ["regret", 500], ["none", 3000]],
+    [["daily", 1000], ["satisfied", 2000], ["regret", 500], ["fixed", 3000], ["deduction", 2000]],
   );
-  const t = tagTrend(list, "2026-10");
+  const t = tagTrend(list, "2026-10", FIXED);
   assert.equal(t.length, 12);
-  assert.deepEqual(t[11].values, { daily: 1000, satisfied: 2000, regret: 500, none: 3000 });
+  assert.deepEqual(t[11].values, { daily: 1000, satisfied: 2000, regret: 500, fixed: 3000, deduction: 2000 });
   assert.equal(t[10].values.daily, 300);
 });
 
@@ -190,7 +194,7 @@ test("タグの詳細：件数・親分類別・明細を金額の大きい順�
     tx("d", { categoryId: "c1", tag: "regret", amount: 9999 }),
     tx("e", { categoryId: "c1", tag: "satisfied", amount: 5000, date: "2026-09-30" }),
   ];
-  const detail = tagDetail(list, cats, "satisfied", OCT);
+  const detail = tagDetail(list, cats, "satisfied", OCT, FIXED);
   assert.equal(detail.count, 3);
   assert.equal(detail.total, 4500);
   assert.deepEqual(detail.categories, [
@@ -220,10 +224,10 @@ test("予算と実績：直近12週。予算のない週は実績だけ。使っ
   const list = [
     tx("a", { tag: "daily", amount: 1000, date: "2026-10-26" }),
     tx("b", { tag: "regret", amount: 800, date: "2026-10-27" }),
-    tx("c", { amount: 50000, date: "2026-10-27" }), // タグなし（固定費など）は数えない
+    tx("c", { amount: 50000, date: "2026-10-27", categoryId: "cFix" }), // 固定費の分類は数えない
     tx("d", { tag: "satisfied", amount: 700, date: "2026-10-19" }),
   ];
-  const bars = weekBudgetBars([snap("s1", "week", "2026-10-26", "2026-11-01", 20000)], list, "2026-10-28", new Map([["b", 300]]));
+  const bars = weekBudgetBars([snap("s1", "week", "2026-10-26", "2026-11-01", 20000)], list, "2026-10-28", new Map([["b", 300]]), FIXED);
   assert.equal(bars.length, 12);
   assert.deepEqual([bars[11].budget, bars[11].spent], [20000, 1500]);
   assert.deepEqual([bars[10].budget, bars[10].spent], [null, 700]);
@@ -233,12 +237,12 @@ test("予算と実績：直近12週。予算のない週は実績だけ。使っ
 test("予算と実績：月は予算の記録の区切り。記録がなければ暦月で実績だけ", () => {
   const list = [tx("a", { tag: "daily", amount: 1000, date: "2026-10-26" }), tx("b", { tag: "daily", amount: 400, date: "2026-10-10" })];
   const snaps = [snap("m1", "month", "2026-09-25", "2026-10-24", 50000), snap("m2", "month", "2026-10-25", "2026-11-24", 60000)];
-  const bars = monthBudgetBars(snaps, list, "2026-10-26", new Map());
+  const bars = monthBudgetBars(snaps, list, "2026-10-26", new Map(), FIXED);
   assert.deepEqual(
     bars.map((b) => [b.budget, b.spent]),
     [[50000, 400], [60000, 1000]],
   );
-  const none = monthBudgetBars([], list, "2026-10-26", new Map());
+  const none = monthBudgetBars([], list, "2026-10-26", new Map(), FIXED);
   assert.equal(none.length, 12);
   assert.deepEqual([none[11].budget, none[11].spent], [null, 1400]);
 });
@@ -294,13 +298,13 @@ test("速さ：架空の2万件で、集計が十分に速い", () => {
   const accounts = [account("a1")];
   const t0 = performance.now();
   categoryBreakdown(list, cats, "expense", { start: "2026-01-01", end: "2026-12-31" });
-  tagBreakdown(list, OCT);
-  tagTrend(list, "2026-10");
+  tagBreakdown(list, OCT, FIXED);
+  tagTrend(list, "2026-10", FIXED);
   incomeExpenseTrend(list, "2026-10");
   categoryTrend(list, cats, "p1", "expense", "2026-10");
   assetTrend(accounts, list, "2026-10");
-  weekBudgetBars([], list, "2026-10-26", new Map());
-  monthBudgetBars([], list, "2026-10-26", new Map());
+  weekBudgetBars([], list, "2026-10-26", new Map(), FIXED);
+  monthBudgetBars([], list, "2026-10-26", new Map(), FIXED);
   const ms = performance.now() - t0;
   assert.ok(ms < 1000, `集計 ${ms}ms`);
 });

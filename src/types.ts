@@ -54,17 +54,25 @@ export interface Account extends Base {
 }
 
 export type CategoryKind = "income" | "expense";
+/** 旧：タグの設定。v1.6.0からは使わない（お金の種類 costType に置き換え）。古いバックアップを読めるよう項目だけ残す */
 export type TagMode = "defaultDaily" | "mustChoose" | "none";
+/** お金の種類（支出の小分類）：固定費／変動費 */
+export type CostType = "fixed" | "variable";
 export interface Category extends Base {
   kind: CategoryKind;
   parentId: Id | null; // 大分類は null、小分類は大分類の id
   name: string;
   order: number;
   tagMode: TagMode;
+  /** お金の種類（支出の小分類）。無い古いデータは tagMode から決める（none→固定費、それ以外→変動費。v1.6.0） */
+  costType?: CostType;
+  /** 月（区切り）の目安の金額。無い＝目安なし（v1.6.0） */
+  monthlyTarget?: number;
   hidden: boolean;
 }
 
 export type TxType = "income" | "expense" | "transfer" | "adjustment";
+/** 気持ちのタグの保存値。表示は daily＝付けない（—）、satisfied＝満足、regret＝見直し（v1.6.0。保存値は古いバックアップのまま残す） */
 export type Tag = "daily" | "satisfied" | "regret";
 export type TxSource = "manual" | "recurring" | "import";
 export interface Transaction extends Base {

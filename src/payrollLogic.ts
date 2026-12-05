@@ -233,10 +233,6 @@ export function validateEntryDraft(d: PayrollEntryDraft): string | null {
   return null;
 }
 
-function tagOf(category: Category | undefined): Tag | undefined {
-  return category?.tagMode === "defaultDaily" ? "daily" : undefined;
-}
-
 /** 行 → 明細。existing があれば上書き（作成日時・idなどは残す） */
 function lineToTransaction(p: Payroll, d: PayrollEntryDraft, l: PayrollEntryLine, batchId: Id, categories: readonly Category[], base: Base, existing?: Transaction): Transaction {
   const t: Transaction = {
@@ -258,9 +254,7 @@ function lineToTransaction(p: Payroll, d: PayrollEntryDraft, l: PayrollEntryLine
   } else {
     delete t.toAccountId;
     t.categoryId = l.categoryId ?? undefined;
-    const tag = l.kind === "deduction" ? tagOf(categories.find((c) => c.id === l.categoryId)) : undefined;
-    if (tag) t.tag = tag;
-    else delete t.tag;
+    delete t.tag; // 控除は分類・タグで固定費・変動費に分けない（給料明細の控除として数える。v1.6.0）
   }
   return t;
 }

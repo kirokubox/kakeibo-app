@@ -2,11 +2,12 @@
 // ゆとり = 週の予算の余りが自動で貯まる取り置き。予算の外のお金なので、ゆとりから払った支出は週・月の「使った額」に入らない。
 // 週明けに前の週の明細を後から入れることがよくあるため、ゆとりへ移した額は、開くたびに今の明細に合わせ直す。
 import { isManualBudget, variableSpent, weekBudgetAmount } from "./budgetLogic.js";
+import { fixedCategoryIds } from "./categoryLogic.js";
 import type { BudgetSettings, DateSpan } from "./budgetLogic.js";
 import { addDays } from "./dateUtils.js";
 import { weekStartOf } from "./periodLogic.js";
 import { reserveBalances, reserveSpentIn, spendByTx, YUTORI_ID } from "./reserveLogic.js";
-import type { Base, BudgetSnapshot, Reserve, ReserveMove, Transaction } from "./types.js";
+import type { Base, BudgetSnapshot, Category, Reserve, ReserveMove, Transaction } from "./types.js";
 
 export { YUTORI_ID };
 export const YUTORI_NAME = "ゆとり";
@@ -39,6 +40,7 @@ export interface YutoriContext {
   reserves: readonly Reserve[];
   reserveMoves: readonly ReserveMove[];
   transactions: readonly Transaction[];
+  categories: readonly Category[];
   snapshots: readonly BudgetSnapshot[];
   settings: BudgetSettings;
   today: string;
@@ -91,11 +93,12 @@ export function planYutori(ctx: YutoriContext): YutoriPlan {
 
   const txs = ctx.transactions.filter((t) => t.deletedAt === null);
   const spent = spendByTx(ctx.reserveMoves);
+  const fixed = fixedCategoryIds(ctx.categories);
   const existing = new Map(ctx.reserveMoves.map((m) => [m.id, m]));
   for (const span of yutoriWeeks(ctx, setting.since)) {
     const budget = weekBudgetAmount(ctx.settings, ctx.snapshots, span);
     if (budget === null) continue;
-    const surplus = budget - variableSpent(txs, span, spent);
+    const surplus = budget - variableSpent(txs, span, spent, fixed);
     let want: { kind: "assign" | "release"; amount: number } | null = null;
     if (surplus > 0) want = { kind: "assign", amount: surplus };
     else if (surplus < 0 && setting.subtractOverspend) want = { kind: "release", amount: -surplus };

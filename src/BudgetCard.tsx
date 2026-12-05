@@ -2,7 +2,7 @@ import { useState } from "react";
 import { InfoNote } from "./InfoNote";
 import type { ReactNode } from "react";
 import { ConfirmSheet } from "./BottomSheet";
-import type { BudgetFigure } from "./budgetLogic";
+import type { BudgetFigure, CategoryTargetRow } from "./budgetLogic";
 import { KebabMenu } from "./KebabMenu";
 import { formatYen } from "./money";
 import { Phrase } from "./Phrase";
@@ -264,6 +264,42 @@ export function MonthCard({ month, hasData, onRecalc, onOpenPayroll, limitText, 
           {month.topCategories && <TopCategories label="今月多かったもの" categories={month.topCategories} />}
           {month.capped ? <span className="home-limit">{CAPPED_NOTE}</span> : limitText && <span className="home-limit">{limitText}</span>}
         </>
+      )}
+    </section>
+  );
+}
+
+const TARGET_ROWS_SHOWN = 4;
+
+/** 分類の目安のカード（v1.6.0）：目安を入れた分類だけ、1行ずつ「名前　使った額／目安」と細いバー。4行を超えたら「すべて ›」でたたむ。無ければ何も出さない */
+export function TargetCard({ targets, start, end }: { targets: CategoryTargetRow[]; start: string; end: string }) {
+  const [all, setAll] = useState(false);
+  if (targets.length === 0) return null;
+  const shown = all ? targets : targets.slice(0, TARGET_ROWS_SHOWN);
+  return (
+    <section className="card home-card" aria-label="分類の目安">
+      <div className="home-card-head">
+        <span className="home-label">分類の目安（{periodLabel(start, end)}）</span>
+      </div>
+      <ul className="target-list">
+        {shown.map((t) => (
+          <li key={t.id} className={t.spent > t.target ? "over" : ""}>
+            <span className="target-line">
+              <span className="target-name">{t.name}</span>
+              <span className="target-amount">
+                {formatYen(t.spent)}／{formatYen(t.target)}
+              </span>
+            </span>
+            <span className="target-track" role="img" aria-label={`${t.name}：目安の${Math.round((t.spent / t.target) * 100)}%`}>
+              <span className="target-fill" style={{ width: `${Math.min(100, (t.spent / t.target) * 100)}%` }} />
+            </span>
+          </li>
+        ))}
+      </ul>
+      {targets.length > TARGET_ROWS_SHOWN && (
+        <button type="button" className="link-btn target-more" aria-expanded={all} onClick={() => setAll((v) => !v)}>
+          {all ? "たたむ" : "すべて ›"}
+        </button>
       )}
     </section>
   );

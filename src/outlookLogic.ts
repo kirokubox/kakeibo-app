@@ -6,6 +6,7 @@ import { computeBalancesUntil, summarizeAccounts } from "./accountLogic.js";
 import { upcomingCardDebits } from "./cardDebitLogic.js";
 import { addDays, addMonths } from "./dateUtils.js";
 import { inflowOf, nextPaydayAfter, outflowOf, paydayOnOrBefore, recurringFlows, usableAccountIds, variableSpent } from "./budgetLogic.js";
+import { fixedCategoryIds } from "./categoryLogic.js";
 import type { BudgetSettings, CommittedItem, DateSpan } from "./budgetLogic.js";
 import { openPlannedIncomes, plannedStatuses, sortPlanned } from "./plannedLogic.js";
 import { reserveBalances, spendByTx } from "./reserveLogic.js";
@@ -99,15 +100,16 @@ export function pastPeriods(today: string, s: BudgetSettings, count: number): Da
 }
 
 /** 直近の終わった3区切りの変動費の平均（3つなければある分で）。データが区切りの始まりより前から無い区切りは数えない */
-export function averageVariable(data: Pick<OutlookData, "transactions" | "reserveMoves">, today: string, s: BudgetSettings): { average: number | null; periods: number } {
+export function averageVariable(data: Pick<OutlookData, "transactions" | "reserveMoves" | "categories">, today: string, s: BudgetSettings): { average: number | null; periods: number } {
   const txs = data.transactions.filter((t) => t.deletedAt === null);
   if (txs.length === 0) return { average: null, periods: 0 };
   const first = txs.reduce((min, t) => (t.date < min ? t.date : min), txs[0].date);
   const spent = spendByTx(data.reserveMoves);
+  const fixed = fixedCategoryIds(data.categories);
   const values: number[] = [];
   for (const p of pastPeriods(today, s, 3)) {
     if (first > p.start) break;
-    values.push(variableSpent(txs, p, spent));
+    values.push(variableSpent(txs, p, spent, fixed));
   }
   if (values.length === 0) return { average: null, periods: 0 };
   return { average: Math.round(values.reduce((a, b) => a + b, 0) / values.length), periods: values.length };
@@ -179,7 +181,7 @@ export function buildOutlook(data: OutlookData, s: BudgetSettings, today: string
   const reimbOutstanding = outstandingSummary(outstandingGroups(txs)).total;
 
   const spans = futurePeriods(today, s, months);
-  const currentSpent = variableSpent(txs, spans[0], spentMap);
+  const currentSpent = variableSpent(txs, spans[0], spentMap, fixedCategoryIds(data.categories));
   const columns: OutlookColumn[] = [];
   let open = totals.usable;
   spans.forEach((span, i) => {

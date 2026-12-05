@@ -8,6 +8,8 @@ import { DayGroup } from "./DayGroup";
 import { Icon } from "./Icon";
 import { formatYen } from "./money";
 import { countedExpense, countedIncome, groupByDay, monthTitle, summarize, weekTitle } from "./periodLogic";
+import { fixedCategoryIds } from "./categoryLogic";
+import { incomeDestination } from "./destinationLogic";
 import { computeAllocation } from "./reimburseLogic";
 import { spendByTx } from "./reserveLogic";
 import { SubscriptionView } from "./SubscriptionView";
@@ -44,7 +46,7 @@ import {
 import type { CategoryBreakdown, CategoryRow, SummaryPeriod, SummaryPeriodKind, TagKey } from "./summaryLogic";
 import { useToast } from "./Toast";
 import { TxRow } from "./TxRow";
-import type { CategoryKind, Id, Settings, Tag, Transaction, WeekStart } from "./types";
+import type { CategoryKind, Id, Settings, Transaction, WeekStart } from "./types";
 
 interface Props {
   tabBar: ReactNode;
@@ -61,7 +63,7 @@ interface Props {
 }
 
 const KIND_LABELS: Record<SummaryPeriodKind, string> = { week: "週", month: "月", year: "年", custom: "任意" };
-const TAG_COLORS: Record<TagKey, string> = { daily: "#2f8f6b", satisfied: "#5a5fb0", regret: "#c2570c", none: "#9aa5ab" };
+const TAG_COLORS: Record<TagKey, string> = { daily: "#2f8f6b", satisfied: "#5a5fb0", regret: "#c2570c", fixed: "#9aa5ab", deduction: "#7d6b91" };
 const INCOME = "var(--kb-income)";
 const EXPENSE = "var(--kb-expense)";
 
@@ -85,13 +87,12 @@ export function SummaryView({ tabBar, today, weekStart, settings, version, onOpe
   const [period, setPeriod] = useState<SummaryPeriod>(() => periodAround("month", today, undefined, weekStart));
   const [kind, setKind] = useState<CategoryKind>("expense");
   const [path, setPath] = useState<DrillStep[]>([]);
-  const [selectedTag, setSelectedTag] = useState<Tag | null>(null);
+  const [selectedTag, setSelectedTag] = useState<TagKey | null>(null);
   const [focusTags, setFocusTags] = useState(false);
   const [selectedTagMonth, setSelectedTagMonth] = useState<number | null>(null);
   const [selectedIncomeMonth, setSelectedIncomeMonth] = useState<number | null>(null);
   const [selectedPayday, setSelectedPayday] = useState<number | null>(null);
   const [showSections, setShowSections] = useState(false);
-  const [showUntagged, setShowUntagged] = useState(false);
   const [assetSel, setAssetSel] = useState<Id[]>([]);
   const [adjusting, setAdjusting] = useState<Transaction | null>(null);
   const [toast, showToast] = useToast();
@@ -102,6 +103,8 @@ export function SummaryView({ tabBar, today, weekStart, settings, version, onOpe
   const categories = data?.categories;
   const applied = useMemo(() => (txs ? computeAllocation(txs).applied : undefined), [txs]);
   const spend = useMemo(() => spendByTx((data?.reserveMoves ?? []).filter((m) => m.deletedAt === null)), [data]);
+  const fixed = useMemo(() => fixedCategoryIds(categories ?? []), [categories]);
+  const destination = useMemo(() => (data && txs ? incomeDestination({ transactions: txs, categories: data.categories, accounts: data.accounts, reserveMoves: data.reserveMoves }, range, applied) : null), [data, txs, range.start, range.end, applied]); // eslint-disable-line react-hooks/exhaustive-deps
   const accountNames = useMemo(() => new Map((data?.accounts ?? []).map((a) => [a.id, a.name])), [data]);
 
   const totals = useMemo(() => (txs ? summarize(txs, range, applied) : null), [txs, range.start, range.end, applied]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -117,10 +120,10 @@ export function SummaryView({ tabBar, today, weekStart, settings, version, onOpe
   }, [txs, categories, kind, period, weekStart, applied, today]);
   // 比べている範囲の一言（今の期間を見ているときだけ。分類の一覧の見出しの下と、分類を押した先に1回だけ）
   const comparisonNote = comparisons?.sameDay && (period.kind === "month" || period.kind === "year") ? comparisonRangeLabel(period.kind, comparisons.range) : null;
-  const tags = useMemo(() => (txs ? tagBreakdown(txs, range) : null), [txs, range.start, range.end]); // eslint-disable-line react-hooks/exhaustive-deps
-  const tagMonths = useMemo(() => (txs ? tagTrend(txs, endMonth) : []), [txs, endMonth]);
-  const weekBars = useMemo(() => (txs && data ? weekBudgetBars(data.budgetSnapshots, txs, today, spend, 12, weekStart) : []), [txs, data, today, spend, weekStart]);
-  const monthBars = useMemo(() => (txs && data ? monthBudgetBars(data.budgetSnapshots, txs, today, spend) : []), [txs, data, today, spend]);
+  const tags = useMemo(() => (txs ? tagBreakdown(txs, range, fixed) : null), [txs, fixed, range.start, range.end]); // eslint-disable-line react-hooks/exhaustive-deps
+  const tagMonths = useMemo(() => (txs ? tagTrend(txs, endMonth, fixed) : []), [txs, endMonth, fixed]);
+  const weekBars = useMemo(() => (txs && data ? weekBudgetBars(data.budgetSnapshots, txs, today, spend, fixed, 12, weekStart) : []), [txs, data, today, spend, weekStart, fixed]);
+  const monthBars = useMemo(() => (txs && data ? monthBudgetBars(data.budgetSnapshots, txs, today, spend, fixed) : []), [txs, data, today, spend, fixed]);
   const incomeExpense = useMemo(() => (txs ? incomeExpenseTrend(txs, endMonth, 12, applied) : []), [txs, endMonth, applied]);
   const paydayBars = useMemo(() => data ? paydayUsableTrend(data, settings, today) : [], [data, settings, today]);
   const assets = useMemo(() => (txs && data ? assetTrend(data.accounts, txs, endMonth) : null), [txs, data, endMonth]);
@@ -202,9 +205,9 @@ export function SummaryView({ tabBar, today, weekStart, settings, version, onOpe
     else onEdit(tx);
   };
 
-  // ---- タグの画面（日常・満足・反省） ----
+  // ---- タグの画面（付けない・満足・見直し・固定費・控除） ----
   if (selectedTag && data && txs && categories) {
-    const detail = tagDetail(txs, categories, selectedTag, range);
+    const detail = tagDetail(txs, categories, selectedTag, range, fixed);
     return (
       <>
         {header}
@@ -372,9 +375,34 @@ export function SummaryView({ tabBar, today, weekStart, settings, version, onOpe
           </section>
         )}
 
+        {visible("destination") && destination && (
+          <section className="card summary-section" aria-label="収入の行き先">
+            <h2>収入の行き先</h2>
+            <p className="field-hint">{destination.deduction > 0 ? "額面" : "収入"} {formatYen(destination.gross)}{destination.deduction > 0 ? `　手取り ${formatYen(destination.takeHome)}` : ""}</p>
+            <div className="dest-bar" role="img" aria-label={`収入の行き先：${destination.segments.map((g) => `${g.label}${percent(g.ratio)}`).join("、")}`}>
+              {destination.segments.map((g, i) => (
+                <span key={`${g.key}${g.categoryId ?? ""}`} className={`dest-seg dest-${g.key}`} style={{ width: `${g.ratio * 100}%`, ...(g.key === "variable" ? { opacity: 1 - (i % 3) * 0.18 } : {}) }} />
+              ))}
+              {destination.deduction > 0 && <span className="dest-line" style={{ left: `${destination.takeHomeRatio * 100}%` }} aria-hidden="true" />}
+            </div>
+            <ul className="list dest-list">
+              {destination.segments.map((g) => (
+                <li key={`${g.key}${g.categoryId ?? ""}`} className="list-row static">
+                  <span className="list-main">
+                    <span className="list-name"><span className={`legend-dot dest-${g.key}`} />{g.label}</span>
+                  </span>
+                  <span className="cat-ratio">{percent(g.ratio)}</span>
+                  <span className="list-amount">{formatYen(g.amount)}</span>
+                </li>
+              ))}
+            </ul>
+            {destination.over > 0 && <p className="field-hint">行き先が{destination.deduction > 0 ? "額面" : "収入"}を{formatYen(destination.over)}こえています</p>}
+          </section>
+        )}
+
         {visible("category") && breakdown && categories && (
-          <section className="card summary-section" aria-label="分類別">
-            <h2>分類別</h2>
+          <section className="card summary-section" aria-label={kind === "expense" ? "支出の内訳" : "収入の内訳"}>
+            <h2>{kind === "expense" ? "支出の内訳" : "収入の内訳"}</h2>
             {comparisonNote && breakdown.rows.length > 0 && <p className="muted small comparison-range">{comparisonNote}</p>}
             <div className="segmented" role="group" aria-label="支出か収入か">
               {(["expense", "income"] as const).map((k) => (
@@ -412,7 +440,7 @@ export function SummaryView({ tabBar, today, weekStart, settings, version, onOpe
                   <button
                     type="button"
                     className="tag-bar-button"
-                    onClick={() => r.tag === "none" ? setShowUntagged((current) => !current) : setSelectedTag(r.tag as Tag)}
+                    onClick={() => setSelectedTag(r.tag)}
                   >
                   <div className="tag-bar-head">
                     <span>
@@ -432,8 +460,7 @@ export function SummaryView({ tabBar, today, weekStart, settings, version, onOpe
               ))}
             </ul>
             <h3>直近12か月の推移</h3>
-            {showUntagged && <p className="field-hint">固定費などの直近12か月合計：{formatYen(tagMonths.reduce((sum, m) => sum + m.values.none, 0))}</p>}
-            <div className="segmented" role="group" aria-label="表示するタグ"><button type="button" className={`seg${!focusTags ? " on" : ""}`} aria-pressed={!focusTags} onClick={() => setFocusTags(false)}>すべて</button><button type="button" className={`seg${focusTags ? " on" : ""}`} aria-pressed={focusTags} onClick={() => setFocusTags(true)}>満足・反省</button></div>
+            <div className="segmented" role="group" aria-label="表示するタグ"><button type="button" className={`seg${!focusTags ? " on" : ""}`} aria-pressed={!focusTags} onClick={() => setFocusTags(false)}>すべて</button><button type="button" className={`seg${focusTags ? " on" : ""}`} aria-pressed={focusTags} onClick={() => setFocusTags(true)}>満足・見直し</button></div>
             <BarChart labels={months12} series={focusTags ? tagSeries.filter((s) => s.key === "satisfied" || s.key === "regret") : tagSeries} stacked ariaLabel="タグ別の支出の推移（積み上げ棒）" onSelect={setSelectedTagMonth} />
             <Legend items={(focusTags ? tagSeries.filter((s) => s.key === "satisfied" || s.key === "regret") : tagSeries).map((s) => ({ label: s.label, color: s.color }))} />
             {selectedTagMonth !== null && tagMonths[selectedTagMonth] && <div className="chart-detail"><h3>{monthLabel(tagMonths[selectedTagMonth].month)}</h3><ul className="list">{(() => {
@@ -454,7 +481,7 @@ export function SummaryView({ tabBar, today, weekStart, settings, version, onOpe
               line={{ key: "budget", label: "予算", color: PALETTE[0], values: weekBars.map((b) => b.budget) }}
               ariaLabel="週の予算と使った額"
             />
-            <Legend items={[{ label: "使った額（日常・満足・反省）", color: EXPENSE }, { label: "予算", color: PALETTE[0] }]} />
+            <Legend items={[{ label: "使った額（変動費）", color: EXPENSE }, { label: "予算", color: PALETTE[0] }]} />
             <h3>月（直近12区切り）</h3>
             <BarChart
               labels={monthBars.map((b) => b.label)}

@@ -180,13 +180,13 @@ test("集計の週・AI用Markdownの週・検索の期間に使う範囲：日�
 test("予算と実績の棒：日曜始まりの週にそろえ、切り替えの前後の記録も使う", () => {
   const list = [tx("a", { tag: "daily", amount: 1000, date: "2026-10-27" }), tx("b", { tag: "daily", amount: 700, date: "2026-10-22" })];
   const snaps = [snap("w1", "2026-10-19", "2026-10-25", 70000), snap("w2", "2026-10-26", "2026-10-31", 60000)];
-  const bars = weekBudgetBars(snaps, list, "2026-10-28", new Map(), 12, "sunday");
+  const bars = weekBudgetBars(snaps, list, "2026-10-28", new Map(), new Set(), 12, "sunday");
   assert.equal(bars.length, 12);
   // 今週(10/25〜10/31)は、短い週の記録(10/26〜10/31)
   assert.deepEqual([bars[11].start, bars[11].end, bars[11].budget, bars[11].spent], ["2026-10-26", "2026-10-31", 60000, 1000]);
   // 前の週(10/18〜10/24)は、月曜始まりで決めた記録(10/19〜10/25)
   assert.deepEqual([bars[10].start, bars[10].end, bars[10].budget, bars[10].spent], ["2026-10-19", "2026-10-25", 70000, 700]);
   // 月曜始まり(省略時)は今までどおり
-  const mon = weekBudgetBars([snap("m", "2026-10-26", "2026-11-01", 20000)], list, "2026-10-28", new Map());
+  const mon = weekBudgetBars([snap("m", "2026-10-26", "2026-11-01", 20000)], list, "2026-10-28", new Map(), new Set());
   assert.deepEqual([mon[11].start, mon[11].budget, mon[11].spent], ["2026-10-26", 20000, 1000]);
 });

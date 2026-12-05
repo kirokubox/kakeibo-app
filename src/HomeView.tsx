@@ -4,7 +4,7 @@ import type { ReactNode } from "react";
 import { AdjustSheet } from "./AdjustSheet";
 import type { EntryMode } from "./EntryView";
 import { debitDueNotices, upcomingCardDebits } from "./cardDebitLogic";
-import { BudgetSwitchCard } from "./BudgetCard";
+import { BudgetSwitchCard, TargetCard } from "./BudgetCard";
 import { backupNotice, dayTypeInfo, overridesAfterPick, summarizeHome } from "./budgetLogic";
 import { DayTypeSheet } from "./DayTypeSheet";
 import { recalcBudget, useBudgetBundle } from "./budgetStore";
@@ -222,6 +222,7 @@ export function HomeView({ tabBar, today, version, settings, onOpenSettings, onS
                     }
               }
             />
+            <TargetCard targets={summary.targets} start={summary.month.start} end={summary.month.end} />
             <UsableCard summary={summary} />
             {!settings.simpleMode && debits.length > 0 && (
               <section className="card list-card debit-list" aria-label="引き落とし予定">

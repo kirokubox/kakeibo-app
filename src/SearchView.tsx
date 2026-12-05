@@ -38,7 +38,7 @@ const PERIOD_OPTIONS: Array<[PeriodChoice, string]> = [
   ["lastYear", "去年"],
   ["custom", "任意"],
 ];
-const TAG_ORDER: TagChoice[] = ["daily", "satisfied", "regret", "none"];
+const TAG_ORDER: TagChoice[] = ["regret", "satisfied", "none"];
 const TYPE_ORDER: TxType[] = ["income", "expense", "transfer", "adjustment"];
 
 function toggle<T>(list: readonly T[], v: T): T[] {
@@ -207,7 +207,7 @@ function FilterSheet({ filter, accounts, categories, count, onApply, onClose }: 
         </div>
 
         <div className="field">
-          <span className="field-label">タグ</span>
+          <span className="field-label">気持ち</span>
           <div className="chips">
             {TAG_ORDER.map((t) => (
               <button key={t} type="button" className={`chip${filter.tags.includes(t) ? " on" : ""}`} aria-pressed={filter.tags.includes(t)} onClick={() => onChange({ tags: toggle(filter.tags, t) })}>

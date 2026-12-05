@@ -476,7 +476,7 @@ export function EntryView({ mode, today, simpleMode = false, showToast, onChange
     const c = categories.find((x) => x.id === id);
     const d = { ...draft, categoryId: id, tag: tagAfterCategoryChange(draft.tag, draft.type, c) };
     setDraft(d);
-    if (error === "category" || error === "tag") setError(null);
+    if (error === "category") setError(null);
     advance("category", d);
   };
 
@@ -532,9 +532,8 @@ export function EntryView({ mode, today, simpleMode = false, showToast, onChange
     memoRef.current?.blur();
   };
 
-  const chooseTag = (tag: (typeof tags)[number]) => {
+  const chooseTag = (tag: (typeof tags)[number] | null) => {
     setDraft((d) => ({ ...d, tag }));
-    if (error === "tag") setError(null);
   };
 
   const swapAccounts = () => {
@@ -581,13 +580,6 @@ export function EntryView({ mode, today, simpleMode = false, showToast, onChange
     } else if (field === "amount") {
       setError("amount");
       openPanel("amount");
-    } else {
-      setError("tag");
-      setShake(true);
-      window.clearTimeout(shakeTimer.current);
-      shakeTimer.current = window.setTimeout(() => setShake(false), 500);
-      showToast(message);
-      rowRefs.current.tag?.scrollIntoView({ block: "nearest", behavior: "smooth" });
     }
   };
 
@@ -1295,14 +1287,17 @@ export function EntryView({ mode, today, simpleMode = false, showToast, onChange
               )}
 
               {tags.length > 0 && (
-                <div className={`entry-row tag-row${error === "tag" ? " invalid" : ""}${shake ? " shake" : ""}`} ref={setRowRef("tag")}>
-                  <span className="entry-label">タグ</span>
-                  <div className="tag-buttons" role="group" aria-label="タグ">
+                <div className="entry-row tag-row" ref={setRowRef("tag")}>
+                  <span className="entry-label">気持ち</span>
+                  <div className="tag-buttons" role="group" aria-label="気持ちのタグ">
                     {tags.map((t) => (
-                      <button key={t} type="button" className={`chip tag-chip${draft.tag === t ? " on" : ""}`} aria-pressed={draft.tag === t} onClick={() => chooseTag(t)}>
+                      <button key={t} type="button" className={`chip tag-chip${draft.tag === t ? " on" : ""}`} aria-pressed={draft.tag === t} onClick={() => chooseTag(draft.tag === t ? null : t)}>
                         {TAG_LABELS[t]}
                       </button>
                     ))}
+                    <button type="button" className={`chip tag-chip${draft.tag === null ? " on" : ""}`} aria-pressed={draft.tag === null} onClick={() => chooseTag(null)}>
+                      {TAG_LABELS.daily}
+                    </button>
                   </div>
                 </div>
               )}

@@ -96,6 +96,7 @@ function first(...results: Array<string | null>): string | null {
 const HOLIDAY_SHIFTS = ["before", "after", "none"] as const;
 const ACCOUNT_GROUPS = ["cash", "emoney", "bank", "card", "investment", "other"] as const;
 const TAG_MODES = ["defaultDaily", "mustChoose", "none"] as const;
+const COST_TYPES = ["fixed", "variable"] as const;
 const TX_TYPES = ["income", "expense", "transfer", "adjustment"] as const;
 const TAGS = ["daily", "satisfied", "regret"] as const;
 const TX_SOURCES = ["manual", "recurring", "import"] as const;
@@ -180,6 +181,8 @@ const checkCategory: Check = (v, at) =>
     reqStr(v, "name", at),
     reqInt(v, "order", at),
     reqEnum(v, "tagMode", TAG_MODES, at),
+    opt(v, "costType", at, (x) => oneOf(x, COST_TYPES), "fixed / variable のどちらか"),
+    opt(v, "monthlyTarget", at, (x) => isYen(x) && x > 0, "1円以上の整数の金額"),
     reqBool(v, "hidden", at),
   );
 

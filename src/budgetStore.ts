@@ -58,6 +58,7 @@ export function ensureBudgets(settings: Settings, today: string): Promise<number
       reserves: ctx.data.reserves,
       reserveMoves: ctx.data.reserveMoves,
       transactions: ctx.data.transactions,
+      categories: ctx.data.categories,
       snapshots: [...known.values()],
       settings,
       today,

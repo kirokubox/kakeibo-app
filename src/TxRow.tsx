@@ -48,7 +48,7 @@ export function TxRow({ tx, accountNames, categories, onSelect, balanceAfter, pl
         {planned && <span className="tag-mark estimated">予定</span>}
         {tx.estimated && <span className="tag-mark estimated">見込み</span>}
         {tx.tag === "satisfied" && <span className="tag-mark satisfied">満足</span>}
-        {tx.tag === "regret" && <span className="tag-mark regret">反省</span>}
+        {tx.tag === "regret" && <span className="tag-mark regret">見直し</span>}
         {balanceAfter !== undefined && <span className={`tx-balance${balanceAfter < 0 ? " neg" : ""}`}>残高 {formatYen(balanceAfter)}</span>}
       </span>
     </button>

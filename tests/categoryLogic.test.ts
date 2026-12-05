@@ -4,7 +4,11 @@ import {
   buildGroups,
   categoryUsage,
   checkCategoryDelete,
-  defaultTagModeForNew,
+  costTypeOf,
+  defaultCostTypeForNew,
+  fixedCategoryIds,
+  isPayrollDeduction,
+  isValidTarget,
   isDuplicateCategoryName,
   moveToParent,
 } from "../src/categoryLogic.js";
@@ -92,7 +96,38 @@ test("使用中の数え方：取引・繰り返し・よく使う入力・給�
   assert.equal(categoryUsage("c2", d), 0);
 });
 
-test("新しい小分類のタグ：支出は日常が初期値、収入はなし", () => {
-  assert.equal(defaultTagModeForNew("expense"), "defaultDaily");
-  assert.equal(defaultTagModeForNew("income"), "none");
+test("新しい小分類のお金の種類は変動費", () => {
+  assert.equal(defaultCostTypeForNew(), "variable");
+});
+
+test("お金の種類：あればそのまま、無い古いデータはタグの設定から決める（タグなし→固定費、それ以外→変動費）", () => {
+  assert.equal(costTypeOf(category("a", { tagMode: "none" })), "fixed");
+  assert.equal(costTypeOf(category("b", { tagMode: "defaultDaily" })), "variable");
+  assert.equal(costTypeOf(category("c", { tagMode: "mustChoose" })), "variable");
+  assert.equal(costTypeOf(category("d", { tagMode: "none", costType: "variable" })), "variable"); // 決めた種類が優先
+  assert.equal(costTypeOf(category("e", { tagMode: "defaultDaily", costType: "fixed" })), "fixed");
+});
+
+test("固定費の分類の集まり：支出の固定費だけ。収入・変動費・分類なしの支出は入らない", () => {
+  const cats = [
+    category("p", { tagMode: "none" }),
+    category("f1", { parentId: "p", tagMode: "none" }),
+    category("v1", { parentId: "p", tagMode: "defaultDaily" }),
+    category("v2", { parentId: "p", tagMode: "none", costType: "variable" }),
+    category("i1", { kind: "income", parentId: "pi", tagMode: "none" }),
+  ];
+  assert.deepEqual([...fixedCategoryIds(cats)].sort(), ["f1", "p"]);
+});
+
+test("給料明細の控除：支出で payrollId があるものだけ", () => {
+  assert.equal(isPayrollDeduction({ type: "expense", payrollId: "p1" }), true);
+  assert.equal(isPayrollDeduction({ type: "income", payrollId: "p1" }), false);
+  assert.equal(isPayrollDeduction({ type: "expense" }), false);
+});
+
+test("月の目安：1円以上の整数だけ（空欄は目安なしとして呼び出し側で扱う）", () => {
+  assert.equal(isValidTarget(30000), true);
+  assert.equal(isValidTarget(0), false);
+  assert.equal(isValidTarget(-1), false);
+  assert.equal(isValidTarget(10.5), false);
 });

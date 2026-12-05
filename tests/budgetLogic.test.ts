@@ -174,20 +174,24 @@ test("ある日の時点の使える額：繰り返しは作り済みかどう�
   assert.equal(calcUsable(d, S, "2026-10-26", { asOf: true }).committed, 80000);
 });
 
-test("変動費：タグあり・立替を除く・取り置きから払った分を除く・タグなしは入らない", () => {
+/** 固定費の分類の id（テスト用） */
+const FIXED: ReadonlySet<string> = new Set(["cFix"]);
+
+test("変動費：分類が変動費・立替を除く・取り置きから払った分を除く・固定費の分類と給料明細の控除は入らない", () => {
   const txs = [
     tx("v1", { date: "2026-10-26", amount: 1000, tag: "daily" }),
     tx("v2", { date: "2026-10-26", amount: 2000, tag: "satisfied", reimbursement: { counterparty: "テスト花子", amount: 500 } }), // 1,500
     tx("v3", { date: "2026-10-26", amount: 3000, tag: "regret", reserveId: "rs1" }), // 取り置きから 2,000 払った → 1,000
-    tx("v4", { date: "2026-10-26", amount: 9000 }), // タグなし(固定費など)
+    tx("v4", { date: "2026-10-26", amount: 9000, categoryId: "cFix" }), // 固定費の分類
+    tx("v8", { date: "2026-10-26", amount: 7000, payrollId: "pr1" }), // 給料明細の控除
     tx("v5", { date: "2026-10-26", amount: 4000, tag: "daily", deletedAt: T0 }),
     tx("v6", { type: "income", date: "2026-10-26", amount: 6000 }),
     tx("v7", { date: "2026-10-27", amount: 800, tag: "satisfied" }),
   ];
   const spent = spendByTx([move("m1", "rs1", "spend", 2000, "2026-10-26", "v3")]);
-  assert.equal(variableSpent(txs, { start: "2026-10-26", end: "2026-10-26" }, spent), 1000 + 1500 + 1000);
-  assert.equal(variableSpent(txs, { start: "2026-10-26", end: "2026-10-27" }, spent), 4300);
-  const bars = variableByDay(txs, "2026-10-26", 7, spent);
+  assert.equal(variableSpent(txs, { start: "2026-10-26", end: "2026-10-26" }, spent, FIXED), 1000 + 1500 + 1000);
+  assert.equal(variableSpent(txs, { start: "2026-10-26", end: "2026-10-27" }, spent, FIXED), 4300);
+  const bars = variableByDay(txs, "2026-10-26", 7, spent, FIXED);
   assert.equal(bars.length, 7);
   assert.deepEqual(bars.slice(0, 3).map((b) => b.amount), [3500, 800, 0]);
 });
@@ -195,16 +199,17 @@ test("変動費：タグあり・立替を除く・取り置きから払った�
 test("変動費の親分類別：週の使った額と同じ集合を金額順にまとめる", () => {
   const categories = [
     category("p1", { name: "食べもの" }),
-    category("c1", { parentId: "p1", name: "昼食" }),
-    category("c2", { parentId: "p1", name: "夕食" }),
+    category("c1", { parentId: "p1", name: "昼食", costType: "variable" }),
+    category("c2", { parentId: "p1", name: "夕食", costType: "variable" }),
     category("p2", { name: "楽しみ" }),
-    category("c3", { parentId: "p2", name: "本" }),
+    category("c3", { parentId: "p2", name: "本", costType: "variable" }),
+    category("cFix", { parentId: "p2", name: "固定", costType: "fixed" }),
   ];
   const txs = [
     tx("a", { categoryId: "c1", amount: 1200, tag: "daily" }),
     tx("b", { categoryId: "c2", amount: 2000, tag: "satisfied", reimbursement: { counterparty: "テスト", amount: 500 } }),
     tx("c", { categoryId: "c3", amount: 3000, tag: "regret", reserveId: "rs1" }),
-    tx("d", { categoryId: "c3", amount: 9000 }),
+    tx("d", { categoryId: "cFix", amount: 9000 }),
     tx("e", { categoryId: "c1", amount: 5000, tag: "daily", date: "2026-09-30" }),
   ];
   const spent = spendByTx([move("m1", "rs1", "spend", 2500, "2026-10-01", "c")]);
@@ -222,7 +227,7 @@ test("今週の使った額：今週内の先の日付と週末は入り、来�
     tx("week-end", { date: "2026-11-15", amount: 400, tag: "regret" }),
     tx("next-week", { date: "2026-11-16", amount: 500, tag: "daily" }),
   ];
-  assert.equal(variableSpent(txs, { start: "2026-11-09", end: "2026-11-15" }, new Map()), 200 + 300 + 400);
+  assert.equal(variableSpent(txs, { start: "2026-11-09", end: "2026-11-15" }, new Map(), FIXED), 200 + 300 + 400);
 });
 
 test("給料の判定：給与の分類・給料明細から入れた収入。削除済み・ほかの収入は違う", () => {
@@ -362,10 +367,11 @@ test("決め直し：同じ予算を上書きして recalculatedAt を残す。�
 test("ホームの数字：今週・今月の使った額とあと◯円、取り置き", () => {
   const d = data({
     accounts: [account("a1", { openingBalance: 500000 })],
+    categories: [category("cFix", { costType: "fixed" })],
     transactions: [
       tx("w1", { date: "2026-10-26", amount: 1000, tag: "daily" }),
       tx("m1", { date: "2026-10-24", amount: 2000, tag: "satisfied" }), // 今月だけ(先週)
-      tx("fx", { date: "2026-10-26", amount: 50000 }), // タグなしは使った額に入らない
+      tx("fx", { date: "2026-10-26", amount: 50000, categoryId: "cFix" }), // 固定費の分類は使った額に入らない
     ],
     reserves: [reserve("rs1")],
     reserveMoves: [move("a", "rs1", "assign", 10000, "2026-10-20")],
@@ -388,7 +394,7 @@ test("ホームの数字：今週・今月の使った額とあと◯円、取�
 });
 
 test("ホームの今月の上位3：今月の区切りの変動費を親分類で金額順に3つまで。同額は名前順、変動費がなければ空", () => {
-  const categories = [category("p1", { name: "あ食" }), category("p2", { name: "い楽" }), category("p3", { name: "う服" }), category("p4", { name: "え雑" })];
+  const categories = [category("p1", { name: "あ食", costType: "variable" }), category("p2", { name: "い楽", costType: "variable" }), category("p3", { name: "う服", costType: "variable" }), category("p4", { name: "え雑", costType: "variable" }), category("p5", { name: "お固", costType: "fixed" })];
   const d = data({
     accounts: [account("a1", { openingBalance: 500000 })],
     categories,
@@ -397,7 +403,7 @@ test("ホームの今月の上位3：今月の区切りの変動費を親分類�
       tx("t2", { date: "2026-10-26", amount: 1000, tag: "daily", categoryId: "p2" }), // p1と同額
       tx("t3", { date: "2026-10-27", amount: 3000, tag: "daily", categoryId: "p3" }),
       tx("t4", { date: "2026-10-27", amount: 500, tag: "daily", categoryId: "p4" }),
-      tx("t5", { date: "2026-10-27", amount: 9000, categoryId: "p4" }), // タグなしは入らない
+      tx("t5", { date: "2026-10-27", amount: 9000, categoryId: "p5" }), // 固定費の分類は入らない
       tx("t6", { date: "2026-10-20", amount: 7000, tag: "daily", categoryId: "p4" }), // 今月の前
     ],
   });
@@ -440,7 +446,7 @@ test("月の中の週ごとの使った額：週の区切りと月の始まり�
     tx("w3", { date: "2026-11-24", amount: 500, tag: "regret" }), // 区切りの最終日
     tx("w4", { date: "2026-11-25", amount: 9999, tag: "daily" }), // 区切りの外
   ];
-  const weeks = variableByWeek(txs, { start: "2026-10-25", end: "2026-11-24" }, "monday", new Map());
+  const weeks = variableByWeek(txs, { start: "2026-10-25", end: "2026-11-24" }, "monday", new Map(), FIXED);
   assert.equal(weeks[0].start, "2026-10-25");
   assert.equal(weeks[0].end, "2026-10-25");
   assert.equal(weeks[0].amount, 1000);

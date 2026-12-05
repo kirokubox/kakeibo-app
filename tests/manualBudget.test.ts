@@ -82,11 +82,12 @@ test("週の予算＝その週の日の額の合計。使いすぎても週の�
   assert.equal(weekBudgetAmount(MANUAL, [], { start: "2026-11-02", end: "2026-11-08" }), monthTotalSum(100000, PERIOD_DAYS, 10, 16));
 });
 
-test("使った額の数え方：変動費（日常・満足・反省のタグ）だけ。タグなし・収入・区切りの前は入らない", () => {
+test("使った額の数え方：変動費の分類だけ。固定費の分類・収入・区切りの前は入らない", () => {
   const d = data({
+    categories: [category("cFix", { costType: "fixed" })],
     transactions: [
       daily("v1", "2026-10-24", 10000),
-      tx("fixed", { date: "2026-10-24", amount: 50000 }), // タグなし（家賃など）
+      tx("fixed", { date: "2026-10-24", amount: 50000, categoryId: "cFix" }), // 固定費の分類（家賃など）
       tx("inc", { type: "income", date: "2026-10-24", amount: 80000 }),
       daily("before", "2026-10-22", 40000), // 前の区切り
       daily("same", "2026-10-26", 9000),

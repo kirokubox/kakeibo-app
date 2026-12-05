@@ -7,6 +7,7 @@ import { computeAllocation, outstandingGroups, reimbAmountOf } from "./reimburse
 import { inRange, summarize } from "./periodLogic.js";
 import type { DateRange } from "./periodLogic.js";
 import { reserveBalances, spendByTx } from "./reserveLogic.js";
+import { fixedCategoryIds } from "./categoryLogic.js";
 import { categoryBreakdown, tagBreakdown } from "./summaryLogic.js";
 import type { Account, BudgetSnapshot, Category, Id, PlannedExpense, Reserve, ReserveMove, Transaction } from "./types.js";
 
@@ -49,7 +50,7 @@ export function aiFileName(range: DateRange): string {
 }
 
 const TYPE_LABELS = { income: "収入", expense: "支出", transfer: "振替", adjustment: "残高修正" } as const;
-const TAG_LABELS = { daily: "日常", satisfied: "満足", regret: "反省" } as const;
+const TAG_LABELS = { daily: "", satisfied: "満足", regret: "見直し" } as const; // 付けない（保存値 daily）は空欄
 
 function bySequence(a: Transaction, b: Transaction): number {
   return a.date < b.date ? -1 : a.date > b.date ? 1 : a.createdAt < b.createdAt ? -1 : a.createdAt > b.createdAt ? 1 : a.id < b.id ? -1 : 1;
@@ -86,6 +87,7 @@ export function buildAiMarkdown(input: AiMarkdownInput): string {
   const byId = new Map(txs.map((t) => [t.id, t]));
   const reserveNames = new Map(input.reserves.map((r) => [r.id, r.name]));
   const reserveSpend = spendByTx(input.reserveMoves.filter((m) => m.deletedAt === null));
+  const fixed = fixedCategoryIds(input.categories);
   const { applied } = computeAllocation(txs);
   const inPeriod = txs.filter((t) => inRange(t.date, range)).sort(bySequence);
   const out: string[] = [];
@@ -97,7 +99,7 @@ export function buildAiMarkdown(input: AiMarkdownInput): string {
 
   // 2. 期間のまとめ
   const sum = summarize(inPeriod, undefined, applied);
-  const tags = tagBreakdown(inPeriod, range);
+  const tags = tagBreakdown(inPeriod, range, fixed);
   const tagAmount = (k: string) => tags.rows.find((r) => r.tag === k)?.amount ?? 0;
   const variable = tagAmount("daily") + tagAmount("satisfied") + tagAmount("regret");
   out.push("## 期間のまとめ", "");
@@ -108,11 +110,12 @@ export function buildAiMarkdown(input: AiMarkdownInput): string {
         ["収入", yen(sum.income)],
         ["支出", yen(sum.expense)],
         ["収支（収入−支出）", signedYen(sum.total)],
-        ["変動費（日常・満足・反省）", yen(variable)],
-        ["変動費のうち日常", yen(tagAmount("daily"))],
+        ["変動費（分類のお金の種類が変動費）", yen(variable)],
+        ["変動費のうちタグを付けない", yen(tagAmount("daily"))],
         ["変動費のうち満足", yen(tagAmount("satisfied"))],
-        ["変動費のうち反省", yen(tagAmount("regret"))],
-        ["タグのない支出（固定費・税金・保険など）", yen(tagAmount("none"))],
+        ["変動費のうち見直し", yen(tagAmount("regret"))],
+        ["固定費（分類のお金の種類が固定費）", yen(tagAmount("fixed"))],
+        ["控除（給料明細の天引き）", yen(tagAmount("deduction"))],
       ],
     ),
   );
@@ -126,11 +129,11 @@ export function buildAiMarkdown(input: AiMarkdownInput): string {
   if (snaps.length === 0) out.push("この期間に重なる予算の記録はありません。", "");
   else {
     const rows = snaps.map((s) => {
-      const spent = variableSpent(txs, { start: s.start, end: s.end }, reserveSpend);
+      const spent = variableSpent(txs, { start: s.start, end: s.end }, reserveSpend, fixed);
       return [s.period === "week" ? "週" : "月", `${s.start} 〜 ${s.end}`, yen(s.amount), yen(spent), s.amount - spent >= 0 ? yen(s.amount - spent) : `${yen(s.amount - spent).replace("-", "−")}（こえている）`];
     });
     out.push(table(["種類", "期間", "予算", "使った額", "あと"], rows));
-    out.push("", "> 使った額 = 日常・満足・反省の支出（立替分と、取り置きから払った分を除く）。予算の期間は期間の外にはみ出すことがある。", "");
+    out.push("", "> 使った額 = お金の種類が変動費の分類の支出（給料明細の控除・立替分と、取り置きから払った分を除く）。予算の期間は期間の外にはみ出すことがある。", "");
   }
 
   // 4. 分類別の合計

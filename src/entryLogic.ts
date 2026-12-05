@@ -1,7 +1,7 @@
 // 入力画面のロジック（画面から切り離した純粋なロジック）
 import { GROUP_ORDER } from "./accountLogic.js";
 import { MAX_AMOUNT } from "./calculator.js";
-import { buildGroups } from "./categoryLogic.js";
+import { buildGroups, costTypeOf } from "./categoryLogic.js";
 import { isYen } from "./money.js";
 import { byOrder } from "./orderUtils.js";
 import type { Account, Base, Category, CategoryKind, Favorite, Id, Tag, Transaction, TransactionTemplate, TxSource, TxType } from "./types.js";
@@ -20,7 +20,8 @@ export interface EntryDraft {
   tag: Tag | null;
 }
 
-export const TAG_LABELS: Record<Tag, string> = { daily: "日常", satisfied: "満足", regret: "反省" };
+/** 気持ちのタグの表示。daily は保存値のまま残している「付けない」（古いバックアップの 日常 を読み替える。v1.6.0） */
+export const TAG_LABELS: Record<Tag, string> = { daily: "付けない", satisfied: "満足", regret: "見直し" };
 
 export function emptyDraft(type: EntryType, date: string): EntryDraft {
   return { type, date, accountId: null, categoryId: null, amount: null, content: "", memo: "", tag: null };
@@ -88,39 +89,30 @@ export function categoryNames(categories: readonly Category[], id: Id | undefine
 
 // ---- タグ ----
 
-/** 分類に合わせて選べるタグ。収入・タグなしの分類は空（タグの行を出さない） */
+/**
+ * 明細に付けられる気持ちのタグ（選ぶ順：見直し・満足。「付けない」は選ばない状態＝null）。
+ * 支出で、分類のお金の種類が変動費のときだけ。収入・固定費の分類は空（タグの行を出さない。v1.6.0）
+ */
 export function tagOptions(type: EntryType, category: Category | null | undefined): Tag[] {
-  if (type !== "expense" || !category) return [];
-  switch (category.tagMode) {
-    case "defaultDaily":
-      return ["daily", "satisfied", "regret"];
-    case "mustChoose":
-      return ["satisfied", "regret"];
-    default:
-      return [];
-  }
+  if (type !== "expense" || !category || costTypeOf(category) !== "variable") return [];
+  return ["regret", "satisfied"];
 }
 
-/**
- * 分類を選んだ（選び直した）ときのタグ。
- * 満足か反省を選んでいて新しい分類でも選べるなら残す。日常が初期値なら日常、満足か反省を選ぶなら未選択、タグなしなら消す。
- */
+/** 保存値の daily（古い「日常」）は「付けない」と同じ。下書きでは null に読み替える */
+export function draftTagOf(tag: Tag | null | undefined): Tag | null {
+  return tag === "satisfied" || tag === "regret" ? tag : null;
+}
+
+/** 分類を選んだ（選び直した）ときのタグ。新しい分類でも選べるタグなら残し、選べなければ付けない（null） */
 export function tagAfterCategoryChange(prev: Tag | null, type: EntryType, category: Category | null | undefined): Tag | null {
-  const options = tagOptions(type, category);
-  if (options.length === 0) return null;
-  if ((prev === "satisfied" || prev === "regret") && options.includes(prev)) return prev;
-  return category!.tagMode === "defaultDaily" ? "daily" : null;
+  const t = draftTagOf(prev);
+  return t !== null && tagOptions(type, category).includes(t) ? t : null;
 }
 
 // ---- 保存できるか ----
 
-export type MissingField = "account" | "category" | "amount" | "tag";
+export type MissingField = "account" | "category" | "amount";
 export type DraftCheck = { ok: true } | { ok: false; field: MissingField; message: string };
-
-/** タグを必須にするか：満足か反省を選ぶ分類で、手で入れる明細（新規・手入力の編集）だけ。取り込んだ明細の編集では必須にしない */
-export function isTagRequired(type: EntryType, category: Category | null | undefined, source: TxSource): boolean {
-  return type === "expense" && category?.tagMode === "mustChoose" && source === "manual";
-}
 
 export function checkDraft(draft: EntryDraft, categories: readonly Category[], source: TxSource = "manual"): DraftCheck {
   if (!draft.accountId) return { ok: false, field: "account", message: "資産を選んでください" };
@@ -130,9 +122,6 @@ export function checkDraft(draft: EntryDraft, categories: readonly Category[], s
   }
   if (draft.amount === null || !isYen(draft.amount) || draft.amount <= 0 || draft.amount > MAX_AMOUNT) {
     return { ok: false, field: "amount", message: "金額を入れてください" };
-  }
-  if (isTagRequired(draft.type, category, source) && draft.tag === null) {
-    return { ok: false, field: "tag", message: "満足か反省を選んでください" };
   }
   return { ok: true };
 }
@@ -149,7 +138,7 @@ export function draftFromTransaction(t: Transaction): EntryDraft | null {
     amount: t.amount,
     content: t.content,
     memo: t.memo,
-    tag: t.tag ?? null,
+    tag: draftTagOf(t.tag),
   };
 }
 
@@ -199,7 +188,7 @@ export function draftToTemplate(draft: EntryDraft): TransactionTemplate {
     memo: draft.memo.trim(),
   };
   if (draft.categoryId) t.categoryId = draft.categoryId;
-  if (draft.tag) t.tag = draft.tag;
+  if (draft.tag) t.tag = draft.tag; // 付けない（null）は残さない
   return t;
 }
 
@@ -245,9 +234,7 @@ export function recallFavorite(
   if (!isEntryType(template.type)) return null;
   const problems = favoriteProblems(template, accounts, categories);
   const category = problems.category ? undefined : categories.find((c) => c.id === template.categoryId);
-  let tag = problems.category ? null : tagAfterCategoryChange(template.tag ?? null, template.type, category);
-  // ひな形のタグが、その分類で選べるものならそのまま使う（日常も含む）
-  if (!problems.category && template.tag && tagOptions(template.type, category).includes(template.tag)) tag = template.tag;
+  const tag = problems.category ? null : tagAfterCategoryChange(template.tag ?? null, template.type, category);
   const draft: EntryDraft = {
     type: template.type,
     date: current.date,

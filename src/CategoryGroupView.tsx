@@ -1,9 +1,10 @@
 import { useState } from "react";
 import { CategoryDeleteDialog } from "./CategoryEditor";
-import { TAG_MODE_LABELS, buildGroups, isDuplicateCategoryName, nextCategoryOrder } from "./categoryLogic";
+import { COST_TYPE_LABELS, buildGroups, costTypeOf, isDuplicateCategoryName, nextCategoryOrder } from "./categoryLogic";
 import { Icon } from "./Icon";
 import { KebabMenu } from "./KebabMenu";
 import { changedOrders, moveInOrder } from "./orderUtils";
+import { formatYen } from "./money";
 import { newBase, saveRecord, saveRecords } from "./storage";
 import type { Category, CategoryKind, Id } from "./types";
 
@@ -140,7 +141,7 @@ export function CategoryGroupView({ parentId, kind, categories, onBack, onChange
                   <>
                     <span className="list-main">
                       <span className="list-name">{leaf.name}</span>
-                      {kind === "expense" && <span className="list-sub">{TAG_MODE_LABELS[leaf.tagMode]}</span>}
+                      {kind === "expense" && <span className="list-sub">{COST_TYPE_LABELS[costTypeOf(leaf)]}{leaf.monthlyTarget ? `・目安 ${formatYen(leaf.monthlyTarget)}` : ""}</span>}
                     </span>
                     {leaf.hidden && <span className="badge">非表示</span>}
                   </>

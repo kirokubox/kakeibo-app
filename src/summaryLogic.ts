@@ -233,9 +233,20 @@ export function categoryTransactions(txs: readonly Transaction[], categories: re
 
 // ---- タグ別 ----
 
-export type TagKey = Tag | "none";
-export const TAG_KEYS: readonly TagKey[] = ["daily", "satisfied", "regret", "none"];
-export const TAG_KEY_LABELS: Record<TagKey, string> = { daily: "日常", satisfied: "満足", regret: "反省", none: "固定費など（タグなし）" };
+/**
+ * 支出の行き先の見分け（v1.6.0）。気持ちのタグは変動費の明細だけに使い、固定費・控除は分類と給料明細で決める（タグでは決めない）。
+ * daily は「付けない」（保存値は古いバックアップのまま。タグの無い明細も同じ）、regret は「見直し」
+ */
+export type TagKey = Tag | "fixed" | "deduction";
+export const TAG_KEYS: readonly TagKey[] = ["daily", "satisfied", "regret", "fixed", "deduction"];
+export const TAG_KEY_LABELS: Record<TagKey, string> = { daily: "付けない", satisfied: "満足", regret: "見直し", fixed: "固定費", deduction: "控除" };
+
+/** 支出1件の行き先：給料明細の控除→控除、固定費の分類→固定費、それ以外（変動費）は気持ちのタグ */
+export function expenseKeyOf(t: Transaction, fixed: ReadonlySet<Id>): TagKey {
+  if (t.payrollId) return "deduction";
+  if (t.categoryId && fixed.has(t.categoryId)) return "fixed";
+  return t.tag ?? "daily";
+}
 
 /** 前の期間との差（今 − 前）。比べる期間に記録があるかは hasKindRecords で先に確かめる */
 export function categoryDifference(current: number, previous: number): number {
@@ -287,14 +298,14 @@ export interface TagRow {
   ratio: number;
 }
 
-/** 期間の支出のタグ別（立替分を除く）。なし＝タグのない支出（固定費など） */
-export function tagBreakdown(txs: readonly Transaction[], range: DateRange): { total: number; rows: TagRow[] } {
-  const sums: Record<TagKey, number> = { daily: 0, satisfied: 0, regret: 0, none: 0 };
+/** 期間の支出のタグ別（立替分を除く）。固定費・控除は分類と給料明細で決める */
+export function tagBreakdown(txs: readonly Transaction[], range: DateRange, fixed: ReadonlySet<Id>): { total: number; rows: TagRow[] } {
+  const sums: Record<TagKey, number> = { daily: 0, satisfied: 0, regret: 0, fixed: 0, deduction: 0 };
   let total = 0;
   for (const t of txs) {
     if (t.deletedAt !== null || t.type !== "expense" || !inRange(t.date, range)) continue;
     const a = countedExpense(t);
-    sums[t.tag ?? "none"] += a;
+    sums[expenseKeyOf(t, fixed)] += a;
     total += a;
   }
   return { total, rows: TAG_KEYS.map((tag) => ({ tag, amount: sums[tag], ratio: total > 0 ? sums[tag] / total : 0 })) };
@@ -318,12 +329,13 @@ export interface TagDetail {
 export function tagDetail(
   txs: readonly Transaction[],
   categories: readonly Category[],
-  tag: Tag,
+  tag: TagKey,
   range: DateRange,
+  fixed: ReadonlySet<Id>,
 ): TagDetail {
   const byId = new Map(categories.map((category) => [category.id, category]));
   const transactions = txs
-    .filter((transaction) => transaction.deletedAt === null && transaction.type === "expense" && transaction.tag === tag && inRange(transaction.date, range) && countedExpense(transaction) > 0)
+    .filter((transaction) => transaction.deletedAt === null && transaction.type === "expense" && expenseKeyOf(transaction, fixed) === tag && inRange(transaction.date, range) && countedExpense(transaction) > 0)
     .sort((a, b) => countedExpense(b) - countedExpense(a) || b.date.localeCompare(a.date) || b.id.localeCompare(a.id));
   const groups = new Map<string, { count: number; amount: number }>();
   for (const transaction of transactions) {
@@ -356,13 +368,13 @@ export interface TagMonth {
 }
 
 /** 直近 n か月のタグ別の推移（積み上げ棒用） */
-export function tagTrend(txs: readonly Transaction[], endMonth: string, n = 12): TagMonth[] {
+export function tagTrend(txs: readonly Transaction[], endMonth: string, fixed: ReadonlySet<Id>, n = 12): TagMonth[] {
   const months = lastMonths(endMonth, n);
-  const map = new Map<string, Record<TagKey, number>>(months.map((m) => [m, { daily: 0, satisfied: 0, regret: 0, none: 0 }]));
+  const map = new Map<string, Record<TagKey, number>>(months.map((m) => [m, { daily: 0, satisfied: 0, regret: 0, fixed: 0, deduction: 0 }]));
   for (const t of txs) {
     if (t.deletedAt !== null || t.type !== "expense") continue;
     const v = map.get(monthKeyOf(t.date));
-    if (v) v[t.tag ?? "none"] += countedExpense(t);
+    if (v) v[expenseKeyOf(t, fixed)] += countedExpense(t);
   }
   return months.map((month) => ({ month, values: map.get(month)! }));
 }
@@ -408,7 +420,7 @@ export interface BudgetBar {
  * 週は設定の週の始まりで数える。予算の記録は、その週の初日から6日以内に始まるものを使う
  * （週の始まりを切り替えた前後は、記録の期間が7日と違うことがあるため。期間は記録のものをそのまま使う）
  */
-export function weekBudgetBars(snapshots: readonly BudgetSnapshot[], txs: readonly Transaction[], today: string, spendByTx: ReadonlyMap<Id, number>, n = 12, weekStart: WeekStart = "monday"): BudgetBar[] {
+export function weekBudgetBars(snapshots: readonly BudgetSnapshot[], txs: readonly Transaction[], today: string, spendByTx: ReadonlyMap<Id, number>, fixed: ReadonlySet<Id>, n = 12, weekStart: WeekStart = "monday"): BudgetBar[] {
   const active = txs.filter((t) => t.deletedAt === null);
   const lastFirst = weekRange(today, weekStart).start;
   const weekSnaps = snapshots.filter((s) => s.deletedAt === null && s.period === "week").sort((a, b) => a.start.localeCompare(b.start) || a.createdAt.localeCompare(b.createdAt));
@@ -418,7 +430,7 @@ export function weekBudgetBars(snapshots: readonly BudgetSnapshot[], txs: readon
     const snap = weekSnaps.find((s) => s.start >= start && s.start <= lastDay);
     const span: DateSpan = snap ? { start: snap.start, end: snap.end } : { start, end: addDays(start, 6) };
     const [, m, d] = start.split("-").map(Number);
-    return { label: `${m}/${d}`, start: span.start, end: span.end, budget: snap ? snap.amount : null, spent: variableSpent(active, span, spendByTx) };
+    return { label: `${m}/${d}`, start: span.start, end: span.end, budget: snap ? snap.amount : null, spent: variableSpent(active, span, spendByTx, fixed) };
   });
 }
 
@@ -426,7 +438,7 @@ export function weekBudgetBars(snapshots: readonly BudgetSnapshot[], txs: readon
  * 直近 n 区切りの月の予算と実績。予算の記録（BudgetSnapshot）の区切りを使い、
  * 記録が1件もなければ暦月で実績だけを出す。
  */
-export function monthBudgetBars(snapshots: readonly BudgetSnapshot[], txs: readonly Transaction[], today: string, spendByTx: ReadonlyMap<Id, number>, n = 12): BudgetBar[] {
+export function monthBudgetBars(snapshots: readonly BudgetSnapshot[], txs: readonly Transaction[], today: string, spendByTx: ReadonlyMap<Id, number>, fixed: ReadonlySet<Id>, n = 12): BudgetBar[] {
   const active = txs.filter((t) => t.deletedAt === null);
   const snaps = snapshots
     .filter((s) => s.deletedAt === null && s.period === "month" && s.start <= today)
@@ -438,12 +450,12 @@ export function monthBudgetBars(snapshots: readonly BudgetSnapshot[], txs: reado
       start: s.start,
       end: s.end,
       budget: s.amount,
-      spent: variableSpent(active, { start: s.start, end: s.end }, spendByTx),
+      spent: variableSpent(active, { start: s.start, end: s.end }, spendByTx, fixed),
     }));
   }
   return lastMonths(monthKeyOf(today), n).map((m) => {
     const r = monthRange(m);
-    return { label: `${Number(m.slice(5, 7))}月`, start: r.start, end: r.end, budget: null, spent: variableSpent(active, r, spendByTx) };
+    return { label: `${Number(m.slice(5, 7))}月`, start: r.start, end: r.end, budget: null, spent: variableSpent(active, r, spendByTx, fixed) };
   });
 }
 

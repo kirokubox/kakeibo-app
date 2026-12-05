@@ -74,8 +74,8 @@ test("明細への変換：支給→収入、控除→支出、精算→振替�
   assert.deepEqual([pay1.type, pay1.categoryId, pay1.amount, pay1.accountId, pay1.content, pay1.memo, pay1.date], ["income", "salary", 200000, "bank", "テスト商事", "基本給", "2026-10-23"]);
   assert.equal(pay2.memo, "通勤費");
   assert.deepEqual([ded1.type, ded1.categoryId, ded1.amount, ded1.accountId], ["expense", "tax", 8000, "bank"]);
-  assert.equal(ded1.tag, undefined); // タグなしの分類は空
-  assert.equal(ded2.tag, "daily"); // 日常が初期値の分類は日常
+  assert.equal(ded1.tag, undefined); // 控除にタグは付けない（v1.6.0。固定費・変動費ではなく「控除」として数える）
+  assert.equal(ded2.tag, undefined); // 変動費の分類でも同じ
   assert.deepEqual([settle.type, settle.accountId, settle.toAccountId, settle.amount, settle.memo, settle.categoryId], ["transfer", "bank", "badge", 5000, "社員食堂", undefined]);
   for (const t of creates) {
     assert.equal(t.payrollId, "p1");

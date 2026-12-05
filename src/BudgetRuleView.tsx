@@ -167,7 +167,7 @@ export function BudgetRuleView({ settings, today, onSave, onBack, showToast }: P
             <div className="field">
               <span className="field-label">区切りの合計</span>
               <YenInput value={total} onChange={setTotal} ariaLabel="区切りの合計" />
-              <p className="field-hint">使った額は、日常・満足・反省のタグが付いた支出（変動費）だけを数えます。家賃・税金・保険などタグのない支出は入りません。</p>
+              <p className="field-hint">使った額は、お金の種類が変動費の分類の支出だけを数えます。固定費の分類（家賃・税金・保険など）と給料明細の控除は入りません。</p>
             </div>
           </section>
         )}
@@ -176,7 +176,7 @@ export function BudgetRuleView({ settings, today, onSave, onBack, showToast }: P
             <div className="field">
               <span className="field-label">1日の額</span>
               <YenInput value={perDay} onChange={setPerDay} ariaLabel="1日の額" />
-              <p className="field-hint">週の予算は、この額×日数になります。使った額は、日常・満足・反省のタグが付いた支出（変動費）だけを数えます。</p>
+              <p className="field-hint">週の予算は、この額×日数になります。使った額は、お金の種類が変動費の分類の支出だけを数えます。</p>
             </div>
           </section>
         )}

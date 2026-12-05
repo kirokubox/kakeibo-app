@@ -15,6 +15,7 @@ import {
   recallFavorite,
   selectableAccounts,
   selectableCategoryGroups,
+  draftTagOf,
   tagAfterCategoryChange,
   tagOptions,
   usageHint,
@@ -23,7 +24,7 @@ import type { EntryDraft } from "../src/entryLogic.js";
 import type { Category } from "../src/types.js";
 import { account, category, T0, T1, tx } from "./fixtures.js";
 
-// 架空の分類：食費（日常が初期値）・趣味（満足か反省を選ぶ）・固定費（タグなし）・給与（収入）
+// 架空の分類：食費（変動費）・趣味（変動費）・固定費（固定費）・給与（収入）。種類は古い形の tagMode から決まる（none→固定費）
 const categories: Category[] = [
   category("pF", { name: "食費", order: 0 }),
   category("cMeal", { parentId: "pF", name: "ごはん", tagMode: "defaultDaily", order: 0 }),
@@ -37,29 +38,37 @@ const categories: Category[] = [
 const accounts = [account("a1", { name: "財布", order: 0 }), account("a2", { name: "銀行", group: "bank", order: 0 })];
 
 function draft(extra: Partial<EntryDraft> = {}): EntryDraft {
-  return { ...emptyDraft("expense", "2026-10-25"), accountId: "a1", categoryId: "cMeal", amount: 800, tag: "daily", ...extra };
+  return { ...emptyDraft("expense", "2026-10-25"), accountId: "a1", categoryId: "cMeal", amount: 800, tag: null, ...extra };
 }
 
-test("タグの選択肢：日常が初期値＝3つ、満足か反省＝2つ、タグなし・収入＝なし", () => {
+test("タグの選択肢：変動費の分類は 見直し・満足、固定費の分類・収入は出さない", () => {
   const meal = categories.find((c) => c.id === "cMeal")!;
   const game = categories.find((c) => c.id === "cGame")!;
   const rent = categories.find((c) => c.id === "cRent")!;
-  assert.deepEqual(tagOptions("expense", meal), ["daily", "satisfied", "regret"]);
-  assert.deepEqual(tagOptions("expense", game), ["satisfied", "regret"]);
+  assert.deepEqual(tagOptions("expense", meal), ["regret", "satisfied"]);
+  assert.deepEqual(tagOptions("expense", game), ["regret", "satisfied"]);
+  assert.deepEqual(tagOptions("expense", { ...rent, costType: "variable" }), ["regret", "satisfied"]); // 決めた種類が優先
   assert.deepEqual(tagOptions("expense", rent), []);
   assert.deepEqual(tagOptions("income", meal), []);
   assert.deepEqual(tagOptions("expense", undefined), []);
 });
 
-test("分類を選んだときのタグ：日常が初期値なら日常、満足か反省を選ぶなら未選択、タグなしなら消す", () => {
+test("古い保存値の読み替え：日常→付けない（null）、満足→満足、反省→見直し", () => {
+  assert.equal(draftTagOf("daily"), null);
+  assert.equal(draftTagOf("satisfied"), "satisfied");
+  assert.equal(draftTagOf("regret"), "regret");
+  assert.equal(draftTagOf(undefined), null);
+  assert.equal(draftFromTransaction(tx("t1", { tag: "daily" }))!.tag, null);
+  assert.equal(draftFromTransaction(tx("t2", { tag: "regret" }))!.tag, "regret");
+});
+
+test("分類を選んだときのタグ：選べるなら残し、選べない分類では消す。付けないは null のまま", () => {
   const [meal, game, rent] = ["cMeal", "cGame", "cRent"].map((id) => categories.find((c) => c.id === id)!);
-  assert.equal(tagAfterCategoryChange(null, "expense", meal), "daily");
-  assert.equal(tagAfterCategoryChange(null, "expense", game), null);
-  assert.equal(tagAfterCategoryChange("daily", "expense", game), null); // 日常は満足か反省を選ぶ分類では選べない
-  assert.equal(tagAfterCategoryChange("satisfied", "expense", rent), null); // タグなしに替えたら消す
-  assert.equal(tagAfterCategoryChange("regret", "expense", meal), "regret"); // 選べるなら残す
+  assert.equal(tagAfterCategoryChange(null, "expense", meal), null);
+  assert.equal(tagAfterCategoryChange("daily", "expense", meal), null); // 古い日常は付けない
+  assert.equal(tagAfterCategoryChange("satisfied", "expense", rent), null); // 固定費の分類に替えたら消す
+  assert.equal(tagAfterCategoryChange("regret", "expense", meal), "regret");
   assert.equal(tagAfterCategoryChange("regret", "expense", game), "regret");
-  assert.equal(tagAfterCategoryChange("daily", "expense", meal), "daily");
 });
 
 test("保存の判定：資産・小分類・金額が必須", () => {
@@ -80,20 +89,11 @@ test("保存の判定：資産・小分類・金額が必須", () => {
   assert.equal(checkDraft(draft({ content: "", memo: "" }), categories).ok, true); // 内容は空でも保存できる
 });
 
-test("保存の判定：満足か反省を選ぶ分類は、タグなしで保存できない", () => {
-  const noTag = checkDraft(draft({ categoryId: "cGame", tag: null }), categories);
-  assert.equal(noTag.ok === false && noTag.field, "tag");
-  assert.equal(noTag.ok === false && noTag.message, "満足か反省を選んでください");
+test("保存の判定：気持ちのタグは選ばなくても保存できる（付けない）", () => {
+  assert.equal(checkDraft(draft({ categoryId: "cGame", tag: null }), categories).ok, true);
   assert.equal(checkDraft(draft({ categoryId: "cGame", tag: "regret" }), categories).ok, true);
-  assert.equal(checkDraft(draft({ categoryId: "cMeal", tag: null }), categories).ok, true); // 日常が初期値の分類はいつでも保存できる
   assert.equal(checkDraft(draft({ categoryId: "cRent", tag: null }), categories).ok, true);
-});
-
-test("保存の判定：取り込んだ明細を直すときは、タグが空でも保存できる", () => {
-  const d = draft({ categoryId: "cGame", tag: null });
-  assert.equal(checkDraft(d, categories, "manual").ok, false);
-  assert.equal(checkDraft(d, categories, "import").ok, true);
-  assert.equal(checkDraft(d, categories, "recurring").ok, true);
+  assert.equal(checkDraft(draft({ categoryId: "cGame", tag: null }), categories, "import").ok, true);
 });
 
 test("収入はタグを付けない", () => {
@@ -110,9 +110,10 @@ test("下書き → 取引：空白を除き、source は manual、タグなし�
   assert.equal(t.source, "manual");
   assert.equal(t.content, "テスト店");
   assert.equal(t.memo, "友人 / 新宿");
-  assert.equal(t.tag, "daily");
+  assert.equal("tag" in t, false); // 付けない＝タグを持たない
   assert.equal(t.type, "expense");
-  const rent = draftToTransaction(draft({ categoryId: "cRent", tag: "daily" }), categories, base);
+  assert.equal(draftToTransaction(draft({ tag: "regret" }), categories, base).tag, "regret");
+  const rent = draftToTransaction(draft({ categoryId: "cRent", tag: "regret" }), categories, base); // 固定費の分類ではタグを持たない
   assert.equal("tag" in rent, false);
 });
 
@@ -135,7 +136,7 @@ test("振替・残高修正は入力画面の下書きにならない", () => {
 });
 
 test("続ける：種類・日付・資産が残り、ほかが空になる", () => {
-  const next = continueDraft(draft({ type: "income", date: "2026-10-20", accountId: "a2", categoryId: "cSalary", amount: 5, content: "x", memo: "y", tag: "daily" }));
+  const next = continueDraft(draft({ type: "income", date: "2026-10-20", accountId: "a2", categoryId: "cSalary", amount: 5, content: "x", memo: "y", tag: "satisfied" }));
   assert.deepEqual(next, { type: "income", date: "2026-10-20", accountId: "a2", categoryId: null, amount: null, content: "", memo: "", tag: null });
 });
 
@@ -178,12 +179,12 @@ test("分類パネル：種類に合う表示中のものだけ。小分類0件�
 });
 
 test("よく使う入力：下書き → ひな形 → 呼び出し", () => {
-  const tpl = draftToTemplate(draft({ content: " テスト店 ", memo: "m", tag: "daily" }));
-  assert.deepEqual(tpl, { type: "expense", amount: 800, accountId: "a1", content: "テスト店", memo: "m", categoryId: "cMeal", tag: "daily" });
+  const tpl = draftToTemplate(draft({ content: " テスト店 ", memo: "m", tag: "satisfied" }));
+  assert.deepEqual(tpl, { type: "expense", amount: 800, accountId: "a1", content: "テスト店", memo: "m", categoryId: "cMeal", tag: "satisfied" });
   const current = draft({ date: "2026-10-01", accountId: "a2", categoryId: null, amount: null, content: "", tag: null });
   const r = recallFavorite(tpl, current, accounts, categories)!;
   assert.equal(r.focus, "amount"); // 金額のテンキーを開く
-  assert.deepEqual(r.draft, { type: "expense", date: "2026-10-01", accountId: "a1", categoryId: "cMeal", amount: 800, content: "テスト店", memo: "m", tag: "daily" }); // 日付は今のまま
+  assert.deepEqual(r.draft, { type: "expense", date: "2026-10-01", accountId: "a1", categoryId: "cMeal", amount: 800, content: "テスト店", memo: "m", tag: "satisfied" }); // 日付は今のまま
 });
 
 test("よく使う入力：金額が空のひな形は、呼び出すと金額が空", () => {
@@ -234,8 +235,8 @@ test("よく使う入力：振替のひな形は段階4から呼び出せる（�
 });
 
 test("前回の分類・資産・タグの提案：違うときだけ出し、合わせると替わる", () => {
-  const current = draft({ accountId: "a1", categoryId: "cMeal", tag: "daily" });
-  assert.equal(usageHint({ accountId: "a1", categoryId: "cMeal", tag: "daily" }, current, accounts, categories), null); // 同じ
+  const current = draft({ accountId: "a1", categoryId: "cMeal", tag: "regret" });
+  assert.equal(usageHint({ accountId: "a1", categoryId: "cMeal", tag: "regret" }, current, accounts, categories), null); // 同じ
   const hint = usageHint({ accountId: "a2", categoryId: "cGame", tag: "satisfied" }, current, accounts, categories)!;
   assert.deepEqual(hint, { accountId: "a2", categoryId: "cGame", tag: "satisfied" });
   const applied = applyHint(current, hint);
@@ -244,7 +245,7 @@ test("前回の分類・資産・タグの提案：違うときだけ出し、�
   assert.equal(applied.tag, "satisfied");
   assert.equal(applied.amount, current.amount); // 金額などは触らない
   // 資産だけ違う
-  assert.deepEqual(usageHint({ accountId: "a2", categoryId: "cMeal", tag: "daily" }, current, accounts, categories), { accountId: "a2", categoryId: "cMeal", tag: "daily" });
+  assert.deepEqual(usageHint({ accountId: "a2", categoryId: "cMeal", tag: "regret" }, current, accounts, categories), { accountId: "a2", categoryId: "cMeal", tag: "regret" });
   // 前回のタグが空（取り込み明細）で資産と分類が同じなら出さない
   assert.equal(usageHint({ accountId: "a1", categoryId: "cMeal" }, current, accounts, categories), null);
 });

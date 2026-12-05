@@ -95,10 +95,10 @@ test("金額の範囲：下限・上限（含む）。残高修正は絶対値�
   assert.deepEqual(search(list, { amountMin: 200, amountMax: 600 }), ["b", "d"]);
 });
 
-test("タグ（日常・満足・反省・なし）と種類", () => {
+test("気持ちのタグ（見直し・満足・付けない）と種類。付けない＝タグなし・古い日常", () => {
   const list = [tx("a", { tag: "daily" }), tx("b", { tag: "satisfied" }), tx("c", { tag: "regret" }), tx("d"), tx("e", { type: "income" })];
   assert.deepEqual(search(list, { tags: ["satisfied", "regret"] }), ["b", "c"]);
-  assert.deepEqual(search(list, { tags: ["none"], types: ["expense"] }), ["d"]);
+  assert.deepEqual(search(list, { tags: ["none"], types: ["expense"] }), ["a", "d"]);
   assert.deepEqual(search(list, { types: ["income"] }), ["e"]);
 });
 
@@ -135,7 +135,7 @@ test("選んだ絞り込みの表示と、×で外す", () => {
   const chips = filterChips(f, accounts, cats, TODAY);
   assert.deepEqual(
     chips.map((c) => c.label),
-    ["今年", "テスト財布", "食費/ごはん", "100円以上", "タグなし", "支出"],
+    ["今年", "テスト財布", "食費/ごはん", "100円以上", "付けない", "支出"],
   );
   for (const c of chips) f = removeFilter(f, c.key);
   assert.deepEqual({ ...f, text: "" }, emptyFilter());

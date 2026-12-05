@@ -29,7 +29,7 @@ function yutori(extra: Partial<NonNullable<Reserve["yutori"]>> = {}, over: Parti
 }
 
 function ctx(over: Partial<YutoriContext> = {}): YutoriContext {
-  return { reserves: [yutori()], reserveMoves: [], transactions: [daily("t0", "2026-11-03", 1)], snapshots: [], settings: MANUAL, today: TODAY, makeBase, now: NOW, ...over };
+  return { reserves: [yutori()], reserveMoves: [], transactions: [daily("t0", "2026-11-03", 1)], categories: [], snapshots: [], settings: MANUAL, today: TODAY, makeBase, now: NOW, ...over };
 }
 
 /** 書き込みを今ある記録に反映する（開くたびの同期を再現） */

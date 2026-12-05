@@ -3,6 +3,7 @@
 //   使える額 ＝ 使える資産 − 生活防衛資金 − 取り置き残高 − 決まった出費（期限は次の給料日。給料日より前の収入は足さない）
 import { computeBalances, summarizeAccounts } from "./accountLogic.js";
 import { nextPayday, paydayOf } from "./businessDay.js";
+import { fixedCategoryIds } from "./categoryLogic.js";
 import { addDays, addMonths, daysInMonth, isLocalDate, toDateKey } from "./dateUtils.js";
 import { plannedCommitted, plannedStatuses } from "./plannedLogic.js";
 import { budgetForRange, dayAmountOn, dayTypeOf, LEGACY_PLAN_FROM, ruleAt } from "./dayBudgetLogic.js";
@@ -102,29 +103,30 @@ function spanDays(span: DateSpan): number {
 
 // ---- 変動費 ----
 
-/** 週・月の「使った額」に数える支出か：タグが日常・満足・反省 */
-export function isVariableExpense(t: Transaction): boolean {
-  return t.deletedAt === null && t.type === "expense" && (t.tag === "daily" || t.tag === "satisfied" || t.tag === "regret");
+/** 週・月の「使った額」に数える支出か：分類のお金の種類が変動費（v1.6.0。タグでは決めない）。給料明細の控除は入れない。fixed＝固定費の分類の id */
+export function isVariableExpense(t: Transaction, fixed: ReadonlySet<Id>): boolean {
+  if (t.deletedAt !== null || t.type !== "expense" || t.payrollId) return false;
+  return !(t.categoryId && fixed.has(t.categoryId));
 }
 
 /** 変動費の額：立替分を除き、取り置きから払った分を除く（枠から減るので使える額は減らない）。取り置きをこえた分は数える */
-export function variableAmount(t: Transaction, spent: ReadonlyMap<Id, number>): number {
-  if (!isVariableExpense(t)) return 0;
+export function variableAmount(t: Transaction, spent: ReadonlyMap<Id, number>, fixed: ReadonlySet<Id>): number {
+  if (!isVariableExpense(t, fixed)) return 0;
   return Math.max(0, countedExpense(t) - (spent.get(t.id) ?? 0));
 }
 
 /** 期間の変動費の合計 */
-export function variableSpent(txs: readonly Transaction[], span: DateSpan, spent: ReadonlyMap<Id, number>): number {
+export function variableSpent(txs: readonly Transaction[], span: DateSpan, spent: ReadonlyMap<Id, number>, fixed: ReadonlySet<Id>): number {
   let sum = 0;
-  for (const t of txs) if (inRange(t.date, span)) sum += variableAmount(t, spent);
+  for (const t of txs) if (inRange(t.date, span)) sum += variableAmount(t, spent, fixed);
   return sum;
 }
 
 /** 日ごとの変動費（start から days 日分） */
-export function variableByDay(txs: readonly Transaction[], start: string, days: number, spent: ReadonlyMap<Id, number>): Array<{ date: string; amount: number }> {
+export function variableByDay(txs: readonly Transaction[], start: string, days: number, spent: ReadonlyMap<Id, number>, fixed: ReadonlySet<Id>): Array<{ date: string; amount: number }> {
   const map = new Map<string, number>();
   for (const t of txs) {
-    const a = variableAmount(t, spent);
+    const a = variableAmount(t, spent, fixed);
     if (a > 0) map.set(t.date, (map.get(t.date) ?? 0) + a);
   }
   return Array.from({ length: days }, (_, i) => {
@@ -137,13 +139,13 @@ export function variableByDay(txs: readonly Transaction[], start: string, days: 
  * 区切り（月）の中の週ごとの使った額（変動費）。週は weekStart で区切り、区切りの始まり・終わりで切る。
  * ホームの予算のカードで「今月」を選んだときの棒（v0.19.0）
  */
-export function variableByWeek(txs: readonly Transaction[], span: DateSpan, weekStart: WeekStart, spent: ReadonlyMap<Id, number>): Array<{ start: string; end: string; amount: number }> {
+export function variableByWeek(txs: readonly Transaction[], span: DateSpan, weekStart: WeekStart, spent: ReadonlyMap<Id, number>, fixed: ReadonlySet<Id>): Array<{ start: string; end: string; amount: number }> {
   const weeks: Array<{ start: string; end: string; amount: number }> = [];
   let cur = span.start;
   while (cur <= span.end) {
     const weekEnd = addDays(weekStartOf(cur, weekStart), 6);
     const end = weekEnd < span.end ? weekEnd : span.end;
-    weeks.push({ start: cur, end, amount: variableSpent(txs, { start: cur, end }, spent) });
+    weeks.push({ start: cur, end, amount: variableSpent(txs, { start: cur, end }, spent, fixed) });
     cur = addDays(end, 1);
   }
   return weeks;
@@ -162,11 +164,12 @@ export function variableCategoryTotals(
   span: DateSpan,
   spent: ReadonlyMap<Id, number>,
 ): VariableCategoryTotal[] {
+  const fixed = fixedCategoryIds(categories);
   const byId = new Map(categories.map((category) => [category.id, category]));
   const totals = new Map<string, number>();
   for (const transaction of txs) {
     if (!inRange(transaction.date, span)) continue;
-    const amount = variableAmount(transaction, spent);
+    const amount = variableAmount(transaction, spent, fixed);
     if (amount <= 0) continue;
     const category = transaction.categoryId ? byId.get(transaction.categoryId) : undefined;
     const parentId = category ? (category.parentId ?? category.id) : "";
@@ -179,6 +182,34 @@ export function variableCategoryTotals(
       amount,
     }))
     .sort((a, b) => b.amount - a.amount || a.name.localeCompare(b.name, "ja"));
+}
+
+// ---- 分類の目安 ----
+
+export interface CategoryTargetRow {
+  id: Id;
+  name: string;
+  /** 区切りの中で使った額（払った出どころに関係なく、その分類の支出全部。立替分は除く） */
+  spent: number;
+  target: number;
+}
+
+/**
+ * 月（区切り）の目安を入れた分類ごとの使った額。取り置きから払った分も数える（予算の「使った額」とは別の数え方）。
+ * 給料明細の控除は数えない。使った割合が大きい順（同じなら並び順）。目安が1つも無ければ空
+ */
+export function categoryTargetRows(txs: readonly Transaction[], categories: readonly Category[], span: DateSpan): CategoryTargetRow[] {
+  const targeted = categories.filter((c) => c.deletedAt === null && c.kind === "expense" && c.parentId !== null && !!c.monthlyTarget);
+  if (targeted.length === 0) return [];
+  const spent = new Map<Id, number>();
+  for (const t of txs) {
+    if (t.deletedAt !== null || t.type !== "expense" || t.payrollId || !t.categoryId || !inRange(t.date, span)) continue;
+    spent.set(t.categoryId, (spent.get(t.categoryId) ?? 0) + countedExpense(t));
+  }
+  return targeted
+    .map((c, i) => ({ row: { id: c.id, name: c.name, spent: spent.get(c.id) ?? 0, target: c.monthlyTarget! }, i }))
+    .sort((a, b) => b.row.spent / b.row.target - a.row.spent / a.row.target || a.i - b.i)
+    .map((x) => x.row);
 }
 
 // ---- 給料 ----
@@ -771,6 +802,8 @@ export interface HomeSummary {
     /** この区切りの中で、ゆとりから払った額（予算の外。使った額には入らない。v1.5.0） */
     yutoriSpent: number;
   };
+  /** 分類の目安（今月の区切りの中。目安を入れた分類だけ） */
+  targets: CategoryTargetRow[];
   reserveTotal: number;
   /** 今の給料日が来ているのに給料がまだ入っていない（その給料日） */
   salaryPending: string | null;
@@ -806,15 +839,16 @@ export function summarizeHome(data: BudgetData, snapshots: readonly BudgetSnapsh
   const txs = data.transactions.filter((t) => t.deletedAt === null);
   const spentMap = spendByTx(data.reserveMoves);
   const usable = calcUsable(data, s, today);
+  const fixed = fixedCategoryIds(data.categories);
 
   const weekSpan = weekSpanOf(today, s, snapshots);
   const weekSnap = findSnapshot(snapshots, "week", weekSpan.start);
-  const weekSpent = variableSpent(txs, weekSpan, spentMap);
+  const weekSpent = variableSpent(txs, weekSpan, spentMap, fixed);
 
   const monthSpan = currentMonthSpan(s, today);
   const monthSnap = findSnapshot(snapshots, "month", monthSpan.start);
   const monthRangeNow = monthSnap ? { start: monthSnap.start, end: monthSnap.end } : monthSpan;
-  const monthSpent = variableSpent(txs, monthRangeNow, spentMap);
+  const monthSpent = variableSpent(txs, monthRangeNow, spentMap, fixed);
 
   const manual = isManualBudget(s);
   const period = paydayPeriodOf(today, s);
@@ -823,7 +857,7 @@ export function summarizeHome(data: BudgetData, snapshots: readonly BudgetSnapsh
   const weekDaysLeft = Math.min(daysBetween(today, weekSpan.end) + 1, usable.days);
   const weekCap = limit ? weekSpent + Math.floor((Math.max(0, usable.usable) * weekDaysLeft) / usable.days) : null;
   const weekFig = weekSnap ? cappedBudget(weekSnap.amount, weekCap) : null;
-  const barDates = variableByDay(txs, weekSpan.start, spanDays(weekSpan), spentMap);
+  const barDates = variableByDay(txs, weekSpan.start, spanDays(weekSpan), spentMap, fixed);
   const dayEnv = manual ? dayBudgetEnv(s) : null;
   const dayAmounts = dayEnv ? barDates.map((b) => dayAmountOn(dayEnv, b.date)) : null;
   const dayTypeIds = dayEnv && barDates.some((b) => ruleAt(dayEnv.plans, b.date)?.kind === "dayTypes") ? barDates.map((b) => dayTypeOf(ruleAt(dayEnv.plans, b.date), s.dayTypeOverrides, b.date)) : null;
@@ -857,10 +891,11 @@ export function summarizeHome(data: BudgetData, snapshots: readonly BudgetSnapsh
       remaining: monthFig ? monthFig.budget - monthSpent : null,
       budget: monthFig ? monthFig.budget : null,
       capped: monthFig?.capped ?? false,
-      weeks: variableByWeek(txs, monthRangeNow, s.weekStart ?? "monday", spentMap),
+      weeks: variableByWeek(txs, monthRangeNow, s.weekStart ?? "monday", spentMap, fixed),
       topCategories: variableCategoryTotals(txs, data.categories, monthRangeNow, spentMap).slice(0, 3),
       yutoriSpent: reserveSpentIn(data.reserveMoves, YUTORI_ID, monthRangeNow),
     },
+    targets: categoryTargetRows(txs, data.categories, monthRangeNow),
     reserveTotal: usable.reserveTotal,
     salaryPending,
     manual,
