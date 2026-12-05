@@ -281,6 +281,8 @@ export interface Settings {
   simpleMode?: boolean;
   /** 集計で隠す項目。無い場合は表示モードごとの既定を使う */
   hiddenSummarySections?: string[];
+  /** 集計項目の表示順。古い設定には無い */
+  summarySectionOrder?: string[];
 }
 
 /** データストア名ごとのレコード型 */

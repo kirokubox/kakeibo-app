@@ -1,12 +1,19 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { defaultSettings } from "../src/constants.js";
-import { hiddenSummarySections, isSummarySectionVisible, SUMMARY_SECTIONS } from "../src/summarySections.js";
+import { hiddenSummarySections, isSummarySectionVisible, moveSummarySection, summarySectionOrder, SUMMARY_SECTIONS } from "../src/summarySections.js";
 
 test("古い設定は通常表示ですべて出す", () => {
   const settings = defaultSettings();
   assert.deepEqual(hiddenSummarySections(settings), []);
   assert.ok(SUMMARY_SECTIONS.every(([key]) => isSummarySectionVisible(settings, key)));
+});
+
+test("保存した順番の未知・不足・重複を補う", () => {
+  const defaults = SUMMARY_SECTIONS.map(([key]) => key);
+  assert.deepEqual(summarySectionOrder(), defaults);
+  assert.deepEqual(summarySectionOrder(["asset", "unknown", "asset", "tag"]), ["asset", "tag", ...defaults.filter((key) => key !== "asset" && key !== "tag")]);
+  assert.deepEqual(moveSummarySection(defaults, "asset", "category").slice(0, 3), ["destination", "asset", "category"]);
 });
 
 test("かんたん表示の未選択時は3項目だけ出す", () => {

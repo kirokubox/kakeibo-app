@@ -124,6 +124,11 @@ test("収入の行き先：額面＝100%。控除｜固定費｜変動費（目�
   );
   assert.equal(dest.segments.reduce((s, g) => s + g.ratio, 0), 1);
   assert.equal(dest.over, 0);
+  for (const segment of dest.segments.filter((item) => item.key !== "remaining")) {
+    assert.equal(segment.details.reduce((sum, item) => sum + item.amount, 0), segment.amount);
+    assert.ok(segment.details.every((item) => item.amount !== 0 && item.grossRatio === item.amount / dest.gross));
+  }
+  assert.deepEqual(dest.segments.find((item) => item.key === "deduction")?.details.map((item) => item.label), ["税"]);
 });
 
 test("収入の行き先：給料明細を使っていない（控除が無い）期間は手取り＝100%。収入が無い期間は出さない。こえたら over", () => {
@@ -148,8 +153,26 @@ test("収入の行き先：取り置きの残高の増え（入れた−使っ�
   ] as ReserveMove[];
   const dest = incomeDestination({ transactions: txs, categories: cats, accounts: [], reserveMoves: moves }, OCT)!;
   assert.equal(dest.segments.find((s) => s.key === "savings")?.amount, 6000);
+  assert.equal(dest.segments.find((s) => s.key === "savings")?.details.reduce((sum, item) => sum + item.amount, 0), 6000);
   assert.equal(dest.segments.find((s) => s.label === "趣味")?.amount, 4000);
   assert.equal(dest.segments.find((s) => s.key === "remaining")?.amount, 90000);
+});
+
+test("収入の行き先：同名の取り置きも別行とし、内訳の合計は親行と一致する", () => {
+  const data = sampleData();
+  data.transactions = [tx("income", { type: "income", categoryId: "cPay", amount: 100000 })];
+  data.categories = cats;
+  data.reserves = [
+    { ...data.reserves[0], id: "rs1", name: "旅行" },
+    { ...data.reserves[0], id: "rs2", name: "旅行" },
+  ];
+  data.reserveMoves = [
+    { ...data.reserveMoves[0], id: "m1", reserveId: "rs1", amount: 3000 },
+    { ...data.reserveMoves[0], id: "m2", reserveId: "rs2", amount: 5000 },
+  ];
+  const savings = incomeDestination(data, OCT)!.segments.find((segment) => segment.key === "savings")!;
+  assert.deepEqual(savings.details.map((row) => [row.id, row.label, row.amount]), [["rs2", "旅行", 5000], ["rs1", "旅行", 3000]]);
+  assert.equal(savings.details.reduce((sum, row) => sum + row.amount, 0), savings.amount);
 });
 
 test("古いバックアップ（tagMode あり・タグ daily/satisfied/regret・種類と目安なし）が読めて、書き出しても同じ", () => {

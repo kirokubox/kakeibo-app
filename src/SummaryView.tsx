@@ -1,4 +1,5 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import type { PointerEvent } from "react";
 import type { ReactNode } from "react";
 import { AdjustSheet } from "./AdjustSheet";
 import { useAllData } from "./allData";
@@ -13,7 +14,7 @@ import { incomeDestination } from "./destinationLogic";
 import { computeAllocation } from "./reimburseLogic";
 import { spendByTx } from "./reserveLogic";
 import { SubscriptionView } from "./SubscriptionView";
-import { hiddenSummarySections, isSummarySectionVisible, SUMMARY_SECTIONS } from "./summarySections";
+import { hiddenSummarySections, isSummarySectionVisible, moveSummarySection, summarySectionOrder, SUMMARY_SECTIONS } from "./summarySections";
 import {
   PALETTE,
   TAG_KEYS,
@@ -93,6 +94,15 @@ export function SummaryView({ tabBar, today, weekStart, settings, version, onOpe
   const [selectedIncomeMonth, setSelectedIncomeMonth] = useState<number | null>(null);
   const [selectedPayday, setSelectedPayday] = useState<number | null>(null);
   const [showSections, setShowSections] = useState(false);
+  const [sectionOrder, setSectionOrder] = useState(() => summarySectionOrder(settings.summarySectionOrder));
+  const sectionOrderRef = useRef(sectionOrder);
+  const draggedSection = useRef<string | null>(null);
+  const [dropTarget, setDropTarget] = useState<string | null>(null);
+  useEffect(() => {
+    const next = summarySectionOrder(settings.summarySectionOrder);
+    sectionOrderRef.current = next;
+    setSectionOrder(next);
+  }, [settings.summarySectionOrder]);
   const [assetSel, setAssetSel] = useState<Id[]>([]);
   const [adjusting, setAdjusting] = useState<Transaction | null>(null);
   const [toast, showToast] = useToast();
@@ -104,7 +114,7 @@ export function SummaryView({ tabBar, today, weekStart, settings, version, onOpe
   const applied = useMemo(() => (txs ? computeAllocation(txs).applied : undefined), [txs]);
   const spend = useMemo(() => spendByTx((data?.reserveMoves ?? []).filter((m) => m.deletedAt === null)), [data]);
   const fixed = useMemo(() => fixedCategoryIds(categories ?? []), [categories]);
-  const destination = useMemo(() => (data && txs ? incomeDestination({ transactions: txs, categories: data.categories, accounts: data.accounts, reserveMoves: data.reserveMoves }, range, applied) : null), [data, txs, range.start, range.end, applied]); // eslint-disable-line react-hooks/exhaustive-deps
+  const destination = useMemo(() => (data && txs ? incomeDestination({ transactions: txs, categories: data.categories, accounts: data.accounts, reserveMoves: data.reserveMoves, reserves: data.reserves }, range, applied) : null), [data, txs, range.start, range.end, applied]); // eslint-disable-line react-hooks/exhaustive-deps
   const accountNames = useMemo(() => new Map((data?.accounts ?? []).map((a) => [a.id, a.name])), [data]);
 
   const totals = useMemo(() => (txs ? summarize(txs, range, applied) : null), [txs, range.start, range.end, applied]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -135,6 +145,26 @@ export function SummaryView({ tabBar, today, weekStart, settings, version, onOpe
   const toggleSection = (key: string) => {
     const hidden = hiddenSummarySections(settings);
     void onSettingsChange({ ...settings, hiddenSummarySections: hidden.includes(key) ? hidden.filter((item) => item !== key) : [...hidden, key] });
+  };
+  const [openDestinations, setOpenDestinations] = useState<string[]>([]);
+  const destinationId = (key: string, categoryId?: string) => `${key}:${categoryId ?? ""}`;
+  const onOrderPointerMove = (event: PointerEvent<HTMLButtonElement>) => {
+    if (!draggedSection.current) return;
+    const target = document.elementFromPoint(event.clientX, event.clientY)?.closest<HTMLElement>("[data-summary-key]")?.dataset.summaryKey;
+    setDropTarget(target && target !== draggedSection.current ? target : null);
+  };
+  const onOrderPointerUp = (event: PointerEvent<HTMLButtonElement>) => {
+    const from = draggedSection.current;
+    if (!from) return;
+    const target = document.elementFromPoint(event.clientX, event.clientY)?.closest<HTMLElement>("[data-summary-key]")?.dataset.summaryKey;
+    event.currentTarget.releasePointerCapture(event.pointerId);
+    draggedSection.current = null;
+    setDropTarget(null);
+    if (!target || target === from) return;
+    const next = moveSummarySection(sectionOrderRef.current, from, target);
+    sectionOrderRef.current = next;
+    setSectionOrder(next);
+    void onSettingsChange({ ...settings, summarySectionOrder: next });
   };
   const shortDate = (date: string) => `${Number(date.slice(5, 7))}/${Number(date.slice(8, 10))}`;
 
@@ -376,7 +406,7 @@ export function SummaryView({ tabBar, today, weekStart, settings, version, onOpe
         )}
 
         {visible("destination") && destination && (
-          <section className="card summary-section" aria-label="収入の行き先">
+          <section className="card summary-section" aria-label="収入の行き先" style={{ order: sectionOrder.indexOf("destination") + 1 }}>
             <h2>収入の行き先</h2>
             <p className="field-hint">{destination.deduction > 0 ? "額面" : "収入"} {formatYen(destination.gross)}{destination.deduction > 0 ? `　手取り ${formatYen(destination.takeHome)}` : ""}</p>
             <div className="dest-bar" role="img" aria-label={`収入の行き先：${destination.segments.map((g) => `${g.label}${percent(g.ratio)}`).join("、")}`}>
@@ -386,22 +416,24 @@ export function SummaryView({ tabBar, today, weekStart, settings, version, onOpe
               {destination.deduction > 0 && <span className="dest-line" style={{ left: `${destination.takeHomeRatio * 100}%` }} aria-hidden="true" />}
             </div>
             <ul className="list dest-list">
-              {destination.segments.map((g) => (
-                <li key={`${g.key}${g.categoryId ?? ""}`} className="list-row static">
-                  <span className="list-main">
-                    <span className="list-name"><span className={`legend-dot dest-${g.key}`} />{g.label}</span>
-                  </span>
-                  <span className="cat-ratio">{percent(g.ratio)}</span>
-                  <span className="list-amount">{formatYen(g.amount)}</span>
-                </li>
-              ))}
+              {destination.segments.map((g) => {
+                const id = destinationId(g.key, g.categoryId);
+                const open = openDestinations.includes(id);
+                return <li key={id}>
+                  {g.details.length > 0 ? <button type="button" className="list-row dest-row" aria-expanded={open} onClick={() => setOpenDestinations((current) => open ? current.filter((item) => item !== id) : [...current, id])}>
+                    <span className="list-main"><span className="list-name"><span className={`legend-dot dest-${g.key}`} />{g.label}</span></span>
+                    <span className="cat-ratio">{percent(g.ratio)}</span><span className="list-amount">{formatYen(g.amount)}</span><span className={`dest-chevron${open ? " open" : ""}`}>›</span>
+                  </button> : <div className="list-row static"><span className="list-main"><span className="list-name"><span className={`legend-dot dest-${g.key}`} />{g.label}</span></span><span className="cat-ratio">{percent(g.ratio)}</span><span className="list-amount">{formatYen(g.amount)}</span></div>}
+                  {open && <ul className="dest-details">{g.details.map((detail) => <li key={detail.id} className="dest-detail"><span>{detail.label}</span><span>{formatYen(detail.amount)}</span><span>{percent(detail.grossRatio)}</span></li>)}</ul>}
+                </li>;
+              })}
             </ul>
             {destination.over > 0 && <p className="field-hint">行き先が{destination.deduction > 0 ? "額面" : "収入"}を{formatYen(destination.over)}こえています</p>}
           </section>
         )}
 
         {visible("category") && breakdown && categories && (
-          <section className="card summary-section" aria-label={kind === "expense" ? "支出の内訳" : "収入の内訳"}>
+          <section className="card summary-section" aria-label={kind === "expense" ? "支出の内訳" : "収入の内訳"} style={{ order: sectionOrder.indexOf("category") + 1 }}>
             <h2>{kind === "expense" ? "支出の内訳" : "収入の内訳"}</h2>
             {comparisonNote && breakdown.rows.length > 0 && <p className="muted small comparison-range">{comparisonNote}</p>}
             <div className="segmented" role="group" aria-label="支出か収入か">
@@ -432,7 +464,7 @@ export function SummaryView({ tabBar, today, weekStart, settings, version, onOpe
         )}
 
         {visible("tag") && tags && (
-          <section className="card summary-section" aria-label="タグ別">
+          <section className="card summary-section" aria-label="タグ別" style={{ order: sectionOrder.indexOf("tag") + 1 }}>
             <h2>タグ別（支出）</h2>
             <ul className="tag-bars">
               {tags.rows.map((r) => (
@@ -472,7 +504,7 @@ export function SummaryView({ tabBar, today, weekStart, settings, version, onOpe
         )}
 
         {visible("budget") && data && (
-          <section className="card summary-section" aria-label="予算と実績">
+          <section className="card summary-section" aria-label="予算と実績" style={{ order: sectionOrder.indexOf("budget") + 1 }}>
             <h2>予算と実績</h2>
             <h3>週（直近12週）</h3>
             <BarChart
@@ -494,7 +526,7 @@ export function SummaryView({ tabBar, today, weekStart, settings, version, onOpe
         )}
 
         {visible("income") && data && (
-          <section className="card summary-section" aria-label="月ごとの収入と支出">
+          <section className="card summary-section" aria-label="月ごとの収入と支出" style={{ order: sectionOrder.indexOf("income") + 1 }}>
             <h2>月ごとの収入と支出（直近12か月）</h2>
             <BarChart
               labels={months12}
@@ -511,14 +543,14 @@ export function SummaryView({ tabBar, today, weekStart, settings, version, onOpe
           </section>
         )}
 
-        {visible("payday") && data && <section className="card summary-section" aria-label="給料日区切りの使える額">
+        {visible("payday") && data && <section className="card summary-section" aria-label="給料日区切りの使える額" style={{ order: sectionOrder.indexOf("payday") + 1 }}>
           <h2>給料日区切りの使える額（直近12区切り）</h2>
           <BarChart labels={paydayBars.map((b) => shortDate(b.start))} series={[{ key: "usable", label: "使える額", color: PALETTE[0], values: paydayBars.map((b) => b.usable) }]} ariaLabel="給料日区切りの使える額" onSelect={setSelectedPayday} />
           {selectedPayday !== null && paydayBars[selectedPayday] && (() => { const b = paydayBars[selectedPayday]; return <div className="chart-detail"><h3>{shortDate(b.start)}〜{shortDate(b.end)}</h3><p>{b.current ? "今日の時点" : "区切りの末日時点"}：{formatYen(b.usable)}</p></div>; })()}
         </section>}
 
         {visible("asset") && assets && (
-          <section className="card summary-section" aria-label="資産の残高の推移">
+          <section className="card summary-section" aria-label="資産の残高の推移" style={{ order: sectionOrder.indexOf("asset") + 1 }}>
             <h2>資産の残高の推移（月末）</h2>
             <LineChart labels={months12} series={assetSeries} ariaLabel="使える資産の合計と、選んだ資産の月末残高" />
             <Legend items={assetSeries.map((s) => ({ label: s.label, color: s.color }))} />
@@ -534,7 +566,7 @@ export function SummaryView({ tabBar, today, weekStart, settings, version, onOpe
         )}
 
         {visible("adjust") && adjust && (
-          <section className="card summary-section" aria-label="残高修正">
+          <section className="card summary-section" aria-label="残高修正" style={{ order: sectionOrder.indexOf("adjust") + 1 }}>
             <h2>残高修正</h2>
             {adjust.count === 0 ? (
               <p className="empty-note">この期間の残高修正はありません</p>
@@ -572,10 +604,22 @@ export function SummaryView({ tabBar, today, weekStart, settings, version, onOpe
         )}
 
         {visible("subscription") && data && txs && (
-          <SubscriptionView transactions={txs} recurrings={data.recurrings} reviews={data.subscriptionReviews} today={today} showToast={showToast} onChanged={onChanged} />
+          <div style={{ order: sectionOrder.indexOf("subscription") + 1 }}><SubscriptionView transactions={txs} recurrings={data.recurrings} reviews={data.subscriptionReviews} today={today} showToast={showToast} onChanged={onChanged} /></div>
         )}
-        <section className="card summary-section" aria-label="表示する項目"><button type="button" className="setting-row" onClick={() => setShowSections((current) => !current)}><span className="setting-label">表示する項目</span><Icon name="chevron-right" size={18} /></button>{showSections && <div className="summary-section-choices">{SUMMARY_SECTIONS.map(([key, label]) => <button key={key} type="button" className="setting-row" aria-pressed={visible(key)} onClick={() => toggleSection(key)}><span className="setting-label">{label}</span><span className="setting-value">{visible(key) ? "オン" : "オフ"}</span></button>)}</div>}</section>
-        <div className="fab-space" aria-hidden="true" />
+        <section className="card summary-section" aria-label="表示する項目" style={{ order: 10 }}>
+          <button type="button" className="setting-row" onClick={() => setShowSections((current) => !current)}><span className="setting-label">表示する項目</span><Icon name="chevron-right" size={18} /></button>
+          {showSections && <div className="summary-section-choices">
+            {sectionOrder.map((key) => {
+              const label = SUMMARY_SECTIONS.find(([item]) => item === key)?.[1] ?? key;
+              return <div key={key} className={`summary-order-row${dropTarget === key ? " drop-target" : ""}`} data-summary-key={key}>
+                <button type="button" className="setting-row" aria-pressed={visible(key)} onClick={() => toggleSection(key)}><span className="setting-label">{label}</span><span className="setting-value">{visible(key) ? "オン" : "オフ"}</span></button>
+                <button type="button" className="summary-drag-handle" aria-label={`${label}を並べ替える`} onPointerDown={(event) => { draggedSection.current = key; event.currentTarget.setPointerCapture(event.pointerId); }} onPointerMove={onOrderPointerMove} onPointerUp={onOrderPointerUp} onPointerCancel={() => { draggedSection.current = null; setDropTarget(null); }}>≡</button>
+              </div>;
+            })}
+            <button type="button" className="summary-order-reset" onClick={() => { const next = summarySectionOrder(); sectionOrderRef.current = next; setSectionOrder(next); void onSettingsChange({ ...settings, summarySectionOrder: undefined }); }}>最初の並びに戻す</button>
+          </div>}
+        </section>
+        <div className="fab-space" style={{ order: 11 }} aria-hidden="true" />
       </main>
       {tabBar}
       {adjusting && data?.accounts.find((a) => a.id === adjusting.accountId) && (

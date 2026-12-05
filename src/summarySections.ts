@@ -6,6 +6,24 @@ export const SUMMARY_SECTIONS = [
   ["asset", "資産の残高の推移"], ["adjust", "残高修正"], ["subscription", "サブスク見直し"],
 ] as const;
 
+/** 古い設定や将来の項目追加にも対応する表示順。未知と重複を除き、不足分は既定の順で補う。 */
+export function summarySectionOrder(saved?: readonly string[]): string[] {
+  const defaults = SUMMARY_SECTIONS.map(([key]) => key);
+  const known = new Set<string>(defaults);
+  const order = [...new Set((saved ?? []).filter((key) => known.has(key)))];
+  return [...order, ...defaults.filter((key) => !order.includes(key))];
+}
+
+export function moveSummarySection(order: readonly string[], from: string, to: string): string[] {
+  const next = summarySectionOrder(order);
+  const source = next.indexOf(from);
+  const target = next.indexOf(to);
+  if (source < 0 || target < 0 || source === target) return next;
+  next.splice(source, 1);
+  next.splice(target, 0, from);
+  return next;
+}
+
 const SIMPLE_VISIBLE = new Set(["category", "income", "asset"]);
 
 export function hiddenSummarySections(settings: Settings): string[] {

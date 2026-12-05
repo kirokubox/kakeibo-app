@@ -5,7 +5,7 @@ import { costTypeOf } from "./categoryLogic.js";
 import { countedExpense, inRange, summarize } from "./periodLogic.js";
 import type { AppliedReturns, DateRange } from "./periodLogic.js";
 import { moveDelta } from "./reserveLogic.js";
-import type { Account, Category, Id, ReserveMove, Transaction } from "./types.js";
+import type { Account, Category, Id, Reserve, ReserveMove, Transaction } from "./types.js";
 
 export type DestinationKey = "deduction" | "fixed" | "variable" | "other" | "savings" | "remaining";
 
@@ -18,6 +18,15 @@ export interface DestinationSegment {
   amount: number;
   /** 帯の全体に対する割合（0〜1） */
   ratio: number;
+  /** 行を開いたときの内訳。割合の分母は帯ではなく額面 */
+  details: DestinationDetail[];
+}
+
+export interface DestinationDetail {
+  id: string;
+  label: string;
+  amount: number;
+  grossRatio: number;
 }
 
 export interface Destination {
@@ -37,6 +46,19 @@ export interface DestinationData {
   categories: readonly Category[];
   accounts: readonly Account[];
   reserveMoves: readonly ReserveMove[];
+  reserves?: readonly Reserve[];
+}
+
+type DetailAmounts = Map<string, { label: string; amount: number }>;
+
+function detailRows(amounts: DetailAmounts, gross: number): DestinationDetail[] {
+  return [...amounts].filter(([, value]) => value.amount !== 0)
+    .sort((a, b) => b[1].amount - a[1].amount || a[1].label.localeCompare(b[1].label, "ja"))
+    .map(([id, value]) => ({ id, label: value.label, amount: value.amount, grossRatio: value.amount / gross }));
+}
+
+function add(amounts: DetailAmounts, id: string, label: string, amount: number): void {
+  amounts.set(id, { label, amount: (amounts.get(id)?.amount ?? 0) + amount });
 }
 
 /** 取り置き・貯金＝期間の取り置きの残高の増え（入れた−戻した−使った。マイナスは 0）＋使える資産から含めない資産への振替（差し引き。マイナスは 0） */
@@ -61,40 +83,67 @@ export function incomeDestination(data: DestinationData, range: DateRange, appli
   const byId = new Map(data.categories.map((c) => [c.id, c]));
   let deduction = 0;
   let fixed = 0;
+  const deductions: DetailAmounts = new Map();
+  const fixedDetails: DetailAmounts = new Map();
+  const variableDetails = new Map<Id, DetailAmounts>();
+  const otherDetails: DetailAmounts = new Map();
   const variableBy = new Map<Id, number>();
   let variable = 0;
   for (const t of data.transactions) {
     if (t.deletedAt !== null || t.type !== "expense" || !inRange(t.date, range)) continue;
     const a = countedExpense(t);
     const c = t.categoryId ? byId.get(t.categoryId) : undefined;
-    if (t.payrollId) deduction += a;
-    else if (c && costTypeOf(c) === "fixed") fixed += a;
+    if (t.payrollId) {
+      deduction += a;
+      const label = t.memo.trim() || c?.name || "控除";
+      add(deductions, label, label, a);
+    } else if (c && costTypeOf(c) === "fixed") {
+      fixed += a;
+      add(fixedDetails, c.id, c.name, a);
+    }
     else {
       variable += a;
       const parent = c?.parentId ? byId.get(c.parentId) : undefined;
       const selected = parent?.monthlyTarget ? parent : c?.monthlyTarget ? c : undefined;
-      if (selected) variableBy.set(selected.id, (variableBy.get(selected.id) ?? 0) + a);
+      if (selected) {
+        variableBy.set(selected.id, (variableBy.get(selected.id) ?? 0) + a);
+        const details = variableDetails.get(selected.id) ?? new Map();
+        add(details, c?.id ?? "unknown", c?.name ?? "分類不明", a);
+        variableDetails.set(selected.id, details);
+      } else add(otherDetails, parent?.id ?? c?.id ?? "unknown", parent?.name ?? (c?.parentId ? "分類不明" : c?.name ?? "分類不明"), a);
     }
   }
   const savings = savingsOf(data, range);
   const parts: Array<Omit<DestinationSegment, "ratio">> = [];
-  if (deduction > 0) parts.push({ key: "deduction", label: "控除", amount: deduction });
-  if (fixed > 0) parts.push({ key: "fixed", label: "固定費", amount: fixed });
+  if (deduction > 0) parts.push({ key: "deduction", label: "控除", amount: deduction, details: detailRows(deductions, gross) });
+  if (fixed > 0) parts.push({ key: "fixed", label: "固定費", amount: fixed, details: detailRows(fixedDetails, gross) });
   let targeted = 0;
   [...variableBy.entries()]
     .sort((a, b) => b[1] - a[1])
     .forEach(([id, amount]) => {
       if (amount <= 0) return;
       targeted += amount;
-      parts.push({ key: "variable", categoryId: id, label: byId.get(id)?.name ?? "分類不明", amount });
+      parts.push({ key: "variable", categoryId: id, label: byId.get(id)?.name ?? "分類不明", amount, details: detailRows(variableDetails.get(id) ?? new Map(), gross) });
     });
   const other = variable - targeted;
-  if (other > 0) parts.push({ key: "other", label: variableBy.size > 0 ? "その他の変動費" : "変動費", amount: other });
-  if (savings > 0) parts.push({ key: "savings", label: "取り置き・貯金", amount: savings });
+  if (other > 0) parts.push({ key: "other", label: variableBy.size > 0 ? "その他の変動費" : "変動費", amount: other, details: detailRows(otherDetails, gross) });
+  if (savings > 0) {
+    const reserveAmounts: DetailAmounts = new Map();
+    const reserveNames = new Map((data.reserves ?? []).map((r) => [r.id, r.name]));
+    for (const move of data.reserveMoves) {
+      if (move.deletedAt !== null || !inRange(move.date, range)) continue;
+      add(reserveAmounts, move.reserveId, reserveNames.get(move.reserveId) ?? "取り置き", moveDelta(move));
+    }
+    const reserveTotal = [...reserveAmounts.values()].reduce((sum, value) => sum + value.amount, 0);
+    if (reserveTotal <= 0) reserveAmounts.clear();
+    const transferAmount = savings - Math.max(0, reserveTotal);
+    if (transferAmount > 0) add(reserveAmounts, "transfer", "含めない資産への振替", transferAmount);
+    parts.push({ key: "savings", label: "取り置き・貯金", amount: savings, details: detailRows(reserveAmounts, gross) });
+  }
   const used = parts.reduce((s, p) => s + p.amount, 0);
   const over = Math.max(0, used - gross);
   const remaining = Math.max(0, gross - used);
-  if (remaining > 0) parts.push({ key: "remaining", label: "残り", amount: remaining });
+  if (remaining > 0) parts.push({ key: "remaining", label: "残り", amount: remaining, details: [] });
   const whole = Math.max(gross, used);
   return {
     gross,
