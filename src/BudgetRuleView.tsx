@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { budgetOverspend, currentMonthSpan, isManualBudget, nextPeriodStart, resolvePlans } from "./budgetLogic";
+import { budgetOverspend, currentMonthSpan, isManualBudget, nextPeriodStart, resolvePlans, upcomingBudgetPlan, upcomingBudgetText, withoutUpcomingPlans } from "./budgetLogic";
 import { useBudgetBundle } from "./budgetStore";
 import { cycleSequence, defaultByWeekday, defaultDayTypes, OFF_TYPE_ID, ruleAt, WORK_TYPE_ID, withPlan } from "./dayBudgetLogic";
 import { isLocalDate } from "./dateUtils";
@@ -134,6 +134,20 @@ export function BudgetRuleView({ settings, today, onSave, onBack, showToast, onO
     }
   };
 
+  // v2.1.0：予約した変更（次の区切りからの決め方）。画面の上に帯で出し、取り消せる
+  const upcoming = upcomingBudgetPlan(settings, today);
+  const cancelUpcoming = async () => {
+    setBusy(true);
+    try {
+      await onSave({ ...settings, budgetPlans: withoutUpcomingPlans(settings, today) });
+      showToast("予約した変更を取り消しました", 5000);
+    } catch (e) {
+      showToast(e instanceof Error ? e.message : "取り消せませんでした");
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const unchangedAuto = method === "auto" && !isManualBudget(settings);
   const canSave = !busy && (method === "auto" ? !unchangedAuto : entry !== null);
   const setType = (id: string, patch: Partial<DayType>) => setTypes((list) => list.map((t) => (t.id === id ? { ...t, ...patch } : t)));
@@ -147,6 +161,14 @@ export function BudgetRuleView({ settings, today, onSave, onBack, showToast, onO
         <h1 className="topbar-title">予算の決め方</h1>
       </header>
       <main className="content">
+        {upcoming && (
+          <div className="payroll-note upcoming-plan" role="status">
+            <span>{upcomingBudgetText(upcoming)}。下は今の決め方です。</span>
+            <button type="button" className="text-btn" disabled={busy} onClick={() => void cancelUpcoming()}>
+              取り消す
+            </button>
+          </div>
+        )}
         <section className="card settings-group">
           <h2>決め方</h2>
           <ul className="choice-list" aria-label="予算の決め方">
@@ -255,7 +277,7 @@ export function BudgetRuleView({ settings, today, onSave, onBack, showToast, onO
                 </button>
               ))}
             </div>
-            <p className="field-hint">変える日より前の予算の記録は変わりません。{when === "next" ? "おすすめは次の区切りからです。" : ""}</p>
+            <p className="field-hint">変える日より前の予算の記録は変わりません。{when === "next" ? "おすすめは次の区切りからです。" : ""}{upcoming ? "予約している変更は、保存するとこの内容に置き換わります。" : ""}</p>
           </section>
         )}
         {!already && method !== "auto" && <p className="settings-foot">今の区切りの始まりから、この予算で数えます。</p>}

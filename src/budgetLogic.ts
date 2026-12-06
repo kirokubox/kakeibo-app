@@ -4,15 +4,15 @@
 import { computeBalances, summarizeAccounts } from "./accountLogic.js";
 import { nextPayday, paydayOf } from "./businessDay.js";
 import { fixedCategoryIds } from "./categoryLogic.js";
-import { addDays, addMonths, daysInMonth, isLocalDate, toDateKey } from "./dateUtils.js";
+import { addDays, addMonths, daysInMonth, formatMonthDayWeekday, isLocalDate, toDateKey } from "./dateUtils.js";
 import { plannedCommitted, plannedStatuses } from "./plannedLogic.js";
 import { budgetForRange, dayAmountOn, dayTypeOf, LEGACY_PLAN_FROM, ruleAt } from "./dayBudgetLogic.js";
 import type { DayBudgetEnv } from "./dayBudgetLogic.js";
-import { isYen } from "./money.js";
+import { formatYen, isYen } from "./money.js";
 import { countedExpense, inRange, monthRange, weekRange, weekStartOf } from "./periodLogic.js";
 import { reserveBalances, reserveSpentIn, spendByTx, totalReserveBalance, YUTORI_ID } from "./reserveLogic.js";
 import { paydaysBetween, recurringOccurrencesBetween } from "./scheduleLogic.js";
-import type { Account, Base, BudgetBasis, BudgetMode, BudgetPlanEntry, BudgetSnapshot, Category, DataSet, DayType, HolidayShift, Id, Recurring, Settings, Transaction, TransactionTemplate, WeekStart } from "./types.js";
+import type { Account, Base, BudgetBasis, BudgetMode, BudgetPlanEntry, BudgetRule, BudgetSnapshot, Category, DataSet, DayType, HolidayShift, Id, Recurring, Settings, Transaction, TransactionTemplate, WeekStart } from "./types.js";
 
 export type BudgetData = Pick<DataSet, "accounts" | "categories" | "transactions" | "recurrings" | "reserves" | "reserveMoves" | "plannedExpenses">;
 /** weekStart は省略すると月曜始まり */
@@ -924,4 +924,45 @@ export function backupNotice(s: Pick<Settings, "lastBackupAt" | "backupReminderD
   if (!isLocalDate(lastDay)) return null;
   const days = daysBetween(lastDay, today);
   return days >= s.backupReminderDays ? `最後のバックアップから${days}日たちました` : null;
+}
+
+/* ---- v2.1.0：予約した予算の変更（予算の決め方の画面の帯・ホームの当日の1行） ---- */
+
+/** 予算の決め方を短い言葉に（「区切りの合計 60,000円」「1日 1,500円」「日の種類ごと（仕事日 1,000円・休日 3,000円）」） */
+export function budgetRuleText(rule: BudgetRule): string {
+  if (rule.kind === "monthTotal") return `区切りの合計 ${formatYen(rule.amount)}`;
+  if (rule.kind === "perDay") return `1日 ${formatYen(rule.amount)}`;
+  const parts = rule.types.filter((t) => t.amount > 0).map((t) => `${t.name} ${formatYen(t.amount)}`);
+  return parts.length > 0 ? `日の種類ごと（${parts.join("・")}）` : "日の種類ごと";
+}
+
+/**
+ * まだ効いていない（明日以降に始まる）予算の決め方。自分で決めているときだけ。いちばん早いもの。
+ * 「次の区切りから」で保存すると、ここに入る（保存の形は今までどおり budgetPlans の1項目）。
+ */
+export function upcomingBudgetPlan(s: BudgetSettings, today: string): BudgetPlanEntry | null {
+  if (!isManualBudget(s)) return null;
+  return resolvePlans(s).find((p) => p.from > today) ?? null;
+}
+
+/** 予約した変更を取り消した決め方（明日以降に始まる項目を消す）。今日までに始まったものは変えない */
+export function withoutUpcomingPlans(s: BudgetSettings, today: string): BudgetPlanEntry[] {
+  return resolvePlans(s).filter((p) => p.from <= today);
+}
+
+/** 帯の文：「12/25(木)から、1日 1,500円 に変わります」 */
+export function upcomingBudgetText(entry: BudgetPlanEntry): string {
+  return `${formatMonthDayWeekday(entry.from)}から、${budgetRuleText(entry.rule)} に変わります`;
+}
+
+/**
+ * ホームの予算カードの当日だけの1行：今日から決め方が変わったとき（前の決め方があり、今日に始まる項目がある）。
+ * 次の日には出さない（本人 2026-12-06「その案で出していいよ」）。初めて決めた日（前の決め方が無い）は出さない。
+ */
+export function budgetChangedTodayText(s: BudgetSettings, today: string): string | null {
+  if (!isManualBudget(s)) return null;
+  const plans = resolvePlans(s);
+  const todayPlan = plans.find((p) => p.from === today);
+  if (!todayPlan || !plans.some((p) => p.from < today)) return null;
+  return `今日から予算の決め方が変わりました（${budgetRuleText(todayPlan.rule)}）`;
 }

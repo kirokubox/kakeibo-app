@@ -98,6 +98,7 @@
     "tests/payMonths.test.ts",
     "tests/v170.test.ts",
     "tests/v180.test.ts",
-    "tests/v190.test.ts"
+    "tests/v190.test.ts",
+    "tests/v210.test.ts"
   ]
 }

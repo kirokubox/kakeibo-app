@@ -683,6 +683,8 @@ button.home-card:active { background: var(--kb-surface-2); }
 .week-top-categories ul { display: grid; gap: var(--kb-space-1); margin: 0; padding: 0; list-style: none; }
 .week-top-categories li { display: flex; justify-content: space-between; gap: var(--kb-space-3); color: var(--kb-text-2); font-size: var(--kb-fs-s); font-variant-numeric: tabular-nums; }
 .home-limit { color: var(--kb-text-2); font-size: var(--kb-fs-s); font-variant-numeric: tabular-nums; }
+/* v2.1.0：予算の決め方が今日から変わった日だけの1行 */
+.home-change { color: var(--kb-accent-strong); font-size: var(--kb-fs-s); font-weight: 600; }
 .debit-list .list-row.static { align-items: flex-start; }
 .debit-list .caution { color: var(--kb-caution, #b3261e); }
 .outlook-table .cell-ref { color: var(--kb-text-2); font-style: italic; }
@@ -874,7 +876,8 @@ button.home-card:active { background: var(--kb-surface-2); }
 .return-btn { min-height: 40px; padding: 0 var(--kb-space-3); font-size: var(--kb-fs-s); }
 /* v1.4.1：お知らせの右のボタンを縦に折り返さない（スマホで「戻す・延ばす」が4行に割れた。本人のスクショ 2026-12-02） */
 .payroll-note > span { flex: 1; min-width: 0; }
-.payroll-note .text-btn { flex: none; white-space: nowrap; padding: 0 var(--kb-space-2); }
+/* v2.1.0：帯の中の文字ボタンは帯の文字と同じ13px（行の右の文字ボタン。文字の役割の表の案） */
+.payroll-note .text-btn { flex: none; white-space: nowrap; padding: 0 var(--kb-space-2); font-size: var(--kb-fs-s); font-weight: 600; }
 
 /* v1.5.0 日ごとの予算：予算の決め方の画面・日の種類のカレンダー */
 .day-type-field { margin-bottom: var(--kb-space-3); }

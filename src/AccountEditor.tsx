@@ -201,6 +201,8 @@ export function AccountEditor({ account, accounts, balance, onBack, onDone, init
                 </button>
               ))}
             </div>
+            {/* v2.1.0：デビットはカードではなく口座の出金（使ったその場で引かれる）。カードとして登録する間違いを防ぐ一言 */}
+            {isNew && isCard && <p className="field-hint">デビットカードは、ここではなく銀行の資産で入れます（使ったその場で口座から引かれるため）。払ったときは資産にその銀行を選びます。</p>}
           </div>
 
           <label className="toggle-row">

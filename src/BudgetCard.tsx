@@ -89,6 +89,8 @@ interface Common {
   onOpenRule?: () => void;
   /** 今週・今月の切り替え（あるときは見出しの代わりに出し、期間は下に小さく） */
   switcher?: ReactNode;
+  /** 予算の決め方が今日から変わった日だけの1行（v2.1.0。次の日には出さない） */
+  changeNote?: string | null;
 }
 
 function CardHead({ switcher, label, period, menu }: { switcher?: ReactNode; label: string; period: string; menu: ReactNode }) {
@@ -177,7 +179,7 @@ type BarExtras = Pick<BarProps, "dayAmounts" | "dayTypeIds" | "onPickDay">;
 const CAPPED_NOTE = "予算より使える額が少ないため、使える額で出しています";
 
 /** 一番大きい数字のカード(今週)。設定 homeMainFigure で「あと◯円」か「使った額」を大きく出す */
-export function WeekCard({ week, bars, dayAmounts, dayTypeIds, onPickDay, topCategories, figure, today, hasData, onRecalc, onOpenRule, limitText, manual, switcher, simple = false }: Common & BarExtras & { week: BudgetFigure; bars: BarProps["bars"]; topCategories: Array<{ id: string | null; name: string; amount: number }>; figure: HomeMainFigure; today: string; hasData: boolean; /** かんたん表示：予算の決め直しの「…」を出さない */ simple?: boolean }) {
+export function WeekCard({ week, bars, dayAmounts, dayTypeIds, onPickDay, topCategories, figure, today, hasData, onRecalc, onOpenRule, limitText, manual, switcher, changeNote, simple = false }: Common & BarExtras & { week: BudgetFigure; bars: BarProps["bars"]; topCategories: Array<{ id: string | null; name: string; amount: number }>; figure: HomeMainFigure; today: string; hasData: boolean; /** かんたん表示：予算の決め直しの「…」を出さない */ simple?: boolean }) {
   const budget = week.budget;
   return (
     <section className="card home-card main-card" aria-label="今週">
@@ -216,6 +218,7 @@ export function WeekCard({ week, bars, dayAmounts, dayTypeIds, onPickDay, topCat
               </span>
             </>
           )}
+          {changeNote && <span className="home-change">{changeNote}</span>}
           <DayBars bars={bars} today={today} dayAmounts={dayAmounts} dayTypeIds={dayTypeIds} onPickDay={onPickDay} />
           <TopCategories label="今週多かったもの" categories={topCategories} />
           <InfoNote label="数え方">
@@ -230,7 +233,7 @@ export function WeekCard({ week, bars, dayAmounts, dayTypeIds, onPickDay, topCat
 }
 
 /** 今月の予算のカード */
-export function MonthCard({ month, hasData, onRecalc, onOpenRule, onOpenPayroll, onOpenYutori, limitText, manual, switcher, today }: Common & { /** ゆとりの詳細を開く（「ゆとりから使った額」の行から） */ onOpenYutori?: () => void; month: BudgetFigure & { weeks?: Array<{ start: string; end: string; amount: number }>; topCategories?: Array<{ id: string | null; name: string; amount: number }>; yutoriSpent?: number }; hasData: boolean; today: string }) {
+export function MonthCard({ month, hasData, onRecalc, onOpenRule, onOpenPayroll, onOpenYutori, limitText, manual, switcher, changeNote, today }: Common & { /** ゆとりの詳細を開く（「ゆとりから使った額」の行から） */ onOpenYutori?: () => void; month: BudgetFigure & { weeks?: Array<{ start: string; end: string; amount: number }>; topCategories?: Array<{ id: string | null; name: string; amount: number }>; yutoriSpent?: number }; hasData: boolean; today: string }) {
   const budget = month.budget;
   return (
     <section className={`card home-card${switcher ? " main-card" : ""}`} aria-label="今月の予算">
@@ -262,6 +265,7 @@ export function MonthCard({ month, hasData, onRecalc, onOpenRule, onOpenPayroll,
             <span>使った額 {formatYen(month.spent)}</span>
             <span>予算 {formatYen(budget)}</span>
           </span>
+          {changeNote && <span className="home-change">{changeNote}</span>}
           {month.yutoriSpent !== undefined && month.yutoriSpent > 0 && (
             <span className="home-sub">
               {onOpenYutori ? (

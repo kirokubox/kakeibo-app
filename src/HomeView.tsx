@@ -7,7 +7,7 @@ import { backupFileName } from "./backup";
 import type { EntryMode } from "./EntryView";
 import { debitDueNotices, upcomingCardDebits } from "./cardDebitLogic";
 import { BudgetSwitchCard, TargetCard } from "./BudgetCard";
-import { backupNotice, dayTypeInfo, overridesAfterPick, summarizeHome } from "./budgetLogic";
+import { backupNotice, budgetChangedTodayText, dayTypeInfo, overridesAfterPick, summarizeHome } from "./budgetLogic";
 import { DayTypeSheet } from "./DayTypeSheet";
 import { recalcBudget, useBudgetBundle } from "./budgetStore";
 import { formatMonthDayWeekday, formatMonthJa, nowIso, todayKey } from "./dateUtils";
@@ -238,6 +238,7 @@ export function HomeView({ tabBar, today, version, settings, onOpenSettings, onO
                 limitText: summary.limit ? `使い切れる上限：週 ${formatYen(summary.limit.week)}` : null,
                 simple: settings.simpleMode === true,
                 onOpenRule: () => onOpenSettingsTo({ page: "budgetRule" }),
+                changeNote: budgetChangedTodayText(settings, today),
               }}
               month={
                 settings.simpleMode
@@ -251,6 +252,7 @@ export function HomeView({ tabBar, today, version, settings, onOpenSettings, onO
                       today,
                       onOpenRule: () => onOpenSettingsTo({ page: "budgetRule" }),
                       onOpenYutori: openYutori,
+                      changeNote: budgetChangedTodayText(settings, today),
                       limitText: summary.limit && summary.limit.month !== null ? `使い切れる上限：月 ${formatYen(summary.limit.month)}` : null,
                     }
               }
