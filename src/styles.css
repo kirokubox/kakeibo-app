@@ -902,7 +902,8 @@ button.home-card:active { background: var(--kb-surface-2); }
 .target-fill { display: block; height: 100%; border-radius: var(--kb-radius-pill); background: var(--kb-accent); }
 .target-list .over .target-fill { background: var(--kb-danger); }
 .target-list .over .target-amount { color: var(--kb-danger); }
-.target-more { align-self: flex-end; min-height: var(--kb-tap); padding: 0 var(--kb-space-2); border: 0; background: transparent; color: var(--kb-accent-strong); font-size: var(--kb-fs-s); }
+/* v2.0.1：後ろの .link-btn（font: inherit・padding: 0）に負けて、見出しの右の「編集」「すべて ›」が本文の大きさ・余白なしになっていた */
+.link-btn.target-more, .target-more { align-self: flex-end; min-height: var(--kb-tap); padding: 0 var(--kb-space-2); border: 0; background: transparent; color: var(--kb-accent-strong); font-size: var(--kb-fs-s); }
 .dest-bar { position: relative; display: flex; height: 18px; border-radius: var(--kb-radius-s); background: var(--kb-surface-2); overflow: hidden; margin: var(--kb-space-2) 0; }
 .dest-seg { display: block; height: 100%; min-width: 2px; }
 .dest-line { position: absolute; top: 0; bottom: 0; width: 2px; margin-left: -1px; background: var(--kb-text); }
