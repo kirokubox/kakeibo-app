@@ -97,7 +97,7 @@ test("金額の範囲：下限・上限（含む）。残高修正は絶対値�
 
 test("気持ちのタグ（見直し・満足・付けない）と種類。付けない＝タグなし・古い日常", () => {
   const list = [tx("a", { tag: "daily" }), tx("b", { tag: "satisfied" }), tx("c", { tag: "regret" }), tx("d"), tx("e", { type: "income" })];
-  assert.deepEqual(search(list, { tags: ["satisfied", "regret"] }), ["b", "c"]);
+  assert.deepEqual(search(list, { tags: ["tag:satisfied", "tag:regret"] }), ["b", "c"]);
   assert.deepEqual(search(list, { tags: ["none"], types: ["expense"] }), ["a", "d"]);
   assert.deepEqual(search(list, { types: ["income"] }), ["e"]);
 });

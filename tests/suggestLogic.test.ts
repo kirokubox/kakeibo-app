@@ -81,7 +81,7 @@ test("前回の分類・資産・タグ：いちばん新しい日付のもの",
     tx("3", { content: "店F", date: "2026-10-10", categoryId: "c3", accountId: "a3", tag: "satisfied", createdAt: T2 }), // 同じ日は作成が新しい方
     tx("4", { content: "店F", date: "2026-10-05", categoryId: "c4", accountId: "a4" }),
   ]);
-  assert.deepEqual(lastUsageOf(index, "expense", "店F"), { categoryId: "c3", accountId: "a3", tag: "satisfied" });
+  assert.deepEqual(lastUsageOf(index, "expense", "店F"), { categoryId: "c3", accountId: "a3", tagIds: ["tag:satisfied"] });
   assert.equal(lastUsageOf(index, "income", "店F"), null); // 種類が違う
   assert.equal(lastUsageOf(index, "expense", "ない店"), null);
   assert.equal(lastUsageOf(index, "expense", " 店F ")?.accountId, "a3"); // 前後の空白は無視

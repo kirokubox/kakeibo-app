@@ -1,4 +1,5 @@
-import { useDeferredValue, useMemo, useState } from "react";
+import { useContext, useDeferredValue, useMemo, useState } from "react";
+import { TagDefsContext } from "./tagStore";
 import { AdjustSheet } from "./AdjustSheet";
 import { useAllData } from "./allData";
 import { BottomSheet } from "./BottomSheet";
@@ -8,7 +9,8 @@ import { formatYen } from "./money";
 import { groupByDay } from "./periodLogic";
 import { computeAllocation } from "./reimburseLogic";
 import {
-  SEARCH_TAG_LABELS,
+  NO_TAG_CHOICE,
+  searchTagLabel,
   SEARCH_TYPE_LABELS,
   buildSearchIndex,
   emptyFilter,
@@ -38,7 +40,6 @@ const PERIOD_OPTIONS: Array<[PeriodChoice, string]> = [
   ["lastYear", "去年"],
   ["custom", "任意"],
 ];
-const TAG_ORDER: TagChoice[] = ["regret", "satisfied", "none"];
 const TYPE_ORDER: TxType[] = ["income", "expense", "transfer", "adjustment"];
 
 function toggle<T>(list: readonly T[], v: T): T[] {
@@ -56,13 +57,15 @@ export function SearchView({ today, version, onBack, onEdit, onChanged }: Props)
 
   // 打つたびに全件から探す。入力欄の反応を先にして、結果は少し遅れて更新する
   const deferred = useDeferredValue(filter);
+  const tagDefs = useContext(TagDefsContext);
+  const activeTagIds = useMemo(() => new Set(tagDefs.map((d) => d.id)), [tagDefs]);
   const index = useMemo(() => (data ? buildSearchIndex(data.transactions) : []), [data]);
   const applied = useMemo(() => (data ? computeAllocation(data.transactions).applied : undefined), [data]);
-  const results = useMemo(() => (data ? searchTransactions(index, deferred, data.categories, today) : []), [data, index, deferred, today]);
+  const results = useMemo(() => (data ? searchTransactions(index, deferred, data.categories, today, activeTagIds) : []), [data, index, deferred, today, activeTagIds]);
   const totals = useMemo(() => searchTotals(results, applied), [results, applied]);
   const groups = useMemo(() => groupByDay(results, undefined, applied), [results, applied]);
   const accountNames = useMemo(() => new Map((data?.accounts ?? []).map((a) => [a.id, a.name])), [data]);
-  const chips = useMemo(() => (data ? filterChips(filter, data.accounts, data.categories, today) : []), [data, filter, today]);
+  const chips = useMemo(() => (data ? filterChips(filter, data.accounts, data.categories, today, data.tags) : []), [data, filter, today]);
   const any = hasAnyCondition(deferred);
 
   const update = (patch: Partial<SearchFilter>) => {
@@ -167,6 +170,8 @@ interface FilterSheetProps {
 /** 絞り込みのシート（選ぶとすぐ反映する） */
 function FilterSheet({ filter, accounts, categories, count, onApply, onClose }: FilterSheetProps) {
   const onChange = onApply;
+  const tagDefs = useContext(TagDefsContext);
+  const tagChoices: TagChoice[] = [...tagDefs.map((d) => d.id), NO_TAG_CHOICE];
   const [includeHidden, setIncludeHidden] = useState(false);
   const liveAccounts = accounts.filter((a) => a.deletedAt === null && (!a.hidden || includeHidden || filter.accountIds.includes(a.id)));
   const cats = categories.filter((c) => c.deletedAt === null && (!c.hidden || includeHidden || filter.categoryIds.includes(c.id)));
@@ -210,9 +215,9 @@ function FilterSheet({ filter, accounts, categories, count, onApply, onClose }: 
         <div className="field">
           <span className="field-label">タグ</span>
           <div className="chips">
-            {TAG_ORDER.map((t) => (
+            {tagChoices.map((t) => (
               <button key={t} type="button" className={`chip${filter.tags.includes(t) ? " on" : ""}`} aria-pressed={filter.tags.includes(t)} onClick={() => onChange({ tags: toggle(filter.tags, t) })}>
-                {SEARCH_TAG_LABELS[t]}
+                {searchTagLabel(t, tagDefs)}
               </button>
             ))}
           </div>

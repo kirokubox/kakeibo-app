@@ -148,11 +148,11 @@ test("予算の記録の basis.mode（自分で決めた印）は読み込める
 });
 
 test("DB版3：予定収入のストアを足すだけ。版2のDBの既存ストア（明細など）には触れない", () => {
-  assert.equal(DB_VERSION, 3);
+  assert.ok(DB_VERSION >= 3);
   assert.ok((DATA_STORE_NAMES as readonly string[]).includes("plannedIncomes"));
-  const v2 = DATA_STORE_NAMES.filter((n) => n !== "plannedIncomes");
+  const v2 = DATA_STORE_NAMES.filter((n) => n !== "plannedIncomes" && n !== "tags"); // tags は v3.0.0（DB版4）で足した
   const plan = planUpgrade([...v2, "settings"]);
-  assert.deepEqual(plan.create, ["plannedIncomes"]);
+  assert.deepEqual(plan.create, ["plannedIncomes", "tags"]);
   assert.equal(plan.createSettings, false);
   assert.ok(!(plan.create as string[]).includes("transactions"));
 });

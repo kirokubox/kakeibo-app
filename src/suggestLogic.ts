@@ -1,7 +1,8 @@
 // 内容（店名）の候補・前回の分類と資産とタグ・メモの語の候補（集計と並べ替え）。
 // 全件から1回だけ集計して手元に持ち、保存・削除のたびに、その1件の分だけ直す。
 import { addDays } from "./dateUtils.js";
-import type { Id, Tag, Transaction } from "./types.js";
+import type { Id, Transaction } from "./types.js";
+import { txTagIds } from "./tagLogic.js";
 
 export const RECENT_DAYS = 90;
 export const CONTENT_LIMIT = 8;
@@ -15,7 +16,8 @@ interface UseRecord {
   categoryId?: Id;
   accountId: Id;
   toAccountId?: Id; // 振替の入金
-  tag?: Tag;
+  /** 付けたタグ（古い tag の読み替えを含む。v3.0.0） */
+  tagIds?: Id[];
 }
 
 /** 内容の候補を出す種類（残高修正は内容を持たないので除く） */
@@ -97,7 +99,7 @@ function addToIndex(index: SuggestIndex, t: Transaction): void {
       categoryId: t.categoryId,
       accountId: t.accountId,
       toAccountId: t.toAccountId,
-      tag: t.tag,
+      tagIds: txTagIds(t),
     });
     snap.contentKey = key;
   }
@@ -217,7 +219,7 @@ export function lastUsageOf(index: SuggestIndex, type: SuggestType, content: str
     if (best === null || r.date > best.date || (r.date === best.date && r.createdAt > best.createdAt)) best = r;
   }
   if (best === null) return null;
-  const usage: { categoryId?: Id; accountId: Id; toAccountId?: Id; tag?: Tag } = { categoryId: best.categoryId, accountId: best.accountId, tag: best.tag };
+  const usage: { categoryId?: Id; accountId: Id; toAccountId?: Id; tagIds?: Id[] } = { categoryId: best.categoryId, accountId: best.accountId, tagIds: best.tagIds };
   if (best.toAccountId !== undefined) usage.toAccountId = best.toAccountId; // 振替だけ
   return usage;
 }

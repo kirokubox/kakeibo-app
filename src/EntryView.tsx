@@ -12,7 +12,6 @@ import type { SettingsTarget } from "./settingsTarget";
 import { RecurrenceSheet, RepeatFields } from "./RecurrenceSheet";
 import { formatDateJa, formatMonthJa, isLocalDate, nowIso } from "./dateUtils";
 import {
-  TAG_LABELS,
   applyHint,
   categoryNames,
   checkDraft,
@@ -27,8 +26,7 @@ import {
   recallFavorite,
   selectableAccounts,
   selectableCategoryGroups,
-  tagAfterCategoryChange,
-  tagOptions,
+  toggleTagId,
   usageHint,
 } from "./entryLogic";
 import type { EntryDraft, EntryType, MissingField } from "./entryLogic";
@@ -83,7 +81,9 @@ import {
   transferUsageHint,
 } from "./transferLogic";
 import type { TransferDraft, TransferFocus, TransferMissing } from "./transferLogic";
-import type { Account, Category, Favorite, Id, Recurring, Reserve, ReserveMove, Transaction } from "./types";
+import type { Account, Category, Favorite, Id, Recurring, Reserve, ReserveMove, TagDef, Transaction } from "./types";
+import { activeTags, canTag, newTagDef } from "./tagLogic";
+import { TagNameSheet } from "./TagNameSheet";
 
 export type EntryMode =
   | {
@@ -143,7 +143,7 @@ interface Props {
 
 /** account = 資産（振替では出金）、to = 振替の入金、fee = 振替の手数料 */
 type Panel = "account" | "to" | "category" | "amount" | "fee" | null;
-type Sheet = null | "discard" | "delete" | "favorites" | "reimb" | "settle" | "repeat" | "deleteRec" | "reserve" | "similar";
+type Sheet = null | "discard" | "delete" | "favorites" | "reimb" | "settle" | "repeat" | "deleteRec" | "reserve" | "similar" | "addTag";
 type ErrorKey = MissingField | "to" | "reimb";
 
 
@@ -209,6 +209,8 @@ function initialState(mode: EntryMode, today: string): FormState {
 export function EntryView({ mode, today, simpleMode = false, showToast, onChanged, onClose, onOpenPayroll, onOpenSettings, version = 0 }: Props) {
   const [accounts, setAccounts] = useState<Account[] | null>(null);
   const [categories, setCategories] = useState<Category[]>([]);
+  /** 自分で作るタグ（v3.0.0） */
+  const [tagDefs, setTagDefs] = useState<TagDef[]>([]);
   const [index, setIndex] = useState<SuggestIndex | null>(null);
   const [existing, setExisting] = useState<Transaction | undefined>(mode.kind === "edit" ? mode.tx : undefined);
   const [init] = useState(() => initialState(mode, today));
@@ -270,10 +272,11 @@ export function EntryView({ mode, today, simpleMode = false, showToast, onChange
     let cancelled = false;
     (async () => {
       try {
-        const [a, c, rs, rm] = await Promise.all([getAll("accounts"), getAll("categories"), getAll("reserves"), getAll("reserveMoves")]);
+        const [a, c, rs, rm, tg] = await Promise.all([getAll("accounts"), getAll("categories"), getAll("reserves"), getAll("reserveMoves"), getAll("tags")]);
         if (cancelled) return;
         setAccounts(a);
         setCategories(c);
+        setTagDefs(tg);
         setReserves(rs);
         setReserveMoves(rm);
         if (mode.kind === "recurringNew" || mode.kind === "favoriteNew") {
@@ -307,9 +310,10 @@ export function EntryView({ mode, today, simpleMode = false, showToast, onChange
   /** 資産・分類・取り置きだけを読み直す（入力中の内容・開いているパネルは変えない） */
   const reloadLists = useCallback(async () => {
     try {
-      const [a, c, rs, rm] = await Promise.all([getAll("accounts"), getAll("categories"), getAll("reserves"), getAll("reserveMoves")]);
+      const [a, c, rs, rm, tg] = await Promise.all([getAll("accounts"), getAll("categories"), getAll("reserves"), getAll("reserveMoves"), getAll("tags")]);
       setAccounts(a);
       setCategories(c);
+      setTagDefs(tg);
       setReserves(rs);
       setReserveMoves(rm);
     } catch {
@@ -344,7 +348,9 @@ export function EntryView({ mode, today, simpleMode = false, showToast, onChange
   const account = accountList.find((a) => a.id === draft.accountId);
   const fromAccount = accountList.find((a) => a.id === tdraft.fromId);
   const toAccount = accountList.find((a) => a.id === tdraft.toId);
-  const tags = isTransfer ? [] : tagOptions(draft.type, category);
+  // タグの行：支出なら分類（固定費も）に関係なく出す（v3.0.0）。タグが1つも無くても「＋ タグを追加」は出す
+  const showTags = !isTransfer && canTag(draft.type);
+  const tagList = showTags ? activeTags(tagDefs) : [];
   const dirty = JSON.stringify({ isTransfer, draft, tdraft, reimb, settlesTxId }) !== initialJson || JSON.stringify(repeat) !== initialRepeatJson || actual || reserveId !== initialReserveId;
 
   const curDate = isTransfer ? tdraft.date : draft.date;
@@ -388,9 +394,10 @@ export function EntryView({ mode, today, simpleMode = false, showToast, onChange
     if (!entryHint) return "";
     const n = categoryNames(categories, entryHint.categoryId);
     const a = accountList.find((x) => x.id === entryHint.accountId);
-    const parts = [n ? (n.child ? `${n.parent}＞${n.child}` : n.parent) : "", a?.name ?? "", entryHint.tag === "satisfied" || entryHint.tag === "regret" ? TAG_LABELS[entryHint.tag] : ""].filter(Boolean);
+    const tagNames = activeTags(tagDefs).filter((t) => entryHint.tagIds.includes(t.id)).map((t) => t.name);
+    const parts = [n ? (n.child ? `${n.parent}＞${n.child}` : n.parent) : "", a?.name ?? "", ...tagNames].filter(Boolean);
     return parts.join("・");
-  }, [entryHint, transferHint, categories, accountList]);
+  }, [entryHint, transferHint, categories, accountList, tagDefs]);
   const hasHint = isTransfer ? !!transferHint : !!entryHint;
 
   // 返金の入力：選んだ立替の残り（編集中の返金自身は数えない）
@@ -503,8 +510,7 @@ export function EntryView({ mode, today, simpleMode = false, showToast, onChange
   };
 
   const selectCategory = (id: Id) => {
-    const c = categories.find((x) => x.id === id);
-    const d = { ...draft, categoryId: id, tag: tagAfterCategoryChange(draft.tag, draft.type, c) };
+    const d = { ...draft, categoryId: id };
     setDraft(d);
     if (error === "category") setError(null);
     advance("category", d);
@@ -548,7 +554,7 @@ export function EntryView({ mode, today, simpleMode = false, showToast, onChange
       setPanel(nt.fromId ? "to" : "account");
     } else {
       if (!isTransfer && type === draft.type) return;
-      const nd: EntryDraft = isTransfer ? toEntryDraftFromTransfer(t, type) : { ...d, type, categoryId: null, tag: null };
+      const nd: EntryDraft = isTransfer ? toEntryDraftFromTransfer(t, type) : { ...d, type, categoryId: null, tagIds: [] };
       setDraft(nd);
       setIsTransfer(false);
       if (type !== "expense") setReimb(null);
@@ -562,8 +568,17 @@ export function EntryView({ mode, today, simpleMode = false, showToast, onChange
     memoRef.current?.blur();
   };
 
-  const chooseTag = (tag: (typeof tags)[number] | null) => {
-    setDraft((d) => ({ ...d, tag }));
+  const toggleTag = (id: Id) => {
+    setDraft((d) => ({ ...d, tagIds: toggleTagId(d.tagIds, id) }));
+  };
+
+  /** 「＋ タグを追加」：作って、すぐこの明細に付ける */
+  const addTag = async (name: string) => {
+    const def = newTagDef(name, tagDefs, newBase());
+    await saveRecord("tags", def);
+    setTagDefs((list) => [...list, def]);
+    setDraft((d) => ({ ...d, tagIds: [...d.tagIds, def.id] }));
+    setSheet(null);
   };
 
   const swapAccounts = () => {
@@ -1324,15 +1339,26 @@ export function EntryView({ mode, today, simpleMode = false, showToast, onChange
                 </div>
               )}
 
-              {tags.length > 0 && (
+              {showTags && (
                 <div className="entry-row tag-row" ref={setRowRef("tag")}>
                   <span className="entry-label">タグ</span>
-                  <div className="tag-buttons" role="group" aria-label="タグ（押すと付く・もう一度押すと外れる）">
-                    {tags.map((t) => (
-                      <button key={t} type="button" className={`chip tag-chip${draft.tag === t ? " on" : ""}`} aria-pressed={draft.tag === t} onClick={() => chooseTag(draft.tag === t ? null : t)}>
-                        {TAG_LABELS[t]}
+                  <div className="tag-buttons" role="group" aria-label="タグ（押すと付く・もう一度押すと外れる。いくつでも）">
+                    {tagList.map((t) => {
+                      const on = draft.tagIds.includes(t.id);
+                      return (
+                        <button key={t.id} type="button" className={`chip tag-chip${on ? " on" : ""}`} aria-pressed={on} onClick={() => toggleTag(t.id)}>
+                          {t.name}
+                        </button>
+                      );
+                    })}
+                    <button type="button" className="chip tag-chip tag-add" onClick={() => setSheet("addTag")}>
+                      ＋ タグを追加
+                    </button>
+                    {onOpenSettings && tagList.length > 0 && (
+                      <button type="button" className="chip tag-chip tag-add" onClick={() => onOpenSettings({ page: "tags" })}>
+                        編集
                       </button>
-                    ))}
+                    )}
                   </div>
                 </div>
               )}
@@ -1547,6 +1573,7 @@ export function EntryView({ mode, today, simpleMode = false, showToast, onChange
           }}
         />
       )}
+      {sheet === "addTag" && <TagNameSheet tags={tagDefs} onSave={addTag} onClose={() => setSheet(null)} />}
       {sheet === "settle" && <OutstandingPicker groups={outstandingGroups(reimburseSet, existing?.id)} onPick={pickSettle} onClose={() => setSheet(null)} />}
       {sheet === "repeat" && (
         <RecurrenceSheet

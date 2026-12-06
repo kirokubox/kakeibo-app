@@ -15,6 +15,7 @@ export const DATA_STORE_NAMES = [
   "budgetSnapshots",
   "cardStatements",
   "subscriptionReviews",
+  "tags",
 ] as const;
 export type DataStoreName = (typeof DATA_STORE_NAMES)[number];
 
@@ -85,7 +86,10 @@ export interface Transaction extends Base {
   categoryId?: Id; // 収入・支出は必須（小分類）
   content: string;
   memo: string;
+  /** 古いタグ（〜v2.x）。読むときは tagLogic.txTagIds で初めのタグ（満足・見直し）に読み替える。新しく保存するときは tagIds にして消す（v3.0.0） */
   tag?: Tag;
+  /** 付けたタグ（自分で作るタグ。1つの明細に複数。空なら持たない。v3.0.0） */
+  tagIds?: Id[];
   /** 立替。settledTxId は段階4から使わない。返金は settles で数える（1回で返ってくる前提の項目だったため。型は互換のために残す） */
   reimbursement?: { counterparty: string; amount: number; settledTxId?: Id };
   /** 返金の収入が、どの立替（支出）を返したか。立替の残り = 立替の金額 − これで指す収入の合計 */
@@ -302,6 +306,16 @@ export interface DataStoreRecords {
   budgetSnapshots: BudgetSnapshot;
   cardStatements: CardStatement;
   subscriptionReviews: SubscriptionReview;
+  tags: TagDef;
+}
+
+/** 自分で作るタグ（v3.0.0）。初めから「満足」「見直し」が入っている（固定のid。名前を変える・消すのも自由） */
+export interface TagDef extends Base {
+  name: string;
+  /** 並び（小さい順） */
+  order: number;
+  /** 色の番号（作った順に自動。グラフで見分けるためだけに使う） */
+  colorIndex: number;
 }
 
 /** 全データストアの中身 */

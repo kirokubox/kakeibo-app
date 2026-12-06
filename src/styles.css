@@ -401,8 +401,10 @@ button.entry-row:active { background: var(--kb-surface-2); }
 .hint-text { flex: 1; min-width: 0; font-size: var(--kb-fs-s); color: var(--kb-warning); line-height: 1.4; }
 .hint-btn { min-height: 36px; flex: none; }
 .tag-row { padding-top: var(--kb-space-2); padding-bottom: var(--kb-space-2); }
-.tag-buttons { flex: 1; display: flex; gap: var(--kb-space-2); }
-.tag-chip { flex: 1; min-height: 44px; }
+/* v3.0.0：自分で作るタグ。数が増えても折り返す（1つの明細に複数） */
+.tag-buttons { flex: 1; display: flex; flex-wrap: wrap; gap: var(--kb-space-2); }
+.tag-chip { flex: 0 0 auto; min-height: 44px; padding: 0 var(--kb-space-4); }
+.tag-chip.tag-add { background: transparent; color: var(--kb-accent-strong); font-size: var(--kb-fs-s); font-weight: 600; padding: 0 var(--kb-space-2); }
 .tag-row.invalid .chip { background: var(--kb-surface); box-shadow: inset 0 0 0 1px var(--kb-danger); color: var(--kb-danger); }
 .tag-row.invalid .chip.on { background: var(--kb-accent-soft); color: var(--kb-accent-strong); box-shadow: none; }
 .shake { animation: shake 0.4s var(--kb-ease); }
@@ -543,6 +545,7 @@ button.entry-row:active { background: var(--kb-surface-2); }
 .tag-mark { padding: 0 6px; border-radius: var(--kb-radius-pill); font-size: 0.625rem; line-height: 1.5; }
 .tag-mark.satisfied { background: var(--kb-accent-soft); color: var(--kb-accent-strong); }
 .tag-mark.regret { background: var(--kb-warning-soft); color: var(--kb-warning); }
+.tag-mark.user-tag { background: var(--kb-accent-soft); color: var(--kb-accent-strong); }
 .month-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: var(--kb-space-2); }
 .year-nav { margin-bottom: var(--kb-space-2); }
 .toast { display: flex; align-items: center; gap: var(--kb-space-3); }
@@ -960,3 +963,9 @@ button.home-card:active { background: var(--kb-surface-2); }
 .section-head-row { display: flex; align-items: center; justify-content: space-between; gap: var(--kb-space-2); margin-bottom: var(--kb-space-3); }
 .section-head-row h2 { margin: 0 !important; }
 .section-head-row .text-btn { min-height: 36px; padding: 0 var(--kb-space-2); font-size: var(--kb-fs-s); }
+
+/* v3.0.0：集計の「タグ」の見出しの右に「すべて ›」。割合のもと・重なりの一言 */
+.summary-section .section-head-row.tag-head { margin: var(--kb-space-4) 0 var(--kb-space-2); }
+.summary-section .section-head-row.tag-head h3 { margin: 0; }
+.tag-base-note { margin: 0 0 var(--kb-space-2); }
+.tag-overlap-note { margin: var(--kb-space-2) 0 0; }

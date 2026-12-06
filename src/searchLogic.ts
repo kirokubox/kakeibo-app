@@ -2,7 +2,8 @@
 // 文字は全角・半角の英数字、カタカナ・ひらがなの違いを区別しない。空白で区切ると「すべて含む」。
 import { monthRange, summarize } from "./periodLogic.js";
 import type { AppliedReturns, PeriodTotals } from "./periodLogic.js";
-import type { Account, Category, Id, Tag, Transaction, TxType } from "./types.js";
+import { txTagIds } from "./tagLogic.js";
+import type { Account, Category, Id, TagDef, Transaction, TxType } from "./types.js";
 
 /** 検索用にそろえる：全角半角（NFKC）・大文字小文字・カタカナ→ひらがな */
 export function normalizeText(text: string): string {
@@ -23,7 +24,9 @@ export function searchTerms(text: string): string[] {
 }
 
 export type PeriodChoice = "all" | "thisYear" | "lastYear" | "custom";
-export type TagChoice = Tag | "none";
+/** 絞り込みのタグ：自分で作るタグのid か、タグなし（v3.0.0） */
+export type TagChoice = Id | "none";
+export const NO_TAG_CHOICE = "none";
 
 export interface SearchFilter {
   text: string;
@@ -87,8 +90,11 @@ export function expandCategoryIds(selected: readonly Id[], categories: readonly 
   return set;
 }
 
-/** 検索する。新しい日から、同じ日は作った順の新しいものを上にする必要はなく、groupByDay が並べる */
-export function searchTransactions(index: readonly SearchEntry[], f: SearchFilter, categories: readonly Category[], today: string): Transaction[] {
+/**
+ * 検索する。新しい日から、同じ日は作った順の新しいものを上にする必要はなく、groupByDay が並べる。
+ * タグ（v3.0.0）は、選んだどれかが付いている支出（タグなしは、使えるタグが1つも付いていない支出）。activeTagIds を渡さなければ、付いているidをすべて使えるものとして見る
+ */
+export function searchTransactions(index: readonly SearchEntry[], f: SearchFilter, categories: readonly Category[], today: string, activeTagIds?: ReadonlySet<Id>): Transaction[] {
   const terms = searchTerms(f.text);
   const { start, end } = periodBounds(f, today);
   const accounts = f.accountIds.length > 0 ? new Set(f.accountIds) : null;
@@ -105,7 +111,11 @@ export function searchTransactions(index: readonly SearchEntry[], f: SearchFilte
     const amount = Math.abs(tx.amount);
     if (f.amountMin !== null && amount < f.amountMin) continue;
     if (f.amountMax !== null && amount > f.amountMax) continue;
-    if (tags && !tags.has(tx.tag === "satisfied" || tx.tag === "regret" ? tx.tag : "none")) continue; // タグなし＝タグを持たない・保存値 daily（古い「日常」）
+    if (tags) {
+      if (tx.type !== "expense") continue;
+      const ids = txTagIds(tx).filter((id) => !activeTagIds || activeTagIds.has(id));
+      if (!(ids.length === 0 ? tags.has(NO_TAG_CHOICE) : ids.some((id) => tags.has(id)))) continue;
+    }
     let all = true;
     for (const w of terms) {
       if (!hay.includes(w)) {
@@ -136,15 +146,21 @@ export interface FilterChip {
 }
 
 const TYPE_LABELS: Record<TxType, string> = { income: "収入", expense: "支出", transfer: "振替", adjustment: "残高修正" };
-const TAG_NAMES: Record<TagChoice, string> = { daily: "タグなし", satisfied: "満足", regret: "見直し", none: "タグなし" };
-export { TYPE_LABELS as SEARCH_TYPE_LABELS, TAG_NAMES as SEARCH_TAG_LABELS };
+export { TYPE_LABELS as SEARCH_TYPE_LABELS };
+
+/** 絞り込みのタグの名前（消したタグは「消したタグ」） */
+export function searchTagLabel(choice: TagChoice, tags: readonly TagDef[]): string {
+  if (choice === NO_TAG_CHOICE) return "タグなし";
+  const d = tags.find((t) => t.id === choice);
+  return d && d.deletedAt === null ? d.name : "消したタグ";
+}
 
 function yenText(n: number): string {
   return `${n.toLocaleString("ja-JP")}円`;
 }
 
 /** 文字の欄の下に並べる、選んだ絞り込み */
-export function filterChips(f: SearchFilter, accounts: readonly Account[], categories: readonly Category[], today: string): FilterChip[] {
+export function filterChips(f: SearchFilter, accounts: readonly Account[], categories: readonly Category[], today: string, tags: readonly TagDef[] = []): FilterChip[] {
   const chips: FilterChip[] = [];
   if (f.period !== "all") {
     const b = periodBounds(f, today);
@@ -161,7 +177,7 @@ export function filterChips(f: SearchFilter, accounts: readonly Account[], categ
     const label = f.amountMin !== null && f.amountMax !== null ? `${yenText(f.amountMin)}〜${yenText(f.amountMax)}` : f.amountMin !== null ? `${yenText(f.amountMin)}以上` : `${yenText(f.amountMax!)}以下`;
     chips.push({ key: "amount", label });
   }
-  for (const t of f.tags) chips.push({ key: `tag:${t}`, label: TAG_NAMES[t] });
+  for (const t of f.tags) chips.push({ key: `tag:${t}`, label: searchTagLabel(t, tags) });
   for (const t of f.types) chips.push({ key: `type:${t}`, label: TYPE_LABELS[t] });
   return chips;
 }

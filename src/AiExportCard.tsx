@@ -51,6 +51,7 @@ export function AiExportCard({ weekStart }: { weekStart: WeekStart }) {
         reserveMoves: data.reserveMoves,
         plannedExpenses: data.plannedExpenses,
         budgetSnapshots: data.budgetSnapshots,
+        tags: data.tags,
       });
       const name = aiFileName(range);
       downloadTextFile(name, md, "text/markdown");

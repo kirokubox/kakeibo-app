@@ -4,7 +4,8 @@ import { MAX_AMOUNT } from "./calculator.js";
 import { buildGroups, costTypeOf } from "./categoryLogic.js";
 import { isYen } from "./money.js";
 import { byOrder } from "./orderUtils.js";
-import type { Account, Base, Category, CategoryKind, Favorite, Id, Tag, Transaction, TransactionTemplate, TxSource, TxType } from "./types.js";
+import type { Account, Base, Category, CategoryKind, Favorite, Id, Transaction, TransactionTemplate, TxSource, TxType } from "./types.js";
+import { applyTagIds, canTag, txTagIds } from "./tagLogic.js";
 
 /** 入力画面の収入・支出で扱う種類（振替は transferLogic の TransferDraft で扱う） */
 export type EntryType = "income" | "expense";
@@ -17,14 +18,12 @@ export interface EntryDraft {
   amount: number | null;
   content: string;
   memo: string;
-  tag: Tag | null;
+  /** 付けたタグ（v3.0.0。自分で作るタグ。複数。空＝タグなし） */
+  tagIds: Id[];
 }
 
-/** タグの表示。daily は保存値のまま残している「タグなし」（古いバックアップの 日常 を読み替える。v1.6.0。v2.0.0で「付けない」→「タグなし」） */
-export const TAG_LABELS: Record<Tag, string> = { daily: "タグなし", satisfied: "満足", regret: "見直し" };
-
 export function emptyDraft(type: EntryType, date: string): EntryDraft {
-  return { type, date, accountId: null, categoryId: null, amount: null, content: "", memo: "", tag: null };
+  return { type, date, accountId: null, categoryId: null, amount: null, content: "", memo: "", tagIds: [] };
 }
 
 export function isEntryType(type: TxType): type is EntryType {
@@ -89,24 +88,14 @@ export function categoryNames(categories: readonly Category[], id: Id | undefine
 
 // ---- タグ ----
 
-/**
- * 明細に付けられるタグ（選ぶ順：見直し・満足。何も選ばない＝タグなし＝null。v2.0.0で「付けない」のチップはなくした）。
- * 支出で、分類のお金の種類が変動費のときだけ。収入・固定費の分類は空（タグの行を出さない。v1.6.0）
- */
-export function tagOptions(type: EntryType, category: Category | null | undefined): Tag[] {
-  if (type !== "expense" || !category || costTypeOf(category) !== "variable") return [];
-  return ["regret", "satisfied"];
+/** タグの付け外し（押すと付く・もう一度押すと外れる。複数付けられる。v3.0.0） */
+export function toggleTagId(ids: readonly Id[], id: Id): Id[] {
+  return ids.includes(id) ? ids.filter((x) => x !== id) : [...ids, id];
 }
 
-/** 保存値の daily（古い「日常」）は「付けない」と同じ。下書きでは null に読み替える */
-export function draftTagOf(tag: Tag | null | undefined): Tag | null {
-  return tag === "satisfied" || tag === "regret" ? tag : null;
-}
-
-/** 分類を選んだ（選び直した）ときのタグ。新しい分類でも選べるタグなら残し、選べなければ付けない（null） */
-export function tagAfterCategoryChange(prev: Tag | null, type: EntryType, category: Category | null | undefined): Tag | null {
-  const t = draftTagOf(prev);
-  return t !== null && tagOptions(type, category).includes(t) ? t : null;
+/** 2つのタグの組が同じか（順番は見ない） */
+export function sameTagIds(a: readonly Id[], b: readonly Id[]): boolean {
+  return a.length === b.length && a.every((x) => b.includes(x));
 }
 
 // ---- 保存できるか ----
@@ -138,7 +127,7 @@ export function draftFromTransaction(t: Transaction): EntryDraft | null {
     amount: t.amount,
     content: t.content,
     memo: t.memo,
-    tag: draftTagOf(t.tag),
+    tagIds: canTag(t.type) ? txTagIds(t) : [],
   };
 }
 
@@ -155,9 +144,7 @@ export function continueDraft(draft: EntryDraft): EntryDraft {
 
 /** 下書き → 取引。existing があれば上書き（作成日時・取り込み元などは残す）。新規は base（id と日時）が必要 */
 export function draftToTransaction(draft: EntryDraft, categories: readonly Category[], base: Base, existing?: Transaction): Transaction {
-  const category = categories.find((c) => c.id === draft.categoryId);
-  const tag = tagOptions(draft.type, category).length > 0 && draft.tag !== null ? draft.tag : null;
-  const t: Transaction = {
+  const t0: Transaction = {
     ...(existing ?? { ...base, source: "manual" as const }),
     type: draft.type,
     date: draft.date,
@@ -167,8 +154,7 @@ export function draftToTransaction(draft: EntryDraft, categories: readonly Categ
     content: draft.content.trim(),
     memo: draft.memo.trim(),
   };
-  if (tag === null) delete t.tag;
-  else t.tag = tag;
+  const t = applyTagIds(t0, draft.type, draft.tagIds); // 古い tag は消し、支出なら tagIds（v3.0.0）
   if (t.categoryId === undefined) delete t.categoryId;
   // 振替から種類を替えたときに、振替だけの項目を残さない
   delete t.toAccountId;
@@ -188,8 +174,7 @@ export function draftToTemplate(draft: EntryDraft): TransactionTemplate {
     memo: draft.memo.trim(),
   };
   if (draft.categoryId) t.categoryId = draft.categoryId;
-  if (draft.tag) t.tag = draft.tag; // 付けない（null）は残さない
-  return t;
+  return applyTagIds(t, draft.type, draft.tagIds); // タグなしは持たない
 }
 
 export function nextFavoriteOrder(favorites: readonly Favorite[]): number {
@@ -233,8 +218,6 @@ export function recallFavorite(
 ): { draft: EntryDraft; focus: RecallFocus } | null {
   if (!isEntryType(template.type)) return null;
   const problems = favoriteProblems(template, accounts, categories);
-  const category = problems.category ? undefined : categories.find((c) => c.id === template.categoryId);
-  const tag = problems.category ? null : tagAfterCategoryChange(template.tag ?? null, template.type, category);
   const draft: EntryDraft = {
     type: template.type,
     date: current.date,
@@ -243,7 +226,7 @@ export function recallFavorite(
     amount: template.amount > 0 ? template.amount : null,
     content: template.content,
     memo: template.memo,
-    tag,
+    tagIds: canTag(template.type) ? txTagIds(template) : [],
   };
   return { draft, focus: problems.account ? "account" : problems.category ? "category" : "amount" };
 }
@@ -253,13 +236,14 @@ export function recallFavorite(
 export interface LastUsage {
   categoryId?: Id;
   accountId: Id;
-  tag?: Tag;
+  /** 前回付けたタグ（古い tag の読み替えを含む） */
+  tagIds?: Id[];
 }
 
 export interface UsageHint {
   categoryId: Id | null;
   accountId: Id | null;
-  tag: Tag | null;
+  tagIds: Id[];
 }
 
 /**
@@ -276,17 +260,12 @@ export function usageHint(
   const accountId = isAccountSelectable(accounts, last.accountId) ? last.accountId : draft.accountId;
   const categoryOk = isCategorySelectable(categories, last.categoryId, kindOf(draft.type));
   const categoryId = categoryOk ? (last.categoryId ?? null) : draft.categoryId;
-  let tag: Tag | null = draft.tag;
-  if (categoryOk) {
-    const category = categories.find((c) => c.id === categoryId);
-    if (last.tag && tagOptions(draft.type, category).includes(last.tag)) tag = last.tag;
-    else if (categoryId !== draft.categoryId) tag = tagAfterCategoryChange(draft.tag, draft.type, category);
-  }
-  if (accountId === draft.accountId && categoryId === draft.categoryId && tag === draft.tag) return null;
-  return { categoryId, accountId, tag };
+  const tagIds = canTag(draft.type) && last.tagIds && last.tagIds.length > 0 ? [...last.tagIds] : draft.tagIds;
+  if (accountId === draft.accountId && categoryId === draft.categoryId && sameTagIds(tagIds, draft.tagIds)) return null;
+  return { categoryId, accountId, tagIds };
 }
 
 /** 「合わせる」：提案を下書きへ入れる */
 export function applyHint(draft: EntryDraft, hint: UsageHint): EntryDraft {
-  return { ...draft, accountId: hint.accountId, categoryId: hint.categoryId, tag: hint.tag };
+  return { ...draft, accountId: hint.accountId, categoryId: hint.categoryId, tagIds: hint.tagIds };
 }

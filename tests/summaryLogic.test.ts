@@ -22,11 +22,13 @@ import {
   savingsRate,
   summaryRange,
   switchDay,
-  tagBreakdown,
-  tagDetail,
-  tagTrend,
+  focusDetail,
+  moneyKindBreakdown,
+  moneyKindTrend,
+  tagSpendBreakdown,
   weekBudgetBars,
 } from "../src/summaryLogic.js";
+import { SATISFIED_TAG_ID, buildInitialTags } from "../src/tagLogic.js";
 import type { BudgetSnapshot, Category, Transaction } from "../src/types.js";
 import { T0, account, category, emptyData, tx } from "./fixtures.js";
 
@@ -164,7 +166,7 @@ test("月ごとの推移：直近12か月（期間に関係なく）。大分類
   );
 });
 
-test("タグ別：日常・満足・反省・なし（立替を除く）と直近12か月の推移", () => {
+test("お金の種類とタグ（v3.0.0）：上は支出の合計＝100%、下は控除を除いた支出に対するタグ（古い tag は読み替え）", () => {
   const list = [
     tx("a", { tag: "daily", amount: 1000 }),
     tx("b", { tag: "satisfied", amount: 2000 }),
@@ -174,27 +176,30 @@ test("タグ別：日常・満足・反省・なし（立替を除く）と直�
     tx("e", { type: "income", amount: 99999 }),
     tx("f", { tag: "daily", amount: 300, date: "2026-09-10" }),
   ];
-  const b = tagBreakdown(list, OCT, FIXED);
-  assert.equal(b.total, 8500);
-  assert.deepEqual(
-    b.rows.map((r) => [r.tag, r.amount]),
-    [["daily", 1000], ["satisfied", 2000], ["regret", 500], ["fixed", 3000], ["deduction", 2000]],
-  );
-  const t = tagTrend(list, "2026-10", FIXED);
-  assert.equal(t.length, 12);
-  assert.deepEqual(t[11].values, { daily: 1000, satisfied: 2000, regret: 500, fixed: 3000, deduction: 2000 });
-  assert.equal(t[10].values.daily, 300);
+  const k = moneyKindBreakdown(list, OCT, FIXED);
+  assert.equal(k.total, 8500);
+  assert.deepEqual(k.rows.map((r) => [r.key, r.amount]), [["variable", 3500], ["fixed", 3000], ["deduction", 2000]]);
+  const tags = buildInitialTags(T0);
+  const t = tagSpendBreakdown(list, OCT, FIXED, tags);
+  assert.equal(t.base, 6500); // 控除は数えない
+  assert.deepEqual(t.rows.map((r) => [r.name, r.amount, r.count]), [["タグなし", 4000, 2], ["満足", 2000, 1], ["見直し", 500, 1]]);
+  assert.equal(t.overlap, false);
+  const m = moneyKindTrend(list, "2026-10", FIXED);
+  assert.equal(m.length, 12);
+  assert.deepEqual(m[11].values, { variable: 3500, fixed: 3000, deduction: 2000 });
+  assert.equal(m[10].values.variable, 300);
 });
 
-test("タグの詳細：件数・親分類別・明細を金額の大きい順で返す", () => {
+test("押した先の詳細：件数・親分類別・明細を金額の大きい順で返す（タグ・お金の種類）", () => {
   const list = [
     tx("a", { categoryId: "c1", tag: "satisfied", amount: 1000 }),
-    tx("b", { categoryId: "c2", tag: "satisfied", amount: 2500, reimbursement: { counterparty: "テスト", amount: 500 } }),
+    tx("b", { categoryId: "c2", tagIds: [SATISFIED_TAG_ID], amount: 2500, reimbursement: { counterparty: "テスト", amount: 500 } }),
     tx("c", { categoryId: "c3", tag: "satisfied", amount: 1500 }),
     tx("d", { categoryId: "c1", tag: "regret", amount: 9999 }),
     tx("e", { categoryId: "c1", tag: "satisfied", amount: 5000, date: "2026-09-30" }),
   ];
-  const detail = tagDetail(list, cats, "satisfied", OCT, FIXED);
+  const tags = buildInitialTags(T0);
+  const detail = focusDetail(list, cats, { kind: "tag", id: SATISFIED_TAG_ID }, OCT, FIXED, tags);
   assert.equal(detail.count, 3);
   assert.equal(detail.total, 4500);
   assert.deepEqual(detail.categories, [
@@ -202,6 +207,7 @@ test("タグの詳細：件数・親分類別・明細を金額の大きい順�
     { id: "p2", name: "趣味", count: 1, amount: 1500 },
   ]);
   assert.deepEqual(detail.transactions.map((transaction) => transaction.id), ["b", "c", "a"]);
+  assert.equal(focusDetail(list, cats, { kind: "money", key: "variable" }, OCT, FIXED, tags).count, 4);
 });
 
 test("月ごとの収入と支出：差額つき、返金は充てた額を除く", () => {
@@ -298,8 +304,9 @@ test("速さ：架空の2万件で、集計が十分に速い", () => {
   const accounts = [account("a1")];
   const t0 = performance.now();
   categoryBreakdown(list, cats, "expense", { start: "2026-01-01", end: "2026-12-31" });
-  tagBreakdown(list, OCT, FIXED);
-  tagTrend(list, "2026-10", FIXED);
+  moneyKindBreakdown(list, OCT, FIXED);
+  tagSpendBreakdown(list, OCT, FIXED, buildInitialTags(T0));
+  moneyKindTrend(list, "2026-10", FIXED);
   incomeExpenseTrend(list, "2026-10");
   categoryTrend(list, cats, "p1", "expense", "2026-10");
   assetTrend(accounts, list, "2026-10");

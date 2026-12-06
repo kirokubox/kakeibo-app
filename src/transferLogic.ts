@@ -98,6 +98,7 @@ export function transferToTransaction(d: TransferDraft, base: Base, existing?: T
   if (t.toAccountId === undefined) delete t.toAccountId;
   delete t.categoryId;
   delete t.tag;
+  delete t.tagIds;
   delete t.reimbursement;
   delete t.settles;
   delete t.reserveId;
@@ -113,7 +114,7 @@ export function toTransferDraft(e: EntryDraft, prev?: TransferDraft): TransferDr
 
 /** 振替 → 収入・支出：日付・金額・内容・メモを残し、出金は資産へ。分類・タグは空 */
 export function toEntryDraftFromTransfer(d: TransferDraft, type: EntryType): EntryDraft {
-  return { type, date: d.date, accountId: d.fromId, categoryId: null, amount: d.amount, content: d.content, memo: d.memo, tag: null };
+  return { type, date: d.date, accountId: d.fromId, categoryId: null, amount: d.amount, content: d.content, memo: d.memo, tagIds: [] };
 }
 
 // ---- よく使う入力 ----

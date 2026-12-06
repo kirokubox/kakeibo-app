@@ -25,6 +25,7 @@ export function buildBackup(data: DataSet, settings: Settings, exportedAt: strin
     budgetSnapshots: data.budgetSnapshots,
     cardStatements: data.cardStatements,
     subscriptionReviews: data.subscriptionReviews,
+    tags: data.tags,
     settings,
   };
 }
@@ -51,6 +52,10 @@ const isYutoriSetting = (v: unknown): boolean =>
 const isBalanceCheck = (v: unknown): boolean =>
   v === null || (typeof v === "object" && !Array.isArray(v) && isLocalDate((v as Rec).date) && isYen((v as Rec).balance));
 
+/** 空でない文字列の配列（1つ以上・重なりなし） */
+function isIdList(v: unknown): boolean {
+  return Array.isArray(v) && v.length > 0 && v.every((x) => typeof x === "string" && x !== "") && new Set(v).size === v.length;
+}
 function oneOf(v: unknown, options: readonly string[]): boolean {
   return typeof v === "string" && options.includes(v);
 }
@@ -124,6 +129,7 @@ function checkTemplate(t: unknown, at: string): string | null {
     reqStr(t, "content", at),
     reqStr(t, "memo", at),
     opt(t, "tag", at, (x) => oneOf(x, TAGS), "daily / satisfied / regret のどれか"),
+    opt(t, "tagIds", at, isIdList, "文字列の配列（1つ以上）"),
     checkReimbursement(t, at),
     checkSettles(t, at),
     opt(t, "reserveId", at, isNonEmptyStr, "文字列"),
@@ -198,6 +204,7 @@ const checkTransaction: Check = (v, at) =>
     reqStr(v, "content", at),
     reqStr(v, "memo", at),
     opt(v, "tag", at, (x) => oneOf(x, TAGS), "daily / satisfied / regret のどれか"),
+    opt(v, "tagIds", at, isIdList, "文字列の配列（1つ以上）"),
     checkReimbursement(v, at),
     checkSettles(v, at),
     opt(v, "reserveId", at, isNonEmptyStr, "文字列"),
@@ -368,6 +375,9 @@ const checkReview: Check = (v, at) => {
   return first(reqDate(v, "reviewedAt", at), itemsProblem);
 };
 
+/** 自分で作るタグ（v3.0.0） */
+const checkTagDef: Check = (v, at) => first(reqStr(v, "name", at), reqInt(v, "order", at), reqInt(v, "colorIndex", at));
+
 const STORE_CHECKS: { [K in DataStoreName]: Check } = {
   accounts: checkAccount,
   categories: checkCategory,
@@ -382,6 +392,7 @@ const STORE_CHECKS: { [K in DataStoreName]: Check } = {
   budgetSnapshots: checkBudget,
   cardStatements: checkStatement,
   subscriptionReviews: checkReview,
+  tags: checkTagDef,
 };
 
 /** 変換スクリプトが付ける取り込み元（任意）。あれば type・label は文字列 */
@@ -502,6 +513,8 @@ export function validateBackup(input: unknown): ValidationResult {
   if (data.subscriptionReviews === undefined) data = { ...data, subscriptionReviews: [] };
   // 版3より前（DB版2まで）に書き出したファイルには plannedIncomes が無い。空として読む
   if (data.plannedIncomes === undefined) data = { ...data, plannedIncomes: [] };
+  // 版3.0.0より前（DB版3まで）に書き出したファイルには tags が無い。空として読む（初めのタグは開いたときに入る）
+  if (data.tags === undefined) data = { ...data, tags: [] };
   const sourceProblem = checkSource(data.source);
   if (sourceProblem !== null) return fail(sourceProblem);
   const profileProblem = checkProfile(data.profile);

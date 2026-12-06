@@ -3,6 +3,7 @@ import { DB_NAME, DB_VERSION, SETTINGS_KEY, SETTINGS_STORE, TRANSACTION_INDEXES,
 import { planUpgrade } from "./dbMigration.js";
 import { nowIso } from "./dateUtils.js";
 import { buildSeedCategories } from "./seedCategories.js";
+import { buildInitialTags } from "./tagLogic.js";
 import { DATA_STORE_NAMES } from "./types.js";
 import type { BackupFile, Base, DataSet, DataStoreName, DataStoreRecords, Settings, Transaction } from "./types.js";
 
@@ -205,6 +206,22 @@ export async function seedCategoriesIfEmpty(): Promise<boolean> {
   countReq.onsuccess = () => {
     if (countReq.result > 0) return;
     for (const c of buildSeedCategories()) os.put(c);
+    seeded = true;
+  };
+  await done(tx);
+  return seeded;
+}
+
+/** タグが1件も無いとき（消したものも数える）だけ、初めのタグ（満足・見直し）を入れる（v3.0.0） */
+export async function seedTagsIfEmpty(): Promise<boolean> {
+  const db = await openDb();
+  const tx = db.transaction("tags", "readwrite");
+  const os = tx.objectStore("tags");
+  let seeded = false;
+  const countReq = os.count();
+  countReq.onsuccess = () => {
+    if (countReq.result > 0) return;
+    for (const t of buildInitialTags(nowIso())) os.put(t);
     seeded = true;
   };
   await done(tx);

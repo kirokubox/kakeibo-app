@@ -20,6 +20,8 @@ export type SettingsTarget =
   /** 繰り返し。recurringId があればその繰り返しの編集まで */
   | { page: "recurring"; recurringId?: Id }
   | { page: "favorites" }
+  /** 自分で作るタグの一覧（v3.0.0） */
+  | { page: "tags" }
   /** 給料明細のひな形。payrollId＝そのひな形の編集、newTemplate＝新しいひな形 */
   | { page: "payroll"; payrollId?: Id; newTemplate?: boolean };
 
@@ -30,7 +32,7 @@ export interface SettingsStart {
   budgetPage: null | "rule" | "calendar" | "targets";
   /** 分類の画面（開く先の指定ごと） */
   categories: null | { kind: CategoryKind; groupId?: Id; leafId?: Id; newLeafIn?: Id; newGroup?: boolean };
-  inputPage: null | { page: "recurring"; recurringId?: Id } | { page: "favorites" } | { page: "payroll"; payrollId?: Id; newTemplate?: boolean };
+  inputPage: null | { page: "recurring"; recurringId?: Id } | { page: "favorites" } | { page: "tags" } | { page: "payroll"; payrollId?: Id; newTemplate?: boolean };
   /** 一番上の画面で、ここまでスクロールする */
   scrollTo: "data" | null;
   /** 外から直接開いた（戻る・閉じるで、設定の一番上ではなく、開いた元の画面へ戻る） */
@@ -63,6 +65,8 @@ export function startOf(target: SettingsTarget | null | undefined): SettingsStar
       return { ...base, inputPage: { page: "recurring", ...(target.recurringId ? { recurringId: target.recurringId } : {}) } };
     case "favorites":
       return { ...base, inputPage: { page: "favorites" } };
+    case "tags":
+      return { ...base, inputPage: { page: "tags" } };
     case "payroll":
       return { ...base, inputPage: { page: "payroll", ...(target.payrollId ? { payrollId: target.payrollId } : {}), ...(target.newTemplate ? { newTemplate: true } : {}) } };
   }

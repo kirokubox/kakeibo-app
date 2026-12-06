@@ -10,6 +10,8 @@ import { OutlookView } from "./OutlookView";
 import { todayKey } from "./dateUtils";
 import { PayrollEntryView } from "./PayrollEntryView";
 import { RecurringLabelsContext, generateDueRecurrings, loadRecurringLabels } from "./recurringStore";
+import { TagDefsContext, loadActiveTags } from "./tagStore";
+import type { TagDef } from "./types";
 import { getSuggestIndex } from "./suggestStore";
 import { useToast } from "./Toast";
 import { SettingsView } from "./SettingsView";
@@ -17,7 +19,7 @@ import type { SettingsTarget } from "./settingsTarget";
 import { SummaryView } from "./SummaryView";
 import { TabBar } from "./TabBar";
 import type { TabId } from "./TabBar";
-import { getSettings, requestPersistentStorage, saveSettings, seedCategoriesIfEmpty } from "./storage";
+import { getSettings, requestPersistentStorage, saveSettings, seedCategoriesIfEmpty, seedTagsIfEmpty } from "./storage";
 import type { PersistenceState } from "./storage";
 import type { Id, Settings, Transaction } from "./types";
 
@@ -44,6 +46,7 @@ export default function App() {
   const [payroll, setPayroll] = useState<PayrollTarget | null>(null);
   const [dataVersion, setDataVersion] = useState(0);
   const [recurringLabels, setRecurringLabels] = useState<ReadonlyMap<string, string>>(() => new Map());
+  const [tagDefs, setTagDefs] = useState<readonly TagDef[]>([]);
   const [toast, showToast] = useToast();
   const settingsRef = useRef(settings);
   settingsRef.current = settings;
@@ -73,6 +76,7 @@ export default function App() {
     (async () => {
       try {
         await seedCategoriesIfEmpty();
+        await seedTagsIfEmpty();
         // 内容・メモの候補の集計を、開いたときに1回だけ作っておく
         void getSuggestIndex().catch(() => undefined);
         const loaded = await getSettings();
@@ -147,6 +151,10 @@ export default function App() {
     let cancelled = false;
     loadRecurringLabels()
       .then((m) => !cancelled && setRecurringLabels(m))
+      .catch(() => undefined);
+    // 明細の行のタグの名前（v3.0.0）
+    loadActiveTags()
+      .then((t) => !cancelled && setTagDefs(t))
       .catch(() => undefined);
     return () => {
       cancelled = true;
@@ -303,6 +311,7 @@ export default function App() {
 
   return (
     <RecurringLabelsContext.Provider value={recurringLabels}>
+      <TagDefsContext.Provider value={tagDefs}>
       {loadError && (
         <p className="notice danger app-error" role="alert">
           {loadError}
@@ -310,6 +319,7 @@ export default function App() {
       )}
       {body}
       {toast}
+      </TagDefsContext.Provider>
     </RecurringLabelsContext.Provider>
   );
 }

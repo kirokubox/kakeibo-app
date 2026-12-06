@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { TagListView } from "./TagListView";
 import { AiExportCard } from "./AiExportCard";
 import { backupFileName, parseBackup } from "./backup";
 import { SHIFT_LABELS } from "./accountLogic";
@@ -124,7 +125,7 @@ export function SettingsView({ settings, initialTarget = null, notify, persisten
   /** データの下の画面：AIに渡す書き出し（v0.20.0。前は設定の2番目に大きなカードで出ていた） */
   const [aiPage, setAiPage] = useState(false);
   /** 入力の設定の下の画面：繰り返し・よく使う入力・給料明細のひな形・給料明細を入れる */
-  const [inputPage, setInputPage] = useState<null | { page: "recurring"; recurringId?: string } | { page: "favorites" } | { page: "payroll"; payrollId?: string; newTemplate?: boolean } | { page: "payrollEntry"; payrollId: string }>(start.inputPage);
+  const [inputPage, setInputPage] = useState<null | { page: "recurring"; recurringId?: string } | { page: "favorites" } | { page: "tags" } | { page: "payroll"; payrollId?: string; newTemplate?: boolean } | { page: "payrollEntry"; payrollId: string }>(start.inputPage);
   const [sheet, setSheet] = useState<SettingSheet | null>(start.sheet);
   /** 外から直接開いた数字のシート。閉じたら設定の一番上ではなく開いた元の画面へ戻る */
   const directSheet = useRef(start.sheet !== null);
@@ -304,6 +305,7 @@ export function SettingsView({ settings, initialTarget = null, notify, persisten
   /** 入力の下の画面から戻る（直接開いたときは、開いた元の画面へ） */
   const backFromInput = () => (inputDirect.current ? onClose() : setInputPage(null));
   if (inputPage?.page === "recurring") return <RecurringListView today={today} onBack={backFromInput} initialRecurringId={inputPage.recurringId ?? null} notify={inputDirect.current ? (m) => notify?.(m) : undefined} />;
+  if (inputPage?.page === "tags") return <TagListView onBack={backFromInput} />;
   if (inputPage?.page === "favorites") {
     return (
       <>
@@ -399,6 +401,7 @@ export function SettingsView({ settings, initialTarget = null, notify, persisten
             <SettingRow label="支出の分類" value="" onClick={() => setPage("expense")} />
             <SettingRow label="収入の分類" value="" onClick={() => setPage("income")} />
             <SettingRow label="分類の目安" value="" onClick={() => setBudgetPage("targets")} />
+            <SettingRow label="タグ" value="" onClick={() => setInputPage({ page: "tags" })} />
           </div>
         </section>
 

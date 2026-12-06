@@ -98,6 +98,7 @@ test("振替の取引は分類・タグ・立替を持たない。編集して�
   assert.equal(t.createdAt, "2026-09-01T00:00:00.000Z");
   assert.equal(t.categoryId, undefined);
   assert.equal(t.tag, undefined);
+  assert.equal(t.tagIds, undefined);
   assert.equal(t.reimbursement, undefined);
   assert.equal(t.source, "manual");
   assert.equal(t.accountId, "wallet");
@@ -115,11 +116,11 @@ test("取引 → 下書き → 取引でそのまま戻る。コピーは日付�
 });
 
 test("収入・支出 ↔ 振替：日付・金額・内容・メモは残し、資産は出金へ。分類・タグ・入金は空", () => {
-  const e = { ...emptyDraft("expense", "2026-10-20"), accountId: "wallet", categoryId: "c1", amount: 1200, content: "テスト店", memo: "テストメモ", tag: "daily" as const };
+  const e = { ...emptyDraft("expense", "2026-10-20"), accountId: "wallet", categoryId: "c1", amount: 1200, content: "テスト店", memo: "テストメモ", tagIds: ["tag:satisfied"] };
   const t = toTransferDraft(e);
   assert.deepEqual(t, { date: "2026-10-20", fromId: "wallet", toId: null, amount: 1200, fee: null, content: "テスト店", memo: "テストメモ" });
   const back = toEntryDraftFromTransfer({ ...t, toId: "pasmo", fee: 50 }, "income");
-  assert.deepEqual(back, { type: "income", date: "2026-10-20", accountId: "wallet", categoryId: null, amount: 1200, content: "テスト店", memo: "テストメモ", tag: null });
+  assert.deepEqual(back, { type: "income", date: "2026-10-20", accountId: "wallet", categoryId: null, amount: 1200, content: "テスト店", memo: "テストメモ", tagIds: [] });
 });
 
 test("続ける：日付と出金を残し、ほかは空", () => {

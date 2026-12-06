@@ -54,6 +54,7 @@
     "src/destinationLogic.ts",
     "src/mergeLogic.ts",
     "src/settingsTarget.ts",
+    "src/tagLogic.ts",
     "tests/fixtures.ts",
     "tests/v140.test.ts",
     "tests/v160.test.ts",
@@ -99,6 +100,7 @@
     "tests/v170.test.ts",
     "tests/v180.test.ts",
     "tests/v190.test.ts",
-    "tests/v210.test.ts"
+    "tests/v210.test.ts",
+    "tests/v300.test.ts"
   ]
 }

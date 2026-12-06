@@ -1,6 +1,7 @@
 // テスト用の架空データ（個人データは一切使わない）
 import { defaultSettings } from "../src/constants.js";
 import { buildBackup } from "../src/backup.js";
+import { buildInitialTags } from "../src/tagLogic.js";
 import type { Account, BackupFile, Category, DataSet, Transaction } from "../src/types.js";
 
 export const T0 = "2026-10-01T00:00:00.000Z";
@@ -22,6 +23,7 @@ export function emptyData(): DataSet {
     budgetSnapshots: [],
     cardStatements: [],
     subscriptionReviews: [],
+    tags: [],
   };
 }
 
@@ -85,6 +87,7 @@ export function sampleData(): DataSet {
   d.plannedIncomes = [{ id: "pi1", createdAt: T0, updatedAt: T0, deletedAt: null, name: "テスト賞与", month: "2027-06", amount: 300000, accountId: "a1" }];
   d.budgetSnapshots = [{ id: "b1", createdAt: T0, updatedAt: T0, deletedAt: null, period: "week", start: "2026-10-05", end: "2026-10-11", amount: 21000, basis: { usable: 150000 } }];
   d.cardStatements = [{ id: "cs1", createdAt: T0, updatedAt: T0, deletedAt: null, cardAccountId: "a2", paymentDate: "2026-10-27", actualAmount: 12345, diff: 0 }];
+  d.tags = [...buildInitialTags(T0), { id: "tg-del", createdAt: T0, updatedAt: T1, deletedAt: T1, name: "テスト消したタグ", order: 2, colorIndex: 2 }];
   d.subscriptionReviews = [{ id: "sr1", createdAt: T0, updatedAt: T0, deletedAt: null, reviewedAt: "2026-10-20", items: [{ content: "テスト配信", decision: "keep", amount: 990 }] }];
   return d;
 }

@@ -3,6 +3,7 @@ import test from "node:test";
 import { aiFileName, buildAiMarkdown, escapeCell } from "../src/aiMarkdown.js";
 import type { AiMarkdownInput } from "../src/aiMarkdown.js";
 import { SETTLE_CATEGORY_ID } from "../src/reimburseLogic.js";
+import { buildInitialTags } from "../src/tagLogic.js";
 import type { BudgetSnapshot, Category, Transaction } from "../src/types.js";
 import { T0, account, category, emptyData, tx } from "./fixtures.js";
 
@@ -32,6 +33,7 @@ function input(txs: Transaction[], extra: Partial<AiMarkdownInput> = {}): AiMark
     reserveMoves: d.reserveMoves,
     plannedExpenses: d.plannedExpenses,
     budgetSnapshots: d.budgetSnapshots,
+    tags: buildInitialTags(T0),
     ...extra,
   };
 }
@@ -71,13 +73,31 @@ test("期間のまとめ：収入・支出・変動費の内訳・固定費・�
   assert.match(md, /\| 支出 \| 11,700円 \|/);
   assert.match(md, /\| 収入 \| 0円 \|/);
   assert.match(md, /\| 変動費（分類のお金の種類が変動費） \| 6,700円 \|/);
-  assert.match(md, /\| 変動費のうちタグなし \| 1,200円 \|/);
-  assert.match(md, /\| 変動費のうち満足 \| 3,000円 \|/);
-  assert.match(md, /\| 変動費のうち見直し \| 2,500円 \|/);
   assert.match(md, /\| 固定費（分類のお金の種類が固定費） \| 5,000円 \|/);
   assert.match(md, /\| 控除（給料明細の天引き） \| 0円 \|/);
   assert.match(md, /立替は、立て替えた額を支出から除く/);
   assert.doesNotMatch(md, /期間の外/); // 期間の外の明細は入れない
+});
+
+test("タグ別（v3.0.0）：控除を除いた支出に対する割合。古い tag は満足・見直しに読み替え、固定費もタグなしに数える", () => {
+  const md = buildAiMarkdown(input(sample));
+  assert.match(md, /## タグ別（控除を除いた支出）/);
+  assert.match(md, /\| タグなし \| 2件 \| 6,200円 \| 53% \|/); // t1 1,200 + t3（固定費）5,000
+  assert.match(md, /\| 満足 \| 1件 \| 3,000円 \| 26% \|/);
+  assert.match(md, /\| 見直し \| 1件 \| 2,500円 \| 21% \|/);
+  assert.match(md, /割合のもと = 控除を除いた支出 11,700円/);
+  assert.doesNotMatch(md, /100%をこえる/);
+});
+
+test("タグ別（v3.0.0）：複数のタグ・自分で作ったタグ・消したタグ", () => {
+  const tags = [...buildInitialTags(T0), { id: "tg1", createdAt: T0, updatedAt: T0, deletedAt: null, name: "旅行", order: 2, colorIndex: 2 }, { id: "tg2", createdAt: T0, updatedAt: T0, deletedAt: T0, name: "消した", order: 3, colorIndex: 3 }];
+  const txs = [tx("m1", { categoryId: "c2", amount: 4000, tagIds: ["tag:satisfied", "tg1", "tg2"], content: "旅の本", date: "2026-10-03" })];
+  const md = buildAiMarkdown(input(txs, { tags }));
+  assert.match(md, /\| 旅行 \| 1件 \| 4,000円 \| 100% \|/);
+  assert.match(md, /\| 満足 \| 1件 \| 4,000円 \| 100% \|/);
+  assert.doesNotMatch(md, /消した/);
+  assert.match(md, /\| 旅の本 \| 4,000円 \| 満足・旅行 \|/); // 明細のタグは並び順で「・」つなぎ
+  assert.match(md, /割合の合計は100%をこえる/);
 });
 
 test("予算と実績：期間に重なる週・月の予算、使った額、あと", () => {

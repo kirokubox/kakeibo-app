@@ -8,8 +8,9 @@ import { inRange, summarize } from "./periodLogic.js";
 import type { DateRange } from "./periodLogic.js";
 import { reserveBalances, spendByTx } from "./reserveLogic.js";
 import { fixedCategoryIds } from "./categoryLogic.js";
-import { categoryBreakdown, tagBreakdown } from "./summaryLogic.js";
-import type { Account, BudgetSnapshot, Category, Id, PlannedExpense, Reserve, ReserveMove, Transaction } from "./types.js";
+import { categoryBreakdown, moneyKindBreakdown, tagSpendBreakdown } from "./summaryLogic.js";
+import { activeTags, tagsOfTx } from "./tagLogic.js";
+import type { Account, BudgetSnapshot, Category, Id, PlannedExpense, Reserve, ReserveMove, TagDef, Transaction } from "./types.js";
 
 export interface AiMarkdownInput {
   range: DateRange;
@@ -24,6 +25,8 @@ export interface AiMarkdownInput {
   reserveMoves: readonly ReserveMove[];
   plannedExpenses: readonly PlannedExpense[];
   budgetSnapshots: readonly BudgetSnapshot[];
+  /** 自分で作るタグ（v3.0.0）。消したタグは書き出さない */
+  tags: readonly TagDef[];
 }
 
 /** 表のセルに入れる文字：`|` は `\|`、改行は `<br>`、前後の空白は除く */
@@ -50,7 +53,6 @@ export function aiFileName(range: DateRange): string {
 }
 
 const TYPE_LABELS = { income: "収入", expense: "支出", transfer: "振替", adjustment: "残高修正" } as const;
-const TAG_LABELS = { daily: "", satisfied: "満足", regret: "見直し" } as const; // タグなし（保存値 daily）は空欄
 
 function bySequence(a: Transaction, b: Transaction): number {
   return a.date < b.date ? -1 : a.date > b.date ? 1 : a.createdAt < b.createdAt ? -1 : a.createdAt > b.createdAt ? 1 : a.id < b.id ? -1 : 1;
@@ -99,9 +101,10 @@ export function buildAiMarkdown(input: AiMarkdownInput): string {
 
   // 2. 期間のまとめ
   const sum = summarize(inPeriod, undefined, applied);
-  const tags = tagBreakdown(inPeriod, range, fixed);
-  const tagAmount = (k: string) => tags.rows.find((r) => r.tag === k)?.amount ?? 0;
-  const variable = tagAmount("daily") + tagAmount("satisfied") + tagAmount("regret");
+  const kinds = moneyKindBreakdown(inPeriod, range, fixed);
+  const kindAmount = (k: string) => kinds.rows.find((r) => r.key === k)?.amount ?? 0;
+  const active = activeTags(input.tags);
+  const tagSpend = tagSpendBreakdown(inPeriod, range, fixed, active);
   out.push("## 期間のまとめ", "");
   out.push(
     table(
@@ -110,16 +113,22 @@ export function buildAiMarkdown(input: AiMarkdownInput): string {
         ["収入", yen(sum.income)],
         ["支出", yen(sum.expense)],
         ["収支（収入−支出）", signedYen(sum.total)],
-        ["変動費（分類のお金の種類が変動費）", yen(variable)],
-        ["変動費のうちタグなし", yen(tagAmount("daily"))],
-        ["変動費のうち満足", yen(tagAmount("satisfied"))],
-        ["変動費のうち見直し", yen(tagAmount("regret"))],
-        ["固定費（分類のお金の種類が固定費）", yen(tagAmount("fixed"))],
-        ["控除（給料明細の天引き）", yen(tagAmount("deduction"))],
+        ["変動費（分類のお金の種類が変動費）", yen(kindAmount("variable"))],
+        ["固定費（分類のお金の種類が固定費）", yen(kindAmount("fixed"))],
+        ["控除（給料明細の天引き）", yen(kindAmount("deduction"))],
       ],
     ),
   );
   out.push("", "> 数え方：立替は、立て替えた額を支出から除く。返金（立替返金）は、立替に充てた額を収入から除く（多い分だけ収入）。振替と残高修正は収入にも支出にも数えない。", "");
+
+  // 2b. タグ別（v3.0.0）
+  out.push("## タグ別（控除を除いた支出）", "");
+  if (tagSpend.base === 0) out.push("この期間の支出はありません。", "");
+  else {
+    const rows = tagSpend.rows.map((r) => [r.name, `${r.count}件`, yen(r.amount), `${Math.round(r.ratio * 100)}%`]);
+    out.push(table(["タグ", "件数", "金額", "割合"], rows), "");
+    out.push(`> 割合のもと = 控除を除いた支出 ${yen(tagSpend.base)}（変動費と固定費）。タグは自分で作る印で、1つの明細に複数付けられる。${tagSpend.overlap ? "この期間は複数のタグが付いた明細があるため、割合の合計は100%をこえる。" : ""}`, "");
+  }
 
   // 3. 予算と実績
   const snaps = input.budgetSnapshots
@@ -163,7 +172,7 @@ export function buildAiMarkdown(input: AiMarkdownInput): string {
       const account =
         t.type === "transfer" ? `${accountNames.get(t.accountId) ?? "資産不明"} → ${accountNames.get(t.toAccountId ?? "") ?? "資産不明"}` : (accountNames.get(t.accountId) ?? "資産不明");
       const amount = t.type === "adjustment" ? signedYen(t.amount) : yen(t.amount);
-      return [t.date, TYPE_LABELS[t.type], category, t.content, amount, t.tag ? TAG_LABELS[t.tag] : "", t.memo, account, notesOf(t, byId, reserveNames, reserveSpend).join("／")];
+      return [t.date, TYPE_LABELS[t.type], category, t.content, amount, tagsOfTx(t, active).map((d) => d.name).join("・"), t.memo, account, notesOf(t, byId, reserveNames, reserveSpend).join("／")];
     });
     out.push(table(["日付", "種類", "分類", "内容", "金額", "タグ", "メモ", "資産", "補足"], rows), "");
     out.push(`> ${inPeriod.length}件。金額は記録した額（立替・返金を除く前）。残高修正の金額は増えたら＋、減ったら−。`, "");

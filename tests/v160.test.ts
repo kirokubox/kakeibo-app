@@ -9,7 +9,8 @@ import { defaultSettings } from "../src/constants.js";
 import { incomeDestination } from "../src/destinationLogic.js";
 import { buildSeedCategories, seedCategoryId } from "../src/seedCategories.js";
 import { spendByTx } from "../src/reserveLogic.js";
-import { expenseKeyOf, tagBreakdown } from "../src/summaryLogic.js";
+import { moneyKindBreakdown, moneyKindOf, tagSpendBreakdown } from "../src/summaryLogic.js";
+import { buildInitialTags } from "../src/tagLogic.js";
 import type { ReserveMove } from "../src/types.js";
 import { T0, account, category, emptyData, sampleData, tx } from "./fixtures.js";
 
@@ -62,7 +63,7 @@ test("変動費の数え方：種類が変動費の分類の支出。控除・�
   assert.equal(variableAmount(txs[4], spent, fixed), 0);
 });
 
-test("集計のタグ別：固定費と控除は分類・給料明細で決める（タグでは決めない）。付けない・日常は同じ行", () => {
+test("集計のお金の種類：固定費と控除は分類・給料明細で決める（タグでは決めない）。タグは固定費にも数える（v3.0.0）", () => {
   const txs = [
     tx("a", { categoryId: "cMeal", amount: 100 }),
     tx("b", { categoryId: "cMeal", amount: 200, tag: "daily" }),
@@ -71,10 +72,11 @@ test("集計のタグ別：固定費と控除は分類・給料明細で決め�
     tx("e", { categoryId: "cRent", amount: 1600, tag: "regret" }),
     tx("f", { categoryId: "cTax", amount: 3200, payrollId: "p1" }),
   ];
-  assert.equal(expenseKeyOf(txs[4], fixed), "fixed");
-  assert.equal(expenseKeyOf(txs[5], fixed), "deduction");
-  const b = tagBreakdown(txs, OCT, fixed);
-  assert.deepEqual(b.rows.map((r) => [r.tag, r.amount]), [["daily", 300], ["satisfied", 400], ["regret", 800], ["fixed", 1600], ["deduction", 3200]]);
+  assert.equal(moneyKindOf(txs[4], fixed), "fixed");
+  assert.equal(moneyKindOf(txs[5], fixed), "deduction");
+  assert.deepEqual(moneyKindBreakdown(txs, OCT, fixed).rows.map((r) => [r.key, r.amount]), [["variable", 1500], ["fixed", 1600], ["deduction", 3200]]);
+  const b = tagSpendBreakdown(txs, OCT, fixed, buildInitialTags(T0));
+  assert.deepEqual(b.rows.map((r) => [r.name, r.amount]), [["見直し", 2400], ["満足", 400], ["タグなし", 300]]); // 見直し＝変動費800＋固定費1,600
 });
 
 test("分類の目安：払った出どころを問わず数え、立替分・控除を除く。大分類行は目安なしの小分類も数える", () => {
@@ -235,18 +237,27 @@ test("新しい項目（種類・目安）は省略できる。入っていれ�
   assert.equal(validateBackup(ok).ok, false);
 });
 
-test("集計の2段（v2.0.0）：上はお金の種類（支出の合計＝100%）、下はタグ（変動費の合計＝100%）。変動費は満足・見直し・タグなしの合計", async () => {
-  const { twoTierBreakdown, inSpendGroup } = await import("../src/summaryLogic.js");
-  const tier = twoTierBreakdown({ daily: 2000, satisfied: 3000, regret: 1000, fixed: 3000, deduction: 1000 });
-  assert.equal(tier.total, 10000);
-  assert.equal(tier.variable, 6000);
-  assert.deepEqual(tier.kinds.map((r) => [r.key, r.amount, r.ratio]), [["variable", 6000, 0.6], ["fixed", 3000, 0.3], ["deduction", 1000, 0.1]]);
-  assert.deepEqual(tier.tags.map((r) => [r.key, r.amount, r.ratio]), [["satisfied", 3000, 0.5], ["regret", 1000, 1 / 6], ["daily", 2000, 1 / 3]]);
-  const empty = twoTierBreakdown({ daily: 0, satisfied: 0, regret: 0, fixed: 0, deduction: 0 });
-  assert.ok(empty.kinds.every((r) => r.ratio === 0) && empty.tags.every((r) => r.ratio === 0));
+test("集計の2段（v3.0.0）：上はお金の種類（支出の合計＝100%）、押した先の種類ごとのタグ（その種類の合計＝100%）", async () => {
+  const { inFocus } = await import("../src/summaryLogic.js");
   const fixedIds = new Set(["cRent"]);
-  assert.equal(inSpendGroup(tx("a", { categoryId: "cMeal", tag: "satisfied" }), fixedIds, "variable"), true);
-  assert.equal(inSpendGroup(tx("b", { categoryId: "cMeal" }), fixedIds, "variable"), true);
-  assert.equal(inSpendGroup(tx("c", { categoryId: "cRent" }), fixedIds, "variable"), false);
-  assert.equal(inSpendGroup(tx("d", { categoryId: "cTax", payrollId: "p1" }), fixedIds, "deduction"), true);
+  const txs = [
+    tx("a", { categoryId: "cMeal", amount: 2000 }),
+    tx("b", { categoryId: "cMeal", amount: 3000, tag: "satisfied" }),
+    tx("c", { categoryId: "cRent", amount: 3000, tag: "satisfied" }),
+    tx("d", { categoryId: "cTax", amount: 1000, payrollId: "p1" }),
+  ];
+  const k = moneyKindBreakdown(txs, OCT, fixedIds);
+  assert.deepEqual(k.rows.map((r) => [r.key, r.amount, r.ratio]), [["variable", 5000, 5 / 9], ["fixed", 3000, 3 / 9], ["deduction", 1000, 1 / 9]]);
+  const tags = buildInitialTags(T0);
+  const inVar = tagSpendBreakdown(txs, OCT, fixedIds, tags, "variable");
+  assert.equal(inVar.base, 5000);
+  assert.deepEqual(inVar.rows.map((r) => [r.name, r.ratio]), [["満足", 0.6], ["タグなし", 0.4], ["見直し", 0]]);
+  const inFix = tagSpendBreakdown(txs, OCT, fixedIds, tags, "fixed");
+  assert.deepEqual(inFix.rows.filter((r) => r.amount > 0).map((r) => [r.name, r.ratio]), [["満足", 1]]);
+  const active = new Set(tags.map((d) => d.id));
+  assert.equal(inFocus(txs[1], fixedIds, { kind: "money", key: "variable" }, active), true);
+  assert.equal(inFocus(txs[2], fixedIds, { kind: "money", key: "variable" }, active), false);
+  assert.equal(inFocus(txs[2], fixedIds, { kind: "tag", id: "tag:satisfied" }, active), true); // 固定費のタグも
+  assert.equal(inFocus(txs[3], fixedIds, { kind: "tag", id: null }, active), false); // 控除はタグなしにも入れない
+  assert.equal(inFocus(txs[0], fixedIds, { kind: "tag", id: null }, active), true);
 });

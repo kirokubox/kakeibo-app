@@ -279,9 +279,11 @@ function lineToTransaction(p: Payroll, d: PayrollEntryDraft, l: PayrollEntryLine
     t.toAccountId = l.accountId ?? undefined;
     delete t.categoryId;
     delete t.tag;
+    delete t.tagIds;
   } else {
     delete t.toAccountId;
     t.categoryId = l.categoryId ?? undefined;
+    delete t.tagIds;
     delete t.tag; // 控除は分類・タグで固定費・変動費に分けない（給料明細の控除として数える。v1.6.0）
   }
   return t;

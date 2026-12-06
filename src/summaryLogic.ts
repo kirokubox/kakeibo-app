@@ -6,7 +6,8 @@ import type { BudgetData, BudgetSettings, DateSpan } from "./budgetLogic.js";
 import { addDays } from "./dateUtils.js";
 import { addMonths, countedExpense, countedIncome, inRange, monthKeyOf, monthRange, weekRange } from "./periodLogic.js";
 import type { AppliedReturns, DateRange } from "./periodLogic.js";
-import type { Account, BudgetSnapshot, Category, CategoryKind, Id, Tag, Transaction, WeekStart } from "./types.js";
+import { activeTags, txTagIds } from "./tagLogic.js";
+import type { Account, BudgetSnapshot, Category, CategoryKind, Id, TagDef, Transaction, WeekStart } from "./types.js";
 
 // ---- 期間（週・月・年・任意） ----
 
@@ -231,55 +232,42 @@ export function categoryTransactions(txs: readonly Transaction[], categories: re
   return txs.filter((t) => t.deletedAt === null && t.type === kind && inRange(t.date, range) && inCategory(t, categoryId, categories));
 }
 
-// ---- タグ別 ----
+// ---- お金の種類とタグ ----
 
 /**
- * 支出の行き先の見分け（v1.6.0）。タグは変動費の明細だけに使い、固定費・控除は分類と給料明細で決める（タグでは決めない）。
- * daily は「タグなし」（保存値は古いバックアップのまま。タグの無い明細も同じ）、regret は「見直し」
- * v2.0.0：集計は2段。上「お金の種類」（変動費＝daily・satisfied・regret の合計／固定費／控除）、下「タグ（変動費）」（満足／見直し／タグなし）。
+ * v3.0.0：集計は2段。上「お金の種類」（変動費／固定費／控除。分類と給料明細で決める）、下「タグ」（自分で作るタグごと＋タグなし）。
+ * タグは支出に付ける（固定費にも付けられる）。控除（給料明細）にはタグを付けない。
+ * 古い明細の tag は tagLogic.txTagIds で読み替える（satisfied→満足、regret→見直し、daily→タグなし）。
  */
-export type TagKey = Tag | "fixed" | "deduction";
-export const TAG_KEYS: readonly TagKey[] = ["daily", "satisfied", "regret", "fixed", "deduction"];
-export const TAG_KEY_LABELS: Record<TagKey, string> = { daily: "タグなし", satisfied: "満足", regret: "見直し", fixed: "固定費", deduction: "控除" };
-/** 集計で押して開くまとまり：5つの見分けと、変動費（daily・satisfied・regret の合計） */
-export type SpendGroupKey = TagKey | "variable";
-export const SPEND_GROUP_LABELS: Record<SpendGroupKey, string> = { ...TAG_KEY_LABELS, variable: "変動費" };
-/** 上の段（お金の種類）と下の段（タグ）の並び */
-export const MONEY_KIND_KEYS: readonly SpendGroupKey[] = ["variable", "fixed", "deduction"];
-export const VARIABLE_TAG_KEYS: readonly TagKey[] = ["satisfied", "regret", "daily"];
-const VARIABLE_KEYS: ReadonlySet<TagKey> = new Set(["daily", "satisfied", "regret"]);
+export type MoneyKind = "variable" | "fixed" | "deduction";
+export const MONEY_KIND_KEYS: readonly MoneyKind[] = ["variable", "fixed", "deduction"];
+export const MONEY_KIND_LABELS: Record<MoneyKind, string> = { variable: "変動費", fixed: "固定費", deduction: "控除" };
+export const NO_TAG_LABEL = "タグなし";
 
-/** その支出がまとまりに入るか */
-export function inSpendGroup(t: Transaction, fixed: ReadonlySet<Id>, group: SpendGroupKey): boolean {
-  const key = expenseKeyOf(t, fixed);
-  return group === "variable" ? VARIABLE_KEYS.has(key) : key === group;
-}
+/** 集計で押して開くもの：お金の種類か、タグ（id が null ならタグなし） */
+export type SpendFocus = { kind: "money"; key: MoneyKind } | { kind: "tag"; id: Id | null };
 
-export interface SpendGroupRow {
-  key: SpendGroupKey;
-  amount: number;
-  /** 上の段は支出の合計、下の段は変動費の合計に対する割合 */
-  ratio: number;
-}
-
-/** 5つの見分けの合計から、2段（お金の種類／変動費のタグ）を作る */
-export function twoTierBreakdown(values: Record<TagKey, number>): { total: number; variable: number; kinds: SpendGroupRow[]; tags: SpendGroupRow[] } {
-  const variable = values.daily + values.satisfied + values.regret;
-  const total = variable + values.fixed + values.deduction;
-  const amountOf = (k: SpendGroupKey) => (k === "variable" ? variable : values[k]);
-  return {
-    total,
-    variable,
-    kinds: MONEY_KIND_KEYS.map((key) => ({ key, amount: amountOf(key), ratio: total > 0 ? amountOf(key) / total : 0 })),
-    tags: VARIABLE_TAG_KEYS.map((key) => ({ key, amount: values[key], ratio: variable > 0 ? values[key] / variable : 0 })),
-  };
-}
-
-/** 支出1件の行き先：給料明細の控除→控除、固定費の分類→固定費、それ以外（変動費）は気持ちのタグ */
-export function expenseKeyOf(t: Transaction, fixed: ReadonlySet<Id>): TagKey {
+/** 支出1件のお金の種類：給料明細の控除→控除、固定費の分類→固定費、それ以外→変動費 */
+export function moneyKindOf(t: Transaction, fixed: ReadonlySet<Id>): MoneyKind {
   if (t.payrollId) return "deduction";
   if (t.categoryId && fixed.has(t.categoryId)) return "fixed";
-  return t.tag ?? "daily";
+  return "variable";
+}
+
+/** その支出が、押したお金の種類・タグに入るか（activeIds は使えるタグのid。消したタグは無いものとして数える） */
+export function inFocus(t: Transaction, fixed: ReadonlySet<Id>, focus: SpendFocus, activeIds: ReadonlySet<Id>): boolean {
+  const kind = moneyKindOf(t, fixed);
+  if (focus.kind === "money") return kind === focus.key;
+  if (kind === "deduction") return false;
+  const ids = txTagIds(t).filter((id) => activeIds.has(id));
+  return focus.id === null ? ids.length === 0 : ids.includes(focus.id);
+}
+
+/** 押した先の画面の題 */
+export function focusLabel(focus: SpendFocus, tags: readonly TagDef[]): string {
+  if (focus.kind === "money") return MONEY_KIND_LABELS[focus.key];
+  if (focus.id === null) return NO_TAG_LABEL;
+  return tags.find((d) => d.id === focus.id)?.name ?? "タグ";
 }
 
 /** 前の期間との差（今 − 前）。比べる期間に記録があるかは hasKindRecords で先に確かめる */
@@ -326,23 +314,83 @@ export function paydayUsableTrend(data: BudgetData, settings: BudgetSettings, to
   return bars.reverse();
 }
 
-export interface TagRow {
-  tag: TagKey;
+export interface MoneyKindRow {
+  key: MoneyKind;
   amount: number;
+  /** 支出の合計に対する割合 */
   ratio: number;
 }
 
-/** 期間の支出のタグ別（立替分を除く）。固定費・控除は分類と給料明細で決める */
-export function tagBreakdown(txs: readonly Transaction[], range: DateRange, fixed: ReadonlySet<Id>): { total: number; rows: TagRow[] } {
-  const sums: Record<TagKey, number> = { daily: 0, satisfied: 0, regret: 0, fixed: 0, deduction: 0 };
-  let total = 0;
+/** 期間の支出のお金の種類別（立替分を除く）。上の段。3つの合計が支出の合計（100%） */
+export function moneyKindBreakdown(txs: readonly Transaction[], range: DateRange, fixed: ReadonlySet<Id>): { total: number; rows: MoneyKindRow[] } {
+  const sums: Record<MoneyKind, number> = { variable: 0, fixed: 0, deduction: 0 };
   for (const t of txs) {
     if (t.deletedAt !== null || t.type !== "expense" || !inRange(t.date, range)) continue;
-    const a = countedExpense(t);
-    sums[expenseKeyOf(t, fixed)] += a;
-    total += a;
+    sums[moneyKindOf(t, fixed)] += countedExpense(t);
   }
-  return { total, rows: TAG_KEYS.map((tag) => ({ tag, amount: sums[tag], ratio: total > 0 ? sums[tag] / total : 0 })) };
+  const total = sums.variable + sums.fixed + sums.deduction;
+  return { total, rows: MONEY_KIND_KEYS.map((key) => ({ key, amount: sums[key], ratio: total > 0 ? sums[key] / total : 0 })) };
+}
+
+export interface TagSpendRow {
+  /** null はタグなし */
+  id: Id | null;
+  name: string;
+  /** グラフの色の番号（タグなしは null） */
+  colorIndex: number | null;
+  count: number;
+  amount: number;
+  /** base に対する割合。1つの明細に複数のタグがあると、合計は100%をこえる */
+  ratio: number;
+}
+
+export interface TagSpendBreakdown {
+  /** 割合のもと：控除を除いた支出（within を渡したらその種類だけ） */
+  base: number;
+  /** 金額の大きい順（同じなら並び順、タグなしは最後）。金額0のタグも含む */
+  rows: TagSpendRow[];
+  /** 2つ以上のタグが付いた明細があるか（あれば合計が100%をこえる） */
+  overlap: boolean;
+}
+
+/**
+ * 期間の支出のタグ別（v3.0.0）。下の段と、お金の種類を押した先の「タグ」。
+ * 1つの明細に複数のタグがあれば、それぞれのタグに全額を数える。控除にはタグを付けないので数えない。
+ */
+export function tagSpendBreakdown(
+  txs: readonly Transaction[],
+  range: DateRange,
+  fixed: ReadonlySet<Id>,
+  tags: readonly TagDef[],
+  within?: MoneyKind,
+): TagSpendBreakdown {
+  const active = activeTags(tags);
+  const activeIds = new Set(active.map((d) => d.id));
+  const sums = new Map<Id | null, { count: number; amount: number }>([[null, { count: 0, amount: 0 }], ...active.map((d) => [d.id, { count: 0, amount: 0 }] as const)]);
+  let base = 0;
+  let overlap = false;
+  for (const t of txs) {
+    if (t.deletedAt !== null || t.type !== "expense" || !inRange(t.date, range)) continue;
+    const k = moneyKindOf(t, fixed);
+    if (k === "deduction" || (within !== undefined && k !== within)) continue;
+    const a = countedExpense(t);
+    if (a <= 0) continue;
+    base += a;
+    const ids = txTagIds(t).filter((id) => activeIds.has(id));
+    if (ids.length >= 2) overlap = true;
+    for (const id of ids.length > 0 ? ids : [null]) {
+      const s = sums.get(id)!;
+      s.count += 1;
+      s.amount += a;
+    }
+  }
+  const order = new Map(active.map((d, i) => [d.id, i]));
+  const rows: TagSpendRow[] = [...sums.entries()].map(([id, s]) => {
+    const d = id === null ? undefined : active.find((x) => x.id === id);
+    return { id, name: d?.name ?? NO_TAG_LABEL, colorIndex: d?.colorIndex ?? null, count: s.count, amount: s.amount, ratio: base > 0 ? s.amount / base : 0 };
+  });
+  rows.sort((a, b) => b.amount - a.amount || (a.id === null ? 1 : 0) - (b.id === null ? 1 : 0) || (order.get(a.id ?? "") ?? 0) - (order.get(b.id ?? "") ?? 0));
+  return { base, rows, overlap };
 }
 
 export interface TagCategoryRow {
@@ -359,17 +407,19 @@ export interface TagDetail {
   transactions: Transaction[];
 }
 
-/** 選んだタグの件数・親分類別・明細。合計と並びはタグ集計と同じ countedExpense を使う */
-export function tagDetail(
+/** 押したお金の種類・タグの件数・親分類別・明細。合計と並びは集計と同じ countedExpense を使う */
+export function focusDetail(
   txs: readonly Transaction[],
   categories: readonly Category[],
-  tag: SpendGroupKey,
+  focus: SpendFocus,
   range: DateRange,
   fixed: ReadonlySet<Id>,
+  tags: readonly TagDef[],
 ): TagDetail {
+  const activeIds = new Set(activeTags(tags).map((d) => d.id));
   const byId = new Map(categories.map((category) => [category.id, category]));
   const transactions = txs
-    .filter((transaction) => transaction.deletedAt === null && transaction.type === "expense" && inSpendGroup(transaction, fixed, tag) && inRange(transaction.date, range) && countedExpense(transaction) > 0)
+    .filter((transaction) => transaction.deletedAt === null && transaction.type === "expense" && inFocus(transaction, fixed, focus, activeIds) && inRange(transaction.date, range) && countedExpense(transaction) > 0)
     .sort((a, b) => countedExpense(b) - countedExpense(a) || b.date.localeCompare(a.date) || b.id.localeCompare(a.id));
   const groups = new Map<string, { count: number; amount: number }>();
   for (const transaction of transactions) {
@@ -396,21 +446,36 @@ export function tagDetail(
   };
 }
 
-export interface TagMonth {
+export interface MoneyKindMonth {
   month: string;
-  values: Record<TagKey, number>;
+  values: Record<MoneyKind, number>;
 }
 
-/** 直近 n か月のタグ別の推移（積み上げ棒用） */
-export function tagTrend(txs: readonly Transaction[], endMonth: string, fixed: ReadonlySet<Id>, n = 12): TagMonth[] {
+/** 直近 n か月のお金の種類別の推移（積み上げ棒用）。v3.0.0：タグの推移は、タグを押した先で1つずつ見る */
+export function moneyKindTrend(txs: readonly Transaction[], endMonth: string, fixed: ReadonlySet<Id>, n = 12): MoneyKindMonth[] {
   const months = lastMonths(endMonth, n);
-  const map = new Map<string, Record<TagKey, number>>(months.map((m) => [m, { daily: 0, satisfied: 0, regret: 0, fixed: 0, deduction: 0 }]));
+  const map = new Map<string, Record<MoneyKind, number>>(months.map((m) => [m, { variable: 0, fixed: 0, deduction: 0 }]));
   for (const t of txs) {
     if (t.deletedAt !== null || t.type !== "expense") continue;
     const v = map.get(monthKeyOf(t.date));
-    if (v) v[expenseKeyOf(t, fixed)] += countedExpense(t);
+    if (v) v[moneyKindOf(t, fixed)] += countedExpense(t);
   }
   return months.map((month) => ({ month, values: map.get(month)! }));
+}
+
+/** 直近 n か月の、1つのタグ（null はタグなし）の金額。タグを押した先の棒グラフ */
+export function tagMonthTrend(txs: readonly Transaction[], endMonth: string, fixed: ReadonlySet<Id>, tagId: Id | null, tags: readonly TagDef[], n = 12): Array<{ month: string; amount: number }> {
+  const months = lastMonths(endMonth, n);
+  const activeIds = new Set(activeTags(tags).map((d) => d.id));
+  const focus: SpendFocus = { kind: "tag", id: tagId };
+  const sums = new Map<string, number>(months.map((m) => [m, 0]));
+  for (const t of txs) {
+    if (t.deletedAt !== null || t.type !== "expense") continue;
+    const m = monthKeyOf(t.date);
+    if (!sums.has(m) || !inFocus(t, fixed, focus, activeIds)) continue;
+    sums.set(m, sums.get(m)! + countedExpense(t));
+  }
+  return months.map((month) => ({ month, amount: sums.get(month)! }));
 }
 
 // ---- 月ごとの収入と支出 ----
