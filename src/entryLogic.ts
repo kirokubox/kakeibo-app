@@ -20,8 +20,8 @@ export interface EntryDraft {
   tag: Tag | null;
 }
 
-/** 気持ちのタグの表示。daily は保存値のまま残している「付けない」（古いバックアップの 日常 を読み替える。v1.6.0） */
-export const TAG_LABELS: Record<Tag, string> = { daily: "付けない", satisfied: "満足", regret: "見直し" };
+/** タグの表示。daily は保存値のまま残している「タグなし」（古いバックアップの 日常 を読み替える。v1.6.0。v2.0.0で「付けない」→「タグなし」） */
+export const TAG_LABELS: Record<Tag, string> = { daily: "タグなし", satisfied: "満足", regret: "見直し" };
 
 export function emptyDraft(type: EntryType, date: string): EntryDraft {
   return { type, date, accountId: null, categoryId: null, amount: null, content: "", memo: "", tag: null };
@@ -90,7 +90,7 @@ export function categoryNames(categories: readonly Category[], id: Id | undefine
 // ---- タグ ----
 
 /**
- * 明細に付けられる気持ちのタグ（選ぶ順：見直し・満足。「付けない」は選ばない状態＝null）。
+ * 明細に付けられるタグ（選ぶ順：見直し・満足。何も選ばない＝タグなし＝null。v2.0.0で「付けない」のチップはなくした）。
  * 支出で、分類のお金の種類が変動費のときだけ。収入・固定費の分類は空（タグの行を出さない。v1.6.0）
  */
 export function tagOptions(type: EntryType, category: Category | null | undefined): Tag[] {

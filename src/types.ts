@@ -72,7 +72,7 @@ export interface Category extends Base {
 }
 
 export type TxType = "income" | "expense" | "transfer" | "adjustment";
-/** 気持ちのタグの保存値。表示は daily＝付けない（—）、satisfied＝満足、regret＝見直し（v1.6.0。保存値は古いバックアップのまま残す） */
+/** タグの保存値。表示は daily＝タグなし（—）、satisfied＝満足、regret＝見直し（v1.6.0。保存値は古いバックアップのまま残す） */
 export type Tag = "daily" | "satisfied" | "regret";
 export type TxSource = "manual" | "recurring" | "import";
 export interface Transaction extends Base {

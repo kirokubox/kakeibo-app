@@ -388,7 +388,7 @@ export function EntryView({ mode, today, simpleMode = false, showToast, onChange
     if (!entryHint) return "";
     const n = categoryNames(categories, entryHint.categoryId);
     const a = accountList.find((x) => x.id === entryHint.accountId);
-    const parts = [n ? (n.child ? `${n.parent}＞${n.child}` : n.parent) : "", a?.name ?? "", entryHint.tag ? TAG_LABELS[entryHint.tag] : ""].filter(Boolean);
+    const parts = [n ? (n.child ? `${n.parent}＞${n.child}` : n.parent) : "", a?.name ?? "", entryHint.tag === "satisfied" || entryHint.tag === "regret" ? TAG_LABELS[entryHint.tag] : ""].filter(Boolean);
     return parts.join("・");
   }, [entryHint, transferHint, categories, accountList]);
   const hasHint = isTransfer ? !!transferHint : !!entryHint;
@@ -1326,16 +1326,13 @@ export function EntryView({ mode, today, simpleMode = false, showToast, onChange
 
               {tags.length > 0 && (
                 <div className="entry-row tag-row" ref={setRowRef("tag")}>
-                  <span className="entry-label">気持ち</span>
-                  <div className="tag-buttons" role="group" aria-label="気持ちのタグ">
+                  <span className="entry-label">タグ</span>
+                  <div className="tag-buttons" role="group" aria-label="タグ（押すと付く・もう一度押すと外れる）">
                     {tags.map((t) => (
                       <button key={t} type="button" className={`chip tag-chip${draft.tag === t ? " on" : ""}`} aria-pressed={draft.tag === t} onClick={() => chooseTag(draft.tag === t ? null : t)}>
                         {TAG_LABELS[t]}
                       </button>
                     ))}
-                    <button type="button" className={`chip tag-chip${draft.tag === null ? " on" : ""}`} aria-pressed={draft.tag === null} onClick={() => chooseTag(null)}>
-                      {TAG_LABELS.daily}
-                    </button>
                   </div>
                 </div>
               )}

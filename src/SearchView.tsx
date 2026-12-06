@@ -208,7 +208,7 @@ function FilterSheet({ filter, accounts, categories, count, onApply, onClose }: 
         </div>
 
         <div className="field">
-          <span className="field-label">気持ち</span>
+          <span className="field-label">タグ</span>
           <div className="chips">
             {TAG_ORDER.map((t) => (
               <button key={t} type="button" className={`chip${filter.tags.includes(t) ? " on" : ""}`} aria-pressed={filter.tags.includes(t)} onClick={() => onChange({ tags: toggle(filter.tags, t) })}>

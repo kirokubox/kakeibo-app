@@ -1,7 +1,7 @@
 import type { Settings } from "./types.js";
 
 export const SUMMARY_SECTIONS = [
-  ["destination", "収入の行き先"], ["category", "支出の内訳"], ["tag", "タグ別"], ["budget", "予算と実績"],
+  ["destination", "収入の行き先"], ["category", "支出の内訳"], ["tag", "お金の種類とタグ"], ["budget", "予算と実績"],
   ["income", "月ごとの収入と支出"], ["payday", "給料日区切りの使える額"],
   ["asset", "資産の残高の推移"], ["adjust", "残高修正"], ["subscription", "サブスク見直し"],
 ] as const;

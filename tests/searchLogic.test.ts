@@ -135,7 +135,7 @@ test("選んだ絞り込みの表示と、×で外す", () => {
   const chips = filterChips(f, accounts, cats, TODAY);
   assert.deepEqual(
     chips.map((c) => c.label),
-    ["今年", "テスト財布", "食費/ごはん", "100円以上", "付けない", "支出"],
+    ["今年", "テスト財布", "食費/ごはん", "100円以上", "タグなし", "支出"],
   );
   for (const c of chips) f = removeFilter(f, c.key);
   assert.deepEqual({ ...f, text: "" }, emptyFilter());

@@ -234,12 +234,46 @@ export function categoryTransactions(txs: readonly Transaction[], categories: re
 // ---- タグ別 ----
 
 /**
- * 支出の行き先の見分け（v1.6.0）。気持ちのタグは変動費の明細だけに使い、固定費・控除は分類と給料明細で決める（タグでは決めない）。
- * daily は「付けない」（保存値は古いバックアップのまま。タグの無い明細も同じ）、regret は「見直し」
+ * 支出の行き先の見分け（v1.6.0）。タグは変動費の明細だけに使い、固定費・控除は分類と給料明細で決める（タグでは決めない）。
+ * daily は「タグなし」（保存値は古いバックアップのまま。タグの無い明細も同じ）、regret は「見直し」
+ * v2.0.0：集計は2段。上「お金の種類」（変動費＝daily・satisfied・regret の合計／固定費／控除）、下「タグ（変動費）」（満足／見直し／タグなし）。
  */
 export type TagKey = Tag | "fixed" | "deduction";
 export const TAG_KEYS: readonly TagKey[] = ["daily", "satisfied", "regret", "fixed", "deduction"];
-export const TAG_KEY_LABELS: Record<TagKey, string> = { daily: "付けない", satisfied: "満足", regret: "見直し", fixed: "固定費", deduction: "控除" };
+export const TAG_KEY_LABELS: Record<TagKey, string> = { daily: "タグなし", satisfied: "満足", regret: "見直し", fixed: "固定費", deduction: "控除" };
+/** 集計で押して開くまとまり：5つの見分けと、変動費（daily・satisfied・regret の合計） */
+export type SpendGroupKey = TagKey | "variable";
+export const SPEND_GROUP_LABELS: Record<SpendGroupKey, string> = { ...TAG_KEY_LABELS, variable: "変動費" };
+/** 上の段（お金の種類）と下の段（タグ）の並び */
+export const MONEY_KIND_KEYS: readonly SpendGroupKey[] = ["variable", "fixed", "deduction"];
+export const VARIABLE_TAG_KEYS: readonly TagKey[] = ["satisfied", "regret", "daily"];
+const VARIABLE_KEYS: ReadonlySet<TagKey> = new Set(["daily", "satisfied", "regret"]);
+
+/** その支出がまとまりに入るか */
+export function inSpendGroup(t: Transaction, fixed: ReadonlySet<Id>, group: SpendGroupKey): boolean {
+  const key = expenseKeyOf(t, fixed);
+  return group === "variable" ? VARIABLE_KEYS.has(key) : key === group;
+}
+
+export interface SpendGroupRow {
+  key: SpendGroupKey;
+  amount: number;
+  /** 上の段は支出の合計、下の段は変動費の合計に対する割合 */
+  ratio: number;
+}
+
+/** 5つの見分けの合計から、2段（お金の種類／変動費のタグ）を作る */
+export function twoTierBreakdown(values: Record<TagKey, number>): { total: number; variable: number; kinds: SpendGroupRow[]; tags: SpendGroupRow[] } {
+  const variable = values.daily + values.satisfied + values.regret;
+  const total = variable + values.fixed + values.deduction;
+  const amountOf = (k: SpendGroupKey) => (k === "variable" ? variable : values[k]);
+  return {
+    total,
+    variable,
+    kinds: MONEY_KIND_KEYS.map((key) => ({ key, amount: amountOf(key), ratio: total > 0 ? amountOf(key) / total : 0 })),
+    tags: VARIABLE_TAG_KEYS.map((key) => ({ key, amount: values[key], ratio: variable > 0 ? values[key] / variable : 0 })),
+  };
+}
 
 /** 支出1件の行き先：給料明細の控除→控除、固定費の分類→固定費、それ以外（変動費）は気持ちのタグ */
 export function expenseKeyOf(t: Transaction, fixed: ReadonlySet<Id>): TagKey {
@@ -329,13 +363,13 @@ export interface TagDetail {
 export function tagDetail(
   txs: readonly Transaction[],
   categories: readonly Category[],
-  tag: TagKey,
+  tag: SpendGroupKey,
   range: DateRange,
   fixed: ReadonlySet<Id>,
 ): TagDetail {
   const byId = new Map(categories.map((category) => [category.id, category]));
   const transactions = txs
-    .filter((transaction) => transaction.deletedAt === null && transaction.type === "expense" && expenseKeyOf(transaction, fixed) === tag && inRange(transaction.date, range) && countedExpense(transaction) > 0)
+    .filter((transaction) => transaction.deletedAt === null && transaction.type === "expense" && inSpendGroup(transaction, fixed, tag) && inRange(transaction.date, range) && countedExpense(transaction) > 0)
     .sort((a, b) => countedExpense(b) - countedExpense(a) || b.date.localeCompare(a.date) || b.id.localeCompare(a.id));
   const groups = new Map<string, { count: number; amount: number }>();
   for (const transaction of transactions) {

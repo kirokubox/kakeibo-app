@@ -50,7 +50,7 @@ export function aiFileName(range: DateRange): string {
 }
 
 const TYPE_LABELS = { income: "収入", expense: "支出", transfer: "振替", adjustment: "残高修正" } as const;
-const TAG_LABELS = { daily: "", satisfied: "満足", regret: "見直し" } as const; // 付けない（保存値 daily）は空欄
+const TAG_LABELS = { daily: "", satisfied: "満足", regret: "見直し" } as const; // タグなし（保存値 daily）は空欄
 
 function bySequence(a: Transaction, b: Transaction): number {
   return a.date < b.date ? -1 : a.date > b.date ? 1 : a.createdAt < b.createdAt ? -1 : a.createdAt > b.createdAt ? 1 : a.id < b.id ? -1 : 1;
@@ -111,7 +111,7 @@ export function buildAiMarkdown(input: AiMarkdownInput): string {
         ["支出", yen(sum.expense)],
         ["収支（収入−支出）", signedYen(sum.total)],
         ["変動費（分類のお金の種類が変動費）", yen(variable)],
-        ["変動費のうちタグを付けない", yen(tagAmount("daily"))],
+        ["変動費のうちタグなし", yen(tagAmount("daily"))],
         ["変動費のうち満足", yen(tagAmount("satisfied"))],
         ["変動費のうち見直し", yen(tagAmount("regret"))],
         ["固定費（分類のお金の種類が固定費）", yen(tagAmount("fixed"))],

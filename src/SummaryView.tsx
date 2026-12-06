@@ -21,8 +21,10 @@ import { SubscriptionView } from "./SubscriptionView";
 import { hiddenSummarySections, isSummarySectionVisible, moveSummarySection, summarySectionOrder, SUMMARY_SECTIONS } from "./summarySections";
 import {
   PALETTE,
-  TAG_KEYS,
-  TAG_KEY_LABELS,
+  MONEY_KIND_KEYS,
+  SPEND_GROUP_LABELS,
+  VARIABLE_TAG_KEYS,
+  twoTierBreakdown,
   adjustmentStats,
   assetTrend,
   categoryBreakdown,
@@ -48,7 +50,7 @@ import {
   tagTrend,
   weekBudgetBars,
 } from "./summaryLogic";
-import type { CategoryBreakdown, CategoryRow, SummaryPeriod, SummaryPeriodKind, TagKey } from "./summaryLogic";
+import type { CategoryBreakdown, CategoryRow, SpendGroupKey, SpendGroupRow, SummaryPeriod, SummaryPeriodKind, TagKey } from "./summaryLogic";
 import { useToast } from "./Toast";
 import { TxRow } from "./TxRow";
 import type { CategoryKind, Id, Settings, Transaction, WeekStart } from "./types";
@@ -72,7 +74,11 @@ interface Props {
 }
 
 const KIND_LABELS: Record<SummaryPeriodKind, string> = { week: "週", month: "月", year: "年", custom: "任意" };
-const TAG_COLORS: Record<TagKey, string> = { daily: "#2f8f6b", satisfied: "#5a5fb0", regret: "#c2570c", fixed: "#9aa5ab", deduction: "#7d6b91" };
+const GROUP_COLORS: Record<SpendGroupKey, string> = { daily: "#9fb7ad", satisfied: "#5a5fb0", regret: "#c2570c", fixed: "#9aa5ab", deduction: "#7d6b91", variable: "#e0a070" };
+/** 月の推移の値（変動費は3つの合計） */
+function groupValue(values: Record<TagKey, number>, key: SpendGroupKey): number {
+  return key === "variable" ? values.daily + values.satisfied + values.regret : values[key];
+}
 const INCOME = "var(--kb-income)";
 const EXPENSE = "var(--kb-expense)";
 
@@ -96,7 +102,7 @@ export function SummaryView({ tabBar, today, weekStart, settings, version, focus
   const [period, setPeriod] = useState<SummaryPeriod>(() => periodAround("month", today, undefined, weekStart));
   const [kind, setKind] = useState<CategoryKind>("expense");
   const [path, setPath] = useState<DrillStep[]>([]);
-  const [selectedTag, setSelectedTag] = useState<TagKey | null>(null);
+  const [selectedTag, setSelectedTag] = useState<SpendGroupKey | null>(null);
   const [focusTags, setFocusTags] = useState(false);
   const [selectedTagMonth, setSelectedTagMonth] = useState<number | null>(null);
   const [selectedIncomeMonth, setSelectedIncomeMonth] = useState<number | null>(null);
@@ -239,7 +245,7 @@ export function SummaryView({ tabBar, today, weekStart, settings, version, focus
           <Icon name="chevron-left" size={22} />
         </button>
       )}
-      <h1 className="topbar-title">{selectedTag ? TAG_KEY_LABELS[selectedTag] : path.length > 0 ? path[path.length - 1].name : "集計"}</h1>
+      <h1 className="topbar-title">{selectedTag ? SPEND_GROUP_LABELS[selectedTag] : path.length > 0 ? path[path.length - 1].name : "集計"}</h1>
       {path.length === 0 && selectedTag === null && (
         <button type="button" className="icon-btn" aria-label="設定" onClick={onOpenSettings}>
           <Icon name="settings" size={22} />
@@ -257,7 +263,7 @@ export function SummaryView({ tabBar, today, weekStart, settings, version, focus
     else onEdit(tx);
   };
 
-  // ---- タグの画面（付けない・満足・見直し・固定費・控除） ----
+  // ---- お金の種類・タグの画面（変動費・固定費・控除／満足・見直し・タグなし） ----
   if (selectedTag && data && txs && categories) {
     const detail = tagDetail(txs, categories, selectedTag, range, fixed);
     return (
@@ -265,7 +271,7 @@ export function SummaryView({ tabBar, today, weekStart, settings, version, focus
         {header}
         <main className="content entries-content summary-content">
           {periodControls}
-          <section className="card band" aria-label={`${TAG_KEY_LABELS[selectedTag]}の合計`}>
+          <section className="card band" aria-label={`${SPEND_GROUP_LABELS[selectedTag]}の合計`}>
             <div>
               <p className="band-label">件数</p>
               <p className="band-value">{detail.count}件</p>
@@ -383,7 +389,6 @@ export function SummaryView({ tabBar, today, weekStart, settings, version, focus
 
   // ---- 集計タブ本体 ----
   const slices = breakdown ? pieSlices(breakdown.rows) : [];
-  const tagSeries = TAG_KEYS.map((k) => ({ key: k, label: TAG_KEY_LABELS[k], color: TAG_COLORS[k], values: tagMonths.map((m) => m.values[k]) }));
   const months12 = lastMonths(endMonth, 12).map(monthLabel);
   const assetSeries = assets
     ? [
@@ -501,45 +506,49 @@ export function SummaryView({ tabBar, today, weekStart, settings, version, focus
           </section>
         )}
 
-        {visible("tag") && tags && (
-          <section className="card summary-section" aria-label="タグ別" style={{ order: sectionOrder.indexOf("tag") + 1 }}>
-            <h2>タグ別（支出）</h2>
-            <ul className="tag-bars">
-              {tags.rows.map((r) => (
-                <li key={r.tag}>
-                  <button
-                    type="button"
-                    className="tag-bar-button"
-                    onClick={() => setSelectedTag(r.tag)}
-                  >
-                  <div className="tag-bar-head">
-                    <span>
-                      <span className="legend-dot" style={{ background: TAG_COLORS[r.tag] }} />
-                      {TAG_KEY_LABELS[r.tag]}
-                    </span>
-                    <span className="tag-bar-amount">
-                      {formatYen(r.amount)}（{percent(r.ratio)}）
-                    </span>
-                    <Icon name="chevron-right" size={16} />
-                  </div>
-                  <div className="hbar">
-                    <span style={{ width: `${Math.round(r.ratio * 100)}%`, background: TAG_COLORS[r.tag] }} />
-                  </div>
-                  </button>
-                </li>
-              ))}
-            </ul>
+        {visible("tag") && tags && (() => {
+          // v2.0.0：2段。上「お金の種類」（支出の合計＝100%）、下「タグ（変動費）」（変動費の合計＝100%）
+          const tier = twoTierBreakdown(Object.fromEntries(tags.rows.map((r) => [r.tag, r.amount])) as Record<TagKey, number>);
+          const bar = (r: SpendGroupRow) => (
+            <li key={r.key}>
+              <button type="button" className="tag-bar-button" onClick={() => setSelectedTag(r.key)}>
+                <div className="tag-bar-head">
+                  <span>
+                    <span className="legend-dot" style={{ background: GROUP_COLORS[r.key] }} />
+                    {SPEND_GROUP_LABELS[r.key]}
+                  </span>
+                  <span className="tag-bar-amount">
+                    {formatYen(r.amount)}（{percent(r.ratio)}）
+                  </span>
+                  <Icon name="chevron-right" size={16} />
+                </div>
+                <div className="hbar">
+                  <span style={{ width: `${Math.round(r.ratio * 100)}%`, background: GROUP_COLORS[r.key] }} />
+                </div>
+              </button>
+            </li>
+          );
+          const trendKeys = focusTags ? VARIABLE_TAG_KEYS : MONEY_KIND_KEYS;
+          const series = trendKeys.map((k) => ({ key: k, label: SPEND_GROUP_LABELS[k], color: GROUP_COLORS[k], values: tagMonths.map((m) => groupValue(m.values, k)) }));
+          return (
+          <section className="card summary-section" aria-label="お金の種類とタグ" style={{ order: sectionOrder.indexOf("tag") + 1 }}>
+            <h2>お金の種類とタグ</h2>
+            <h3>お金の種類</h3>
+            <ul className="tag-bars">{tier.kinds.map(bar)}</ul>
+            <h3>タグ（変動費 {formatYen(tier.variable)}）</h3>
+            <ul className="tag-bars">{tier.tags.map(bar)}</ul>
             <h3>直近12か月の推移</h3>
-            <div className="segmented" role="group" aria-label="表示するタグ"><button type="button" className={`seg${!focusTags ? " on" : ""}`} aria-pressed={!focusTags} onClick={() => setFocusTags(false)}>すべて</button><button type="button" className={`seg${focusTags ? " on" : ""}`} aria-pressed={focusTags} onClick={() => setFocusTags(true)}>満足・見直し</button></div>
-            <BarChart labels={months12} series={focusTags ? tagSeries.filter((s) => s.key === "satisfied" || s.key === "regret") : tagSeries} stacked ariaLabel="タグ別の支出の推移（積み上げ棒）" onSelect={setSelectedTagMonth} />
-            <Legend items={(focusTags ? tagSeries.filter((s) => s.key === "satisfied" || s.key === "regret") : tagSeries).map((s) => ({ label: s.label, color: s.color }))} />
-            {selectedTagMonth !== null && tagMonths[selectedTagMonth] && <div className="chart-detail"><h3>{monthLabel(tagMonths[selectedTagMonth].month)}</h3><ul className="list">{(() => {
+            <div className="segmented" role="group" aria-label="推移の分け方"><button type="button" className={`seg${!focusTags ? " on" : ""}`} aria-pressed={!focusTags} onClick={() => setFocusTags(false)}>お金の種類</button><button type="button" className={`seg${focusTags ? " on" : ""}`} aria-pressed={focusTags} onClick={() => setFocusTags(true)}>タグ</button></div>
+            <BarChart labels={months12} series={series} stacked ariaLabel={focusTags ? "変動費のタグ別の推移（積み上げ棒）" : "お金の種類別の推移（積み上げ棒）"} onSelect={setSelectedTagMonth} />
+            <Legend items={series.map((x) => ({ label: x.label, color: x.color }))} />
+            {selectedTagMonth !== null && tagMonths[selectedTagMonth] && <div className="chart-detail"><h3>{monthLabel(tagMonths[selectedTagMonth].month)}{focusTags ? "（変動費）" : ""}</h3><ul className="list">{(() => {
               const m = tagMonths[selectedTagMonth];
-              const total = TAG_KEYS.reduce((sum, key) => sum + m.values[key], 0);
-              return TAG_KEYS.map((key) => <li className="list-row static" key={key}><span>{TAG_KEY_LABELS[key]}</span><span>{formatYen(m.values[key])}（{percent(total ? m.values[key] / total : 0)}）</span></li>);
+              const total = trendKeys.reduce((sum, key) => sum + groupValue(m.values, key), 0);
+              return trendKeys.map((key) => <li className="list-row static" key={key}><span>{SPEND_GROUP_LABELS[key]}</span><span>{formatYen(groupValue(m.values, key))}（{percent(total ? groupValue(m.values, key) / total : 0)}）</span></li>);
             })()}</ul></div>}
           </section>
-        )}
+          );
+        })()}
 
         {visible("budget") && data && (
           <section className="card summary-section" aria-label="予算と実績" style={{ order: sectionOrder.indexOf("budget") + 1 }}>

@@ -234,3 +234,19 @@ test("新しい項目（種類・目安）は省略できる。入っていれ�
   ok.categories[1].monthlyTarget = 1.5;
   assert.equal(validateBackup(ok).ok, false);
 });
+
+test("集計の2段（v2.0.0）：上はお金の種類（支出の合計＝100%）、下はタグ（変動費の合計＝100%）。変動費は満足・見直し・タグなしの合計", async () => {
+  const { twoTierBreakdown, inSpendGroup } = await import("../src/summaryLogic.js");
+  const tier = twoTierBreakdown({ daily: 2000, satisfied: 3000, regret: 1000, fixed: 3000, deduction: 1000 });
+  assert.equal(tier.total, 10000);
+  assert.equal(tier.variable, 6000);
+  assert.deepEqual(tier.kinds.map((r) => [r.key, r.amount, r.ratio]), [["variable", 6000, 0.6], ["fixed", 3000, 0.3], ["deduction", 1000, 0.1]]);
+  assert.deepEqual(tier.tags.map((r) => [r.key, r.amount, r.ratio]), [["satisfied", 3000, 0.5], ["regret", 1000, 1 / 6], ["daily", 2000, 1 / 3]]);
+  const empty = twoTierBreakdown({ daily: 0, satisfied: 0, regret: 0, fixed: 0, deduction: 0 });
+  assert.ok(empty.kinds.every((r) => r.ratio === 0) && empty.tags.every((r) => r.ratio === 0));
+  const fixedIds = new Set(["cRent"]);
+  assert.equal(inSpendGroup(tx("a", { categoryId: "cMeal", tag: "satisfied" }), fixedIds, "variable"), true);
+  assert.equal(inSpendGroup(tx("b", { categoryId: "cMeal" }), fixedIds, "variable"), true);
+  assert.equal(inSpendGroup(tx("c", { categoryId: "cRent" }), fixedIds, "variable"), false);
+  assert.equal(inSpendGroup(tx("d", { categoryId: "cTax", payrollId: "p1" }), fixedIds, "deduction"), true);
+});
