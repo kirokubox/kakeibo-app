@@ -84,6 +84,7 @@ import type { TransferDraft, TransferFocus, TransferMissing } from "./transferLo
 import type { Account, Category, Favorite, Id, Recurring, Reserve, ReserveMove, TagDef, Transaction } from "./types";
 import { activeTags, canTag, newTagDef } from "./tagLogic";
 import { TagNameSheet } from "./TagNameSheet";
+import { TEXT_MAX } from "./textLimits";
 
 export type EntryMode =
   | {
@@ -1304,6 +1305,7 @@ export function EntryView({ mode, today, simpleMode = false, showToast, onChange
                   内容
                 </label>
                 <input
+                  maxLength={TEXT_MAX.name}
                   id="entry-content"
                   ref={contentRef}
                   className="entry-input"
@@ -1385,6 +1387,7 @@ export function EntryView({ mode, today, simpleMode = false, showToast, onChange
                   メモ
                 </label>
                 <textarea
+                  maxLength={TEXT_MAX.memo}
                   id="entry-memo"
                   ref={memoRef}
                   className="entry-input memo-input"

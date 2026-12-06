@@ -10,6 +10,7 @@ import { noteTransactionChanged } from "./suggestStore";
 import type { ShowToast } from "./Toast";
 import type { Account, Transaction } from "./types";
 import { YenInput } from "./YenInput";
+import { TEXT_MAX } from "./textLimits";
 
 export type AdjustMode = { kind: "new" } | { kind: "edit"; tx: Transaction };
 
@@ -178,7 +179,7 @@ export function AdjustSheet({ account, mode, today, showToast, onChanged, onClos
           <label className="field-label" htmlFor="adjust-memo">
             メモ（任意）
           </label>
-          <input id="adjust-memo" className="text-input" type="text" autoComplete="off" value={memo} onChange={(e) => setMemo(e.target.value)} />
+          <input maxLength={TEXT_MAX.memo} id="adjust-memo" className="text-input" type="text" autoComplete="off" value={memo} onChange={(e) => setMemo(e.target.value)} />
         </div>
         {failure && (
           <p className="field-error" role="alert">

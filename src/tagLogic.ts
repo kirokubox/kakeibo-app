@@ -3,6 +3,7 @@
 // - 初めから「満足」「見直し」（固定のid）。名前を変える・消すのも自由。消したタグは論理削除（明細の印は残るが、出さない・数えない）。
 // - 古い明細の tag（satisfied / regret）は、読むときに初めの2つへ読み替える（データは書き換えない）。daily（古い日常）はタグなし。
 import type { Base, Id, TagDef, Transaction, TxType } from "./types.js";
+import { TEXT_MAX } from "./textLimits.js";
 
 export const SATISFIED_TAG_ID = "tag:satisfied";
 export const REGRET_TAG_ID = "tag:regret";
@@ -12,7 +13,7 @@ export const TAG_COLORS = ["#5a5fb0", "#c2570c", "#2f8f6b", "#b0417a", "#3d7fb8"
 /** タグなしの色（グラフ） */
 export const NO_TAG_COLOR = "#9fb7ad";
 
-export const TAG_NAME_MAX = 20;
+export const TAG_NAME_MAX = TEXT_MAX.short;
 
 /** 初めのタグ（満足・見直し）。分類の初期値と同じく、端末をまたいで同じid */
 export function buildInitialTags(now: string): TagDef[] {

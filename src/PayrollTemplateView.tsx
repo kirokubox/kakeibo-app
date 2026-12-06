@@ -33,6 +33,7 @@ import { getAll, newBase, newId, saveRecord, softDelete } from "./storage";
 import { useToast } from "./Toast";
 import type { ShowToast } from "./Toast";
 import type { Account, Category, HolidayShift, Id, Payroll, PayrollLine, Settings } from "./types";
+import { TEXT_MAX } from "./textLimits";
 
 interface Props {
   settings: Settings;
@@ -375,7 +376,7 @@ function PayrollEditor({ payroll: initial, isNew, accounts, categories, settings
         <section className="card form">
           <label className="field">
             <span className="field-label">名前（明細の内容に入ります。例：テスト商事）</span>
-            <input className="text-input" type="text" autoComplete="off" value={p.name} onChange={(e) => setP({ ...p, name: e.target.value })} />
+            <input maxLength={TEXT_MAX.name} className="text-input" type="text" autoComplete="off" value={p.name} onChange={(e) => setP({ ...p, name: e.target.value })} />
           </label>
           <div className="field">
             <span className="field-label">入金する資産</span>

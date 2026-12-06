@@ -20,6 +20,7 @@ import { validatePayday } from "./settingsLogic";
 import { getAll, getAllData, newBase, saveRecord, softDelete } from "./storage";
 import type { Account, AccountGroup, HolidayShift } from "./types";
 import { YenInput } from "./YenInput";
+import { TEXT_MAX } from "./textLimits";
 
 interface Props {
   /** 編集する資産。新規は null */
@@ -187,7 +188,7 @@ export function AccountEditor({ account, accounts, balance, onBack, onDone, init
             <label className="field-label" htmlFor="acc-name">
               名前
             </label>
-            <input id="acc-name" className="text-input" type="text" value={name} maxLength={40} onChange={(e) => setName(e.target.value)} autoComplete="off" />
+            <input id="acc-name" className="text-input" type="text" value={name} maxLength={TEXT_MAX.name} onChange={(e) => setName(e.target.value)} autoComplete="off" />
           </div>
 
           <div className="field">

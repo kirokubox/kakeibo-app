@@ -5,6 +5,7 @@ import { newBase, saveRecord } from "./storage";
 import type { ShowToast } from "./Toast";
 import type { Reserve } from "./types";
 import { YenInput } from "./YenInput";
+import { TEXT_MAX } from "./textLimits";
 
 interface EditorProps {
   reserve: Reserve | null;
@@ -77,7 +78,7 @@ export function ReserveEditor({ reserve, reserves, showToast, onDone, onClose }:
           <label className="field-label" htmlFor="reserve-name">
             名前
           </label>
-          <input id="reserve-name" className="text-input" type="text" value={name} placeholder={repeat ? "例：美容院" : "例：旅行"} autoFocus onChange={(e) => setName(e.target.value)} />
+          <input maxLength={TEXT_MAX.name} id="reserve-name" className="text-input" type="text" value={name} placeholder={repeat ? "例：美容院" : "例：旅行"} autoFocus onChange={(e) => setName(e.target.value)} />
         </div>
         {!isYutori && (
         <div className="field">

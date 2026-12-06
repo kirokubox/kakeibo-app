@@ -23,6 +23,7 @@ import { noteTransactionChanged } from "./suggestStore";
 import type { SettingsTarget } from "./settingsTarget";
 import type { ShowToast } from "./Toast";
 import type { Account, Category, Id, Payroll, Transaction } from "./types";
+import { TEXT_MAX } from "./textLimits";
 
 interface Props {
   /** 入れるひな形。null なら、ひな形が1つならそれを、2つ以上なら選ぶ画面を出す */
@@ -333,6 +334,7 @@ export function PayrollEntryView({ payrollId, batchId, today, showToast, onClose
             <label className="field">
               <span className="field-label">項目名</span>
               <input
+                maxLength={TEXT_MAX.short}
                 className="text-input"
                 type="text"
                 autoComplete="off"

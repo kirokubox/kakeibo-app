@@ -8,6 +8,7 @@ import { formatYen } from "./money";
 import { YenInput } from "./YenInput";
 import { newBase, saveRecord, saveRecords } from "./storage";
 import type { Category, CategoryKind, Id } from "./types";
+import { TEXT_MAX } from "./textLimits";
 
 interface Props {
   /** 大分類の id。新規は null */
@@ -117,7 +118,7 @@ export function CategoryGroupView({ parentId, kind, categories, onBack, onChange
             <label className="field-label" htmlFor="grp-name">
               名前
             </label>
-            <input id="grp-name" className="text-input" type="text" value={name} maxLength={30} autoComplete="off" onChange={(e) => setName(e.target.value)} />
+            <input id="grp-name" className="text-input" type="text" value={name} maxLength={TEXT_MAX.short} autoComplete="off" onChange={(e) => setName(e.target.value)} />
           </div>
           {kind === "expense" && <div className="field"><label className="field-label" htmlFor="grp-target">月の目安</label><YenInput id="grp-target" value={target} onChange={setTarget} ariaLabel="大分類の月の目安" />{childTarget.over > 0 ? <p className="field-hint">小分類の合計が大分類の目安を超えています（{formatYen(childTarget.over)}）</p> : childTarget.showSum ? <p className="field-hint">小分類の合計 {formatYen(childTarget.total)}</p> : null}</div>}
           {!isNew && (

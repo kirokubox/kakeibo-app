@@ -14,6 +14,7 @@ import { newBase, saveRecord, saveStores } from "./storage";
 import type { ShowToast } from "./Toast";
 import type { PlannedExpense, Reserve } from "./types";
 import { YenInput } from "./YenInput";
+import { TEXT_MAX } from "./textLimits";
 
 interface Props {
   bundle: BudgetBundle;
@@ -350,7 +351,7 @@ function PlannedEditor({
           <label className="field-label" htmlFor="planned-name">
             名前
           </label>
-          <input id="planned-name" className="text-input" type="text" value={name} placeholder="例：車検" autoFocus onChange={(e) => setName(e.target.value)} />
+          <input maxLength={TEXT_MAX.name} id="planned-name" className="text-input" type="text" value={name} placeholder="例：車検" autoFocus onChange={(e) => setName(e.target.value)} />
         </div>
         <div className="field">
           <label className="field-label" htmlFor="planned-month">

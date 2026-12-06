@@ -10,6 +10,7 @@ import type { PayrollLineKind, PayrollTotals } from "./payrollLogic";
 import type { SettingsTarget } from "./settingsTarget";
 import type { Account, Category, Id } from "./types";
 import { YenInput } from "./YenInput";
+import { TEXT_MAX } from "./textLimits";
 
 /** 行の行き先（支給・控除＝分類、天引きで払う後払い＝資産）を選ぶパネル */
 export function TargetPanel({
@@ -90,6 +91,7 @@ export function PayrollLineRow({ kind, targetName, label, amount, leading, trail
       </div>
       <div className="payroll-line-bottom">
         <input
+          maxLength={TEXT_MAX.short}
           className="text-input"
           type="text"
           autoComplete="off"

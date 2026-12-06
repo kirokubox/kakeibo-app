@@ -4,6 +4,7 @@ import { counterpartySuggestions, validateReimb } from "./reimburseLogic";
 import type { Reimb } from "./reimburseLogic";
 import type { Transaction } from "./types";
 import { YenInput } from "./YenInput";
+import { TEXT_MAX } from "./textLimits";
 
 interface Props {
   /** 直す立替（なければ新しく付ける） */
@@ -40,6 +41,7 @@ export function ReimburseSheet({ initial, expenseAmount, history, onDecide, onRe
             相手
           </label>
           <input
+            maxLength={TEXT_MAX.name}
             id="reimb-who"
             className="text-input"
             type="text"

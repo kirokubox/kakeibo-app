@@ -4,6 +4,7 @@ import { isDuplicateAccountName, nextAccountOrder } from "./accountLogic";
 import { mergeAccount, mergeCategory, mergeCountText } from "./mergeLogic";
 import { getAllData, newBase, saveStores } from "./storage";
 import type { Account, Category, DataSet } from "./types";
+import { TEXT_MAX } from "./textLimits";
 
 type Props = {
   source: Account | Category;
@@ -56,7 +57,7 @@ export function MergeSheet({ source, kind, onDone, onClose }: Props) {
         {choices.map((c) => <button key={c.id} type="button" role="radio" aria-checked={targetId === c.id} className={`radio${targetId === c.id ? " on" : ""}`} onClick={() => setTargetId(c.id)}>{category ? `${data?.categories.find((p) => p.id === (c as Category).parentId)?.name ?? ""} › ` : ""}{c.name}{c.hidden ? "（非表示）" : ""}</button>)}
         {account && <button type="button" role="radio" aria-checked={creating} className={`radio${creating ? " on" : ""}`} onClick={() => setTargetId("new")}>新しい資産を作ってまとめる</button>}
       </div>
-      {creating && <div className="field"><label className="field-label" htmlFor="merge-name">新しい資産の名前</label><input id="merge-name" className="text-input" value={newName} maxLength={40} onChange={(e) => setNewName(e.target.value)} placeholder="例：昔の口座" /></div>}
+      {creating && <div className="field"><label className="field-label" htmlFor="merge-name">新しい資産の名前</label><input id="merge-name" className="text-input" value={newName} maxLength={TEXT_MAX.name} onChange={(e) => setNewName(e.target.value)} placeholder="例：昔の口座" /></div>}
     </div>
   </BottomSheet>;
 }

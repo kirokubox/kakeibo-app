@@ -9,6 +9,7 @@ import { newBase, saveRecord } from "./storage";
 import type { ShowToast } from "./Toast";
 import type { PlannedIncome } from "./types";
 import { YenInput } from "./YenInput";
+import { TEXT_MAX } from "./textLimits";
 
 interface Props {
   bundle: BudgetBundle;
@@ -208,7 +209,7 @@ function PlannedIncomeEditor({
           <label className="field-label" htmlFor="pincome-name">
             名前
           </label>
-          <input id="pincome-name" className="text-input" type="text" value={name} placeholder="例：賞与（見込み）" autoFocus onChange={(e) => setName(e.target.value)} />
+          <input maxLength={TEXT_MAX.name} id="pincome-name" className="text-input" type="text" value={name} placeholder="例：賞与（見込み）" autoFocus onChange={(e) => setName(e.target.value)} />
         </div>
         <div className="field">
           <label className="field-label" htmlFor="pincome-month">

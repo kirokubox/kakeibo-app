@@ -55,6 +55,7 @@
     "src/mergeLogic.ts",
     "src/settingsTarget.ts",
     "src/tagLogic.ts",
+    "src/textLimits.ts",
     "tests/fixtures.ts",
     "tests/v140.test.ts",
     "tests/v160.test.ts",

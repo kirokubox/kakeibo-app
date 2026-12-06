@@ -17,6 +17,7 @@ import { MergeSheet } from "./MergeSheet";
 import { getAllData, newBase, saveRecord, softDelete } from "./storage";
 import { YenInput } from "./YenInput";
 import type { Category, CategoryKind, CostType, Id } from "./types";
+import { TEXT_MAX } from "./textLimits";
 
 const COST_TYPES: CostType[] = ["fixed", "variable"];
 
@@ -192,7 +193,7 @@ export function CategoryEditor({ leaf, kind, parentId, categories, onBack, onDon
             <label className="field-label" htmlFor="cat-name">
               名前
             </label>
-            <input id="cat-name" className="text-input" type="text" value={name} maxLength={30} autoComplete="off" onChange={(e) => setName(e.target.value)} />
+            <input id="cat-name" className="text-input" type="text" value={name} maxLength={TEXT_MAX.short} autoComplete="off" onChange={(e) => setName(e.target.value)} />
           </div>
 
           <div className="field">
