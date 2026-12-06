@@ -139,3 +139,9 @@ test("検索：選んだどれかのタグが付いた支出。タグなしは�
   assert.deepEqual(filterChips(f, [], [], "2026-10-25", TAGS).map((c) => c.label), ["満足", "タグなし", "消したタグ"]);
   assert.deepEqual(removeFilter(f, `tag:${SATISFIED_TAG_ID}`).tags, ["none", "tg2"]); // id の「:」でも外せる
 });
+
+test("v3.0.1：行の中の短い日付は 12/3(木)。今年以外は年を付ける（生の日付を出さない）", async () => {
+  const { formatShortDate } = await import("../src/dateUtils.js");
+  assert.equal(formatShortDate("2026-12-03", "2026-12-06"), "12/3(木)");
+  assert.equal(formatShortDate("2025-12-03", "2026-12-06"), "2025/12/3(水)");
+});

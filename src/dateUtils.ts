@@ -92,6 +92,13 @@ export function formatMonthDayWeekday(key: string): string {
   return `${m}/${d}(${WEEKDAYS[weekdayOf(key)]})`;
 }
 
+/** 画面表示用（行の中の短い日付）：12/3(木)。今年以外は 2025/12/3(水)（v3.0.1。生の日付を出さないため） */
+export function formatShortDate(key: string, today: string): string {
+  if (!isLocalDate(key)) return key;
+  const md = formatMonthDayWeekday(key);
+  return key.slice(0, 4) === today.slice(0, 4) ? md : `${key.slice(0, 4)}/${md}`;
+}
+
 /** 年月（YYYY-MM）に月を足す（負で引く） */
 export function addMonths(ym: string, months: number): string {
   const [y, m] = ym.split("-").map(Number);

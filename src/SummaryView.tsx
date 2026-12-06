@@ -5,6 +5,7 @@ import { AdjustSheet } from "./AdjustSheet";
 import { useAllData } from "./allData";
 import { BarChart, Legend, LineChart, PieChart, formatCompact } from "./Charts";
 import type { PieSlice } from "./Charts";
+import { formatShortDate } from "./dateUtils";
 import { DayGroup } from "./DayGroup";
 import { Icon } from "./Icon";
 import { KebabMenu } from "./KebabMenu";
@@ -375,7 +376,7 @@ export function SummaryView({ tabBar, today, weekStart, settings, version, focus
               <ul className="list">
                 {detail.transactions.map((transaction) => (
                   <li key={transaction.id}>
-                    <span className="tag-detail-date">{transaction.date}</span>
+                    <span className="tag-detail-date">{formatShortDate(transaction.date, today)}</span>
                     <TxRow tx={transaction} accountNames={accountNames} categories={categories} onSelect={select} />
                   </li>
                 ))}
