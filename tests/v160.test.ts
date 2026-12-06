@@ -117,7 +117,9 @@ test("収入の行き先：額面＝100%。控除｜固定費｜変動費（目�
   const dest = incomeDestination({ transactions: txs, categories: cats, accounts, reserveMoves: [] }, OCT)!;
   assert.equal(dest.gross, 100000);
   assert.equal(dest.takeHome, 90000);
-  assert.equal(dest.takeHomeRatio, 0.9);
+  assert.equal(dest.basis, "gross");
+  assert.equal(dest.base, 100000);
+  assert.equal(dest.baseLine, 1);
   assert.deepEqual(
     dest.segments.map((s) => [s.key, s.label, s.amount]),
     [["deduction", "控除", 10000], ["fixed", "固定費", 30000], ["variable", "食費", 12000], ["variable", "趣味", 5000], ["other", "その他の変動費", 3000], ["savings", "取り置き・貯金", 10000], ["remaining", "残り", 30000]],
@@ -126,7 +128,7 @@ test("収入の行き先：額面＝100%。控除｜固定費｜変動費（目�
   assert.equal(dest.over, 0);
   for (const segment of dest.segments.filter((item) => item.key !== "remaining")) {
     assert.equal(segment.details.reduce((sum, item) => sum + item.amount, 0), segment.amount);
-    assert.ok(segment.details.every((item) => item.amount !== 0 && item.grossRatio === item.amount / dest.gross));
+    assert.ok(segment.details.every((item) => item.amount !== 0 && item.baseRatio === item.amount / dest.gross));
   }
   assert.deepEqual(dest.segments.find((item) => item.key === "deduction")?.details.map((item) => item.label), ["税"]);
 });
@@ -136,13 +138,42 @@ test("収入の行き先：給料明細を使っていない（控除が無い�
   const dest = incomeDestination({ transactions: txs, categories: cats, accounts: [], reserveMoves: [] }, OCT)!;
   assert.equal(dest.deduction, 0);
   assert.equal(dest.takeHome, dest.gross);
-  assert.equal(dest.takeHomeRatio, 1);
+  assert.equal(dest.baseLine, 1);
   assert.deepEqual(dest.segments.map((s) => [s.key, s.label]), [["other", "変動費"], ["remaining", "残り"]]); // 目安の分類が無ければ「変動費」1つ
   assert.equal(incomeDestination({ transactions: [], categories: cats, accounts: [], reserveMoves: [] }, OCT), null);
   const over = incomeDestination({ transactions: [txs[0], tx("v9", { categoryId: "cDaily", amount: 80000 })], categories: cats, accounts: [], reserveMoves: [] }, OCT)!;
   assert.equal(over.over, 30000);
   assert.equal(over.segments.some((s) => s.key === "remaining"), false);
   assert.equal(Math.round(over.segments.reduce((s, g) => s + g.ratio, 0) * 1e9) / 1e9, 1);
+  assert.equal(over.usedRatio, 1.6); // 数字は 100% をこえる（160%）
+  assert.equal(over.baseLine, 50000 / 80000); // 帯は合計の幅にし、収入の位置に線
+  assert.equal(over.segments[0].baseRatio, 1.6);
+});
+
+test("収入の行き先（v1.10.0）：手取り＝100%。控除の行は出さず、割合は手取りに対して。こえたら 100% をこえる", () => {
+  const txs = [
+    tx("i1", { type: "income", categoryId: "cPay", amount: 100000, date: "2026-10-25", payrollId: "p1" }),
+    tx("d1", { categoryId: "cTax", amount: 20000, date: "2026-10-25", payrollId: "p1" }),
+    tx("f1", { categoryId: "cRent", amount: 24000 }), // 手取り 80,000 の 30%
+    tx("v2", { categoryId: "cDaily", amount: 16000 }),
+  ];
+  const data = { transactions: txs, categories: cats, accounts: [], reserveMoves: [] };
+  const dest = incomeDestination(data, OCT, undefined, "takeHome")!;
+  assert.equal(dest.basis, "takeHome");
+  assert.equal(dest.base, 80000);
+  assert.equal(dest.segments.some((s) => s.key === "deduction"), false);
+  assert.deepEqual(dest.segments.map((s) => [s.key, s.amount, s.baseRatio]), [["fixed", 24000, 0.3], ["other", 16000, 0.2], ["remaining", 40000, 0.5]]);
+  assert.equal(dest.segments.find((s) => s.key === "fixed")!.details[0].baseRatio, 0.3);
+  // 額面では 控除 20%・家賃 24%
+  const gross = incomeDestination(data, OCT, undefined, "gross")!;
+  assert.deepEqual(gross.segments.map((s) => [s.key, s.baseRatio]), [["deduction", 0.2], ["fixed", 0.24], ["other", 0.16], ["remaining", 0.4]]);
+  // こえたとき：手取り 80,000 に対して 100,000 使った＝125%
+  const over = incomeDestination({ ...data, transactions: [...txs, tx("v3", { categoryId: "cDaily", amount: 60000 })] }, OCT, undefined, "takeHome")!;
+  assert.equal(over.over, 20000);
+  assert.equal(over.usedRatio, 1.25);
+  assert.equal(over.baseLine, 0.8);
+  // 手取りが 0 以下なら出さない
+  assert.equal(incomeDestination({ ...data, transactions: [txs[0], tx("d9", { categoryId: "cTax", amount: 100000, payrollId: "p1" })] }, OCT, undefined, "takeHome"), null);
 });
 
 test("収入の行き先：取り置きの残高の増え（入れた−使った）を取り置きに数え、取り置きから払った分の二重数えを避ける", () => {

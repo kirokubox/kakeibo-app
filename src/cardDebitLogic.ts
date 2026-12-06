@@ -109,7 +109,7 @@ export interface DebitNotice {
 
 /**
  * 「今日は◯◯カードの引き落とし日です」のお知らせ。引き落とし日の当日以降（DEBIT_NOTICE_DAYS 日まで）で、
- * そのカードへの振替がその月にまだ記録されていないもの。
+ * そのカードへの振替がその月にまだ記録されていないもの。確定した請求も未払いも無いカードは出さない（v1.10.0）。
  */
 export function debitDueNotices(data: DebitData, today: string): DebitNotice[] {
   const txs = data.transactions.filter((t) => t.deletedAt === null);
@@ -130,7 +130,9 @@ export function debitDueNotices(data: DebitData, today: string): DebitNotice[] {
       continue;
     }
     const est = estimatedCardAmount(card, txs, today);
-    out.push({ cardId: card.id, cardName: card.name, date, amount: est, amountSource: est === null ? null : "estimate" });
+    // 確定した請求も未払いも無い（その月は使っていない）カードは知らせない。v1.10.0（前は金額なしで出て、0円の振替は保存できないので消せなかった）
+    if (est === null) continue;
+    out.push({ cardId: card.id, cardName: card.name, date, amount: est, amountSource: "estimate" });
   }
   return out.sort((a, b) => a.date.localeCompare(b.date) || a.cardName.localeCompare(b.cardName));
 }

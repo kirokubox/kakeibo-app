@@ -239,7 +239,8 @@ export function EntryView({ mode, today, simpleMode = false, showToast, onChange
   const [initialRepeatJson, setInitialRepeatJson] = useState(() => JSON.stringify(initialRepeat()));
   /** 見込みの明細を開いたときの「実額」のチェック */
   const [actual, setActual] = useState(false);
-  const [typed, setTyped] = useState(false);
+  // 文字を打ったかは ref で持つ（state にすると、最初の1文字の input の途中で描き直しが起き、打った文字が消えていた）
+  const typed = useRef(false);
   const [panel, setPanel] = useState<Panel>(null);
   const [pad, setPad] = useState<PadState>({ expr: "", fresh: false });
   const [error, setError] = useState<ErrorKey | null>(null);
@@ -509,7 +510,7 @@ export function EntryView({ mode, today, simpleMode = false, showToast, onChange
     advance("category", d);
   };
 
-  const padKey = (key: PadKey) => { setTyped(true); setPad((p) => pressKey(p, key)); };
+  const padKey = (key: PadKey) => { typed.current = true; setPad((p) => pressKey(p, key)); };
 
   const finishPad = () => {
     const r = evaluate(pad.expr);
@@ -877,7 +878,7 @@ export function EntryView({ mode, today, simpleMode = false, showToast, onChange
   };
 
   const goBack = () => {
-    if (dirty && typed) setSheet("discard");
+    if (dirty && typed.current) setSheet("discard");
     else onClose();
   };
 
@@ -1072,7 +1073,7 @@ export function EntryView({ mode, today, simpleMode = false, showToast, onChange
   );
 
   return (
-    <div className="entry-screen" onInputCapture={(e) => { const target = e.target; if (target instanceof HTMLTextAreaElement || (target instanceof HTMLInputElement && ["text", "number", "search"].includes(target.type))) setTyped(true); }}>
+    <div className="entry-screen" onInputCapture={(e) => { const target = e.target; if (target instanceof HTMLTextAreaElement || (target instanceof HTMLInputElement && ["text", "number", "search"].includes(target.type))) typed.current = true; }}>
       <header className="topbar">
         <button type="button" className="icon-btn" aria-label="戻る" onClick={goBack}>
           <Icon name="chevron-left" size={22} />

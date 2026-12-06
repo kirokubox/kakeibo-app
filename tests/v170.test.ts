@@ -6,7 +6,7 @@ import type { BudgetSettings } from "../src/budgetLogic.js";
 import { defaultSettings } from "../src/constants.js";
 import { buildOutlook, futurePeriods } from "../src/outlookLogic.js";
 import type { OutlookData } from "../src/outlookLogic.js";
-import { isLineMonth, lineMonthsText, newEntryDraft, validatePayroll } from "../src/payrollLogic.js";
+import { decideLineMonths, isLineMonth, lineMonthsText, newEntryDraft, validatePayroll } from "../src/payrollLogic.js";
 import { completePlanned, futureOccurrences, reopenWithNext, repeatText, skipPlanned, validatePlannedDraft } from "../src/plannedLogic.js";
 import { payrollForecast } from "../src/scheduleLogic.js";
 import type { Payroll, PlannedExpense } from "../src/types.js";
@@ -32,6 +32,14 @@ test("入る月：無ければ毎月、あれば選んだ月だけ。表示は�
   assert.equal(isLineMonth({ months: [4, 10] }, "2026-11"), false);
   assert.equal(lineMonthsText(undefined), "毎月");
   assert.equal(lineMonthsText([4, 10]), "4月・10月");
+  // v1.10.0：支給する月を決めたひな形（賞与など）では「毎回」。支給月を全部選んだら毎回に戻す。支給月の外は落とす
+  assert.equal(lineMonthsText(undefined, [6, 12]), "毎回");
+  assert.equal(lineMonthsText([12], [6, 12]), "12月");
+  assert.equal(decideLineMonths([6, 12], [6, 12]), undefined);
+  assert.deepEqual(decideLineMonths([12], [6, 12]), [12]);
+  assert.deepEqual(decideLineMonths([4, 12], [6, 12]), [12]);
+  assert.equal(decideLineMonths([4], [6, 12]), undefined);
+  assert.deepEqual(decideLineMonths([10, 4], undefined), [4, 10]);
 });
 
 test("毎月の入力：入る月の行だけ最初から ☑、ほかは外れて金額はひな形のまま", () => {

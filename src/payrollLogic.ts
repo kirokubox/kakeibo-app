@@ -84,9 +84,21 @@ export function isLineMonth(l: { months?: number[] }, ym: string): boolean {
   return l.months.includes(Number(ym.slice(5, 7)));
 }
 
-/** 画面に出す入る月：「毎月」「4月・10月」 */
-export function lineMonthsText(months: readonly number[] | undefined): string {
-  return months && months.length > 0 ? months.map((m) => `${m}月`).join("・") : "毎月";
+/**
+ * 画面に出す入る月：「毎月」「4月・10月」。
+ * ひな形に支給する月があるとき（賞与など）、行の「いつも入る」は「毎回」（v1.10.0。半年ごとのひな形に「毎月」と出ていた）
+ */
+export function lineMonthsText(months: readonly number[] | undefined, payMonths?: readonly number[]): string {
+  if (months && months.length > 0) return months.map((m) => `${m}月`).join("・");
+  return payMonths && payMonths.length > 0 ? "毎回" : "毎月";
+}
+
+/** 行の入る月を決めた値。ひな形の支給する月を全部選んだら「毎回」（無し）にする（v1.10.0） */
+export function decideLineMonths(picked: readonly number[] | undefined, payMonths?: readonly number[]): number[] | undefined {
+  const limited = payMonths && payMonths.length > 0 ? (picked ?? []).filter((m) => payMonths.includes(m)) : [...(picked ?? [])];
+  if (limited.length === 0) return undefined;
+  if (payMonths && payMonths.length > 0 && payMonths.every((m) => limited.includes(m))) return undefined;
+  return normalizePayMonths(limited);
 }
 
 /** 保存前のチェック。エラーの文章（なければ null） */

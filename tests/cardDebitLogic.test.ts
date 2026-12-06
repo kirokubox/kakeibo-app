@@ -85,6 +85,15 @@ test("引き落とし日のお知らせ：当日以降で、その月の振替�
   assert.deepEqual(debitDueNotices(noStatement, "2026-10-27").map((x) => [x.amount, x.amountSource]), [[30000, "estimate"]]);
 });
 
+test("引き落とし日のお知らせ（v1.10.0）：確定した請求も未払いも無い（使っていない）カードは出さない", () => {
+  assert.deepEqual(debitDueNotices({ accounts, transactions: [], cardStatements: [] }, "2026-10-27"), []);
+  // 前の引き落としで払い終えて、そのあと使っていない
+  const paid = { accounts, transactions: [cardUse("u1", "2026-09-05", 30000), debit("d0", "2026-09-28", 30000)], cardStatements: [] };
+  assert.deepEqual(debitDueNotices(paid, "2026-10-27"), []);
+  // 請求が確定していれば、見込みが無くても出す
+  assert.equal(debitDueNotices({ accounts, transactions: [], cardStatements: [statement("s1", "2026-10-27", 5000)] }, "2026-10-27").length, 1);
+});
+
 test("「引き落としを記録」：日付は引き落とし日、金額は確定した請求額、出金は引き落とし口座", () => {
   const r = prepareCardDebitOn(card, accounts, 30000, "2026-10-27");
   assert.equal(r.draft.fromId, "bank");

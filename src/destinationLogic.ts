@@ -1,4 +1,5 @@
 // 集計の「収入の行き先」（v1.6.0）。額面＝100% の横帯：控除｜固定費｜変動費（目安を入れた分類ごと）｜取り置き・貯金｜残り。
+// v1.10.0：手取り＝100% でも見られる（控除の行を出さない）。割合は基準（額面か手取り）に対して出し、こえたら 100% をこえる。
 // 画面から切り離した純粋なロジック。数え方は集計の合計と同じ（立替分を除く。取り置きから払った分も数える）。
 import { usableAccountIds } from "./budgetLogic.js";
 import { costTypeOf } from "./categoryLogic.js";
@@ -6,6 +7,9 @@ import { countedExpense, inRange, summarize } from "./periodLogic.js";
 import type { AppliedReturns, DateRange } from "./periodLogic.js";
 import { moveDelta } from "./reserveLogic.js";
 import type { Account, Category, Id, Reserve, ReserveMove, Transaction } from "./types.js";
+
+/** 割合の基準。gross＝額面、takeHome＝手取り（額面−控除） */
+export type DestinationBasis = "gross" | "takeHome";
 
 export type DestinationKey = "deduction" | "fixed" | "variable" | "other" | "savings" | "remaining";
 
@@ -16,9 +20,11 @@ export interface DestinationSegment {
   categoryId?: Id;
   label: string;
   amount: number;
-  /** 帯の全体に対する割合（0〜1） */
+  /** 帯の全体に対する割合（0〜1）。帯の幅に使う */
   ratio: number;
-  /** 行を開いたときの内訳。割合の分母は帯ではなく額面 */
+  /** 基準（額面か手取り）に対する割合。こえたときは合計が 1 をこえる。画面の数字はこちら */
+  baseRatio: number;
+  /** 行を開いたときの内訳。割合の分母は帯ではなく基準 */
   details: DestinationDetail[];
 }
 
@@ -26,7 +32,8 @@ export interface DestinationDetail {
   id: string;
   label: string;
   amount: number;
-  grossRatio: number;
+  /** 基準（額面か手取り）に対する割合 */
+  baseRatio: number;
 }
 
 export interface Destination {
@@ -34,11 +41,17 @@ export interface Destination {
   gross: number;
   deduction: number;
   takeHome: number;
-  /** 手取りの位置（0〜1）。控除が無ければ 1 */
-  takeHomeRatio: number;
+  /** 割合の基準。控除が無ければ額面と手取りは同じ */
+  basis: DestinationBasis;
+  /** 基準の金額（basis が gross なら額面、takeHome なら手取り） */
+  base: number;
+  /** 帯の中での基準（100%）の位置（0〜1）。こえていなければ 1 */
+  baseLine: number;
   segments: DestinationSegment[];
-  /** 行き先の合計が額面をこえた額（こえていなければ 0。こえたときは帯を行き先の合計＝100%にする） */
+  /** 行き先の合計が基準をこえた額（こえていなければ 0。こえたときは帯を行き先の合計の幅にし、基準の位置に線を引く） */
   over: number;
+  /** 行き先の合計の基準に対する割合（こえたら 1 をこえる） */
+  usedRatio: number;
 }
 
 export interface DestinationData {
@@ -51,10 +64,10 @@ export interface DestinationData {
 
 type DetailAmounts = Map<string, { label: string; amount: number }>;
 
-function detailRows(amounts: DetailAmounts, gross: number): DestinationDetail[] {
+function detailRows(amounts: DetailAmounts, base: number): DestinationDetail[] {
   return [...amounts].filter(([, value]) => value.amount !== 0)
     .sort((a, b) => b[1].amount - a[1].amount || a[1].label.localeCompare(b[1].label, "ja"))
-    .map(([id, value]) => ({ id, label: value.label, amount: value.amount, grossRatio: value.amount / gross }));
+    .map(([id, value]) => ({ id, label: value.label, amount: value.amount, baseRatio: value.amount / base }));
 }
 
 function add(amounts: DetailAmounts, id: string, label: string, amount: number): void {
@@ -76,8 +89,8 @@ function savingsOf(data: DestinationData, range: DateRange): number {
   return Math.max(0, reserve) + Math.max(0, moved);
 }
 
-/** 収入の行き先。収入が無い期間は null */
-export function incomeDestination(data: DestinationData, range: DateRange, applied?: AppliedReturns): Destination | null {
+/** 収入の行き先。収入が無い期間（手取りの基準で手取りが 0 以下のときも）は null */
+export function incomeDestination(data: DestinationData, range: DateRange, applied?: AppliedReturns, basis: DestinationBasis = "gross"): Destination | null {
   const gross = summarize(data.transactions, range, applied).income;
   if (gross <= 0) return null;
   const byId = new Map(data.categories.map((c) => [c.id, c]));
@@ -114,19 +127,22 @@ export function incomeDestination(data: DestinationData, range: DateRange, appli
     }
   }
   const savings = savingsOf(data, range);
-  const parts: Array<Omit<DestinationSegment, "ratio">> = [];
-  if (deduction > 0) parts.push({ key: "deduction", label: "控除", amount: deduction, details: detailRows(deductions, gross) });
-  if (fixed > 0) parts.push({ key: "fixed", label: "固定費", amount: fixed, details: detailRows(fixedDetails, gross) });
+  const takeHome = gross - deduction;
+  const base = basis === "takeHome" ? takeHome : gross;
+  if (base <= 0) return null;
+  const parts: Array<Omit<DestinationSegment, "ratio" | "baseRatio">> = [];
+  if (deduction > 0 && basis === "gross") parts.push({ key: "deduction", label: "控除", amount: deduction, details: detailRows(deductions, base) });
+  if (fixed > 0) parts.push({ key: "fixed", label: "固定費", amount: fixed, details: detailRows(fixedDetails, base) });
   let targeted = 0;
   [...variableBy.entries()]
     .sort((a, b) => b[1] - a[1])
     .forEach(([id, amount]) => {
       if (amount <= 0) return;
       targeted += amount;
-      parts.push({ key: "variable", categoryId: id, label: byId.get(id)?.name ?? "分類不明", amount, details: detailRows(variableDetails.get(id) ?? new Map(), gross) });
+      parts.push({ key: "variable", categoryId: id, label: byId.get(id)?.name ?? "分類不明", amount, details: detailRows(variableDetails.get(id) ?? new Map(), base) });
     });
   const other = variable - targeted;
-  if (other > 0) parts.push({ key: "other", label: variableBy.size > 0 ? "その他の変動費" : "変動費", amount: other, details: detailRows(otherDetails, gross) });
+  if (other > 0) parts.push({ key: "other", label: variableBy.size > 0 ? "その他の変動費" : "変動費", amount: other, details: detailRows(otherDetails, base) });
   if (savings > 0) {
     const reserveAmounts: DetailAmounts = new Map();
     const reserveNames = new Map((data.reserves ?? []).map((r) => [r.id, r.name]));
@@ -138,19 +154,22 @@ export function incomeDestination(data: DestinationData, range: DateRange, appli
     if (reserveTotal <= 0) reserveAmounts.clear();
     const transferAmount = savings - Math.max(0, reserveTotal);
     if (transferAmount > 0) add(reserveAmounts, "transfer", "含めない資産への振替", transferAmount);
-    parts.push({ key: "savings", label: "取り置き・貯金", amount: savings, details: detailRows(reserveAmounts, gross) });
+    parts.push({ key: "savings", label: "取り置き・貯金", amount: savings, details: detailRows(reserveAmounts, base) });
   }
   const used = parts.reduce((s, p) => s + p.amount, 0);
-  const over = Math.max(0, used - gross);
-  const remaining = Math.max(0, gross - used);
+  const over = Math.max(0, used - base);
+  const remaining = Math.max(0, base - used);
   if (remaining > 0) parts.push({ key: "remaining", label: "残り", amount: remaining, details: [] });
-  const whole = Math.max(gross, used);
+  const whole = Math.max(base, used);
   return {
     gross,
     deduction,
-    takeHome: gross - deduction,
-    takeHomeRatio: (gross - deduction) / whole,
-    segments: parts.map((p) => ({ ...p, ratio: p.amount / whole })),
+    takeHome,
+    basis,
+    base,
+    baseLine: base / whole,
+    segments: parts.map((p) => ({ ...p, ratio: p.amount / whole, baseRatio: p.amount / base })),
     over,
+    usedRatio: used / base,
   };
 }

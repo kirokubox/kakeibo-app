@@ -15,6 +15,7 @@ import {
   SETTLEMENT_NOTE,
   addLineLabel,
   blankLine,
+  decideLineMonths,
   lineMonthsText,
   blankPayroll,
   moveLine,
@@ -424,7 +425,7 @@ function PayrollEditor({ payroll: initial, isNew, accounts, categories, settings
                       extra={
                         <>
                           <button type="button" className="line-months-btn" onClick={() => setLineMonthsId(l.lineId)}>
-                            <span>入る月　{lineMonthsText(l.months)}</span>
+                            <span>入る月　{lineMonthsText(l.months, p.months)}</span>
                             <Icon name="chevron-right" size={18} />
                           </button>
                           {l.kind !== "settlement" && (
@@ -507,12 +508,13 @@ function PayrollEditor({ payroll: initial, isNew, accounts, categories, settings
       {lineMonthsId && p.lines.some((l) => l.lineId === lineMonthsId) && (
         <PayMonthsSheet
           title="入る月"
-          everyLabel="毎月"
+          everyLabel={p.months && p.months.length > 0 ? "毎回" : "毎月"}
           pickLabel="月を選ぶ"
-          hint="入る月だけ、毎月の入力で最初から ☑ が付き、見通しにも入ります（例：通勤費の4月と10月）。"
+          choices={p.months && p.months.length > 0 ? p.months : undefined}
+          hint={p.months && p.months.length > 0 ? "このひな形の支給する月のうち、この行が入る月を選びます。選んだ月だけ、入力で最初から ☑ が付き、見通しにも入ります。" : "入る月だけ、毎月の入力で最初から ☑ が付き、見通しにも入ります（例：通勤費の4月と10月）。"}
           value={p.lines.find((l) => l.lineId === lineMonthsId)?.months}
           onDecide={(months) => {
-            patchLine(lineMonthsId, { months });
+            patchLine(lineMonthsId, { months: decideLineMonths(months, p.months) });
             setLineMonthsId(null);
           }}
           onClose={() => setLineMonthsId(null)}
@@ -589,6 +591,7 @@ function PayMonthsSheet({
   everyLabel = "毎月",
   pickLabel = "毎年（月を選ぶ）",
   hint = "支給する月をすべて選びます（例：賞与なら6月と12月）。選んだ月だけ、見通しに手取りの見込みが入ります。",
+  choices = MONTHS,
 }: {
   value: number[] | undefined;
   onDecide: (months: number[] | undefined) => void;
@@ -597,6 +600,8 @@ function PayMonthsSheet({
   everyLabel?: string;
   pickLabel?: string;
   hint?: string;
+  /** 選べる月（行の入る月では、ひな形の支給する月だけ。v1.10.0） */
+  choices?: readonly number[];
 }) {
   const [yearly, setYearly] = useState(value !== undefined && value.length > 0);
   const [picked, setPicked] = useState<number[]>(value ?? []);
@@ -615,7 +620,7 @@ function PayMonthsSheet({
         <>
           <p className="field-hint">{hint}</p>
           <div className="pay-month-grid" role="group" aria-label={title}>
-            {MONTHS.map((m) => (
+            {choices.map((m) => (
               <button key={m} type="button" className={`chip${picked.includes(m) ? " on" : ""}`} aria-pressed={picked.includes(m)} onClick={() => toggle(m)}>
                 {m}月
               </button>

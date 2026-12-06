@@ -13,6 +13,8 @@ import { formatYen } from "./money";
 import { countedExpense, countedIncome, groupByDay, monthTitle, summarize, weekTitle } from "./periodLogic";
 import { fixedCategoryIds } from "./categoryLogic";
 import { incomeDestination } from "./destinationLogic";
+import type { DestinationBasis } from "./destinationLogic";
+import { PREF_DEST_BASIS, readPref, writePref } from "./localPrefs";
 import { computeAllocation } from "./reimburseLogic";
 import { spendByTx } from "./reserveLogic";
 import { SubscriptionView } from "./SubscriptionView";
@@ -128,7 +130,10 @@ export function SummaryView({ tabBar, today, weekStart, settings, version, focus
   const applied = useMemo(() => (txs ? computeAllocation(txs).applied : undefined), [txs]);
   const spend = useMemo(() => spendByTx((data?.reserveMoves ?? []).filter((m) => m.deletedAt === null)), [data]);
   const fixed = useMemo(() => fixedCategoryIds(categories ?? []), [categories]);
-  const destination = useMemo(() => (data && txs ? incomeDestination({ transactions: txs, categories: data.categories, accounts: data.accounts, reserveMoves: data.reserveMoves, reserves: data.reserves }, range, applied) : null), [data, txs, range.start, range.end, applied]); // eslint-disable-line react-hooks/exhaustive-deps
+  // 収入の行き先の基準（v1.10.0）。初めは手取り。控除が無い期間は額面と同じなので切り替えを出さない
+  const [destBasis, setDestBasis] = useState<DestinationBasis>(() => (readPref(PREF_DEST_BASIS) === "gross" ? "gross" : "takeHome"));
+  const chooseDestBasis = (basis: DestinationBasis) => { setDestBasis(basis); writePref(PREF_DEST_BASIS, basis); };
+  const destination = useMemo(() => (data && txs ? incomeDestination({ transactions: txs, categories: data.categories, accounts: data.accounts, reserveMoves: data.reserveMoves, reserves: data.reserves }, range, applied, destBasis) ?? incomeDestination({ transactions: txs, categories: data.categories, accounts: data.accounts, reserveMoves: data.reserveMoves, reserves: data.reserves }, range, applied, "gross") : null), [data, txs, range.start, range.end, applied, destBasis]); // eslint-disable-line react-hooks/exhaustive-deps
   const accountNames = useMemo(() => new Map((data?.accounts ?? []).map((a) => [a.id, a.name])), [data]);
 
   const totals = useMemo(() => (txs ? summarize(txs, range, applied) : null), [txs, range.start, range.end, applied]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -424,13 +429,22 @@ export function SummaryView({ tabBar, today, weekStart, settings, version, focus
 
         {visible("destination") && destination && (
           <section className="card summary-section" aria-label="収入の行き先" style={{ order: sectionOrder.indexOf("destination") + 1 }}>
-            <h2>収入の行き先</h2>
-            <p className="field-hint">{destination.deduction > 0 ? "額面" : "収入"} {formatYen(destination.gross)}{destination.deduction > 0 ? `　手取り ${formatYen(destination.takeHome)}` : ""}</p>
-            <div className="dest-bar" role="img" aria-label={`収入の行き先：${destination.segments.map((g) => `${g.label}${percent(g.ratio)}`).join("、")}`}>
+            <div className="section-head-row">
+              <h2>収入の行き先</h2>
+              {destination.deduction > 0 && (
+                <div className="segmented dest-switch" role="group" aria-label="割合の基準">
+                  {(["takeHome", "gross"] as const).map((b) => <button key={b} type="button" className={`seg${destination.basis === b ? " on" : ""}`} aria-pressed={destination.basis === b} onClick={() => chooseDestBasis(b)}>{b === "takeHome" ? "手取り" : "額面"}</button>)}
+                </div>
+              )}
+            </div>
+            <p className="field-hint">{destination.deduction > 0 ? (destination.basis === "takeHome" ? "手取り" : "額面") : "収入"} {formatYen(destination.base)}＝100%</p>
+            {destination.over > 0 && <div className="dest-scale" aria-hidden="true"><span style={{ right: `${(1 - destination.baseLine) * 100}%` }}>{destination.deduction > 0 ? (destination.basis === "takeHome" ? "手取り" : "額面") : "収入"} 100%</span></div>}
+            <div className="dest-bar" role="img" aria-label={`収入の行き先：${destination.segments.map((g) => `${g.label}${percent(g.baseRatio)}`).join("、")}`}>
               {destination.segments.map((g, i) => (
                 <span key={`${g.key}${g.categoryId ?? ""}`} className={`dest-seg dest-${g.key}`} style={{ width: `${g.ratio * 100}%`, ...(g.key === "variable" ? { opacity: 1 - (i % 3) * 0.18 } : {}) }} />
               ))}
-              {destination.deduction > 0 && <span className="dest-line" style={{ left: `${destination.takeHomeRatio * 100}%` }} aria-hidden="true" />}
+              {destination.over > 0 && <span className="dest-over" style={{ left: `${destination.baseLine * 100}%` }} aria-hidden="true" />}
+              {destination.over > 0 && <span className="dest-line" style={{ left: `${destination.baseLine * 100}%` }} aria-hidden="true" />}
             </div>
             <ul className="list dest-list">
               {destination.segments.map((g) => {
@@ -439,13 +453,13 @@ export function SummaryView({ tabBar, today, weekStart, settings, version, focus
                 return <li key={id}>
                   {g.details.length > 0 ? <button type="button" className="list-row dest-row" aria-expanded={open} onClick={() => setOpenDestinations((current) => open ? current.filter((item) => item !== id) : [...current, id])}>
                     <span className="list-main"><span className="list-name"><span className={`legend-dot dest-${g.key}`} />{g.label}</span></span>
-                    <span className="cat-ratio">{percent(g.ratio)}</span><span className="list-amount">{formatYen(g.amount)}</span><span className={`dest-chevron${open ? " open" : ""}`}>›</span>
-                  </button> : <div className="list-row static"><span className="list-main"><span className="list-name"><span className={`legend-dot dest-${g.key}`} />{g.label}</span></span><span className="cat-ratio">{percent(g.ratio)}</span><span className="list-amount">{formatYen(g.amount)}</span></div>}
-                  {open && <ul className="dest-details">{g.details.map((detail) => <li key={detail.id} className="dest-detail"><span>{detail.label}</span><span>{formatYen(detail.amount)}</span><span>{percent(detail.grossRatio)}</span></li>)}</ul>}
+                    <span className="cat-ratio">{percent(g.baseRatio)}</span><span className="list-amount">{formatYen(g.amount)}</span><span className={`dest-chevron${open ? " open" : ""}`}>›</span>
+                  </button> : <div className="list-row static"><span className="list-main"><span className="list-name"><span className={`legend-dot dest-${g.key}`} />{g.label}</span></span><span className="cat-ratio">{percent(g.baseRatio)}</span><span className="list-amount">{formatYen(g.amount)}</span></div>}
+                  {open && <ul className="dest-details">{g.details.map((detail) => <li key={detail.id} className="dest-detail"><span>{detail.label}</span><span>{formatYen(detail.amount)}</span><span>{percent(detail.baseRatio)}</span></li>)}</ul>}
                 </li>;
               })}
             </ul>
-            {destination.over > 0 && <p className="field-hint">行き先が{destination.deduction > 0 ? "額面" : "収入"}を{formatYen(destination.over)}こえています</p>}
+            {destination.over > 0 && <p className="field-hint caution">行き先の合計は {percent(destination.usedRatio)}。{destination.deduction > 0 ? (destination.basis === "takeHome" ? "手取り" : "額面") : "収入"}を{formatYen(destination.over)}こえています</p>}
           </section>
         )}
 

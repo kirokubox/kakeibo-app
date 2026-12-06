@@ -906,6 +906,12 @@ button.home-card:active { background: var(--kb-surface-2); }
 .dest-bar { position: relative; display: flex; height: 18px; border-radius: var(--kb-radius-s); background: var(--kb-surface-2); overflow: hidden; margin: var(--kb-space-2) 0; }
 .dest-seg { display: block; height: 100%; min-width: 2px; }
 .dest-line { position: absolute; top: 0; bottom: 0; width: 2px; margin-left: -1px; background: var(--kb-text); }
+/* v1.10.0：基準（100%）をこえた分は斜線を重ね、線の上に「手取り 100%」 */
+.dest-over { position: absolute; top: 0; bottom: 0; right: 0; background: repeating-linear-gradient(135deg, rgba(255, 255, 255, 0.55) 0 3px, transparent 3px 7px); }
+.dest-scale { position: relative; height: 16px; margin-top: var(--kb-space-2); margin-bottom: calc(-1 * var(--kb-space-1)); font-size: var(--kb-fs-xs); color: var(--kb-text-2); }
+.dest-scale span { position: absolute; bottom: 0; white-space: nowrap; padding-right: 4px; }
+.dest-switch, .summary-section .dest-switch { flex: none; margin-bottom: 0; }
+.dest-switch .seg { min-height: 32px; padding: 0 var(--kb-space-3); font-size: var(--kb-fs-s); }
 .dest-deduction { background: #7d6b91; }
 .dest-fixed { background: #9aa5ab; }
 .dest-variable { background: #c2570c; }
