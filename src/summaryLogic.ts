@@ -11,6 +11,8 @@ import type { Account, BudgetSnapshot, Category, CategoryKind, Id, TagDef, Trans
 
 // ---- 期間（週・月・年・任意） ----
 
+type PaydayBoundary = Pick<BudgetSettings, "payday" | "paydayHolidayShift">;
+
 export type SummaryPeriodKind = "week" | "month" | "year" | "custom";
 
 export interface SummaryPeriod {
@@ -22,9 +24,9 @@ export interface SummaryPeriod {
 }
 
 /** 期間の日付の範囲。月・年は暦月・暦年（予算の区切りの設定に関係ない）。任意は開始と終了が逆でも正しい向きにする */
-export function summaryRange(p: SummaryPeriod, weekStart: WeekStart = "monday"): DateRange {
+export function summaryRange(p: SummaryPeriod, weekStart: WeekStart = "monday", payday?: PaydayBoundary): DateRange {
   if (p.kind === "week") return weekRange(p.anchor, weekStart);
-  if (p.kind === "month") return monthRange(p.anchor.slice(0, 7));
+  if (p.kind === "month") return payday ? paydayPeriodOf(p.anchor, payday) : monthRange(p.anchor.slice(0, 7));
   if (p.kind === "year") {
     const y = p.anchor.slice(0, 4);
     return { start: `${y}-01-01`, end: `${y}-12-31` };
@@ -35,7 +37,15 @@ export function summaryRange(p: SummaryPeriod, weekStart: WeekStart = "monday"):
 }
 
 /** 期間を n 期間ずらす（任意は同じ長さずつずらす） */
-export function shiftSummaryPeriod(p: SummaryPeriod, n: number): SummaryPeriod {
+export function shiftSummaryPeriod(p: SummaryPeriod, n: number, payday?: PaydayBoundary): SummaryPeriod {
+  if (p.kind === "month" && payday) {
+    let anchor = p.anchor;
+    for (let i = 0; i < Math.abs(n); i++) {
+      const span = paydayPeriodOf(anchor, payday);
+      anchor = n < 0 ? addDays(span.start, -1) : addDays(span.end, 1);
+    }
+    return { ...p, anchor };
+  }
   if (p.kind === "week") return { ...p, anchor: addDays(p.anchor, 7 * n) };
   if (p.kind === "month") return { ...p, anchor: `${addMonths(p.anchor.slice(0, 7), n)}-01` };
   if (p.kind === "year") return { ...p, anchor: `${Number(p.anchor.slice(0, 4)) + n}-01-01` };
@@ -49,9 +59,10 @@ export function shiftSummaryPeriod(p: SummaryPeriod, n: number): SummaryPeriod {
  *  - 月：今月が 12/1〜12/2 なら前月は 11/1〜11/2。前月に同じ日が無ければ前月の末日まで（3/31に見たら2月は2/28か2/29まで）
  *  - 年：今年が 1/1〜12/2 なら去年も 1/1〜12/2。去年に2/29が無ければ2/28まで
  *  今日を含まない期間（過去の月・年）は、前の期間をまるごと比べる */
-export function previousComparisonRange(p: SummaryPeriod, today: string, weekStart: WeekStart = "monday"): { range: DateRange; sameDay: boolean } | null {
+export function previousComparisonRange(p: SummaryPeriod, today: string, weekStart: WeekStart = "monday", payday?: PaydayBoundary): { range: DateRange; sameDay: boolean } | null {
   if (p.kind !== "month" && p.kind !== "year") return null;
-  const prev = summaryRange(shiftSummaryPeriod(p, -1), weekStart);
+  const prev = summaryRange(shiftSummaryPeriod(p, -1, payday), weekStart, payday);
+  if (p.kind === "month" && payday) return { range: prev, sameDay: false };
   if (!inRange(today, summaryRange(p, weekStart))) return { range: prev, sameDay: false };
   const prevLast = prev.end;
   const sameDate = p.kind === "month" ? `${prev.start.slice(0, 8)}${today.slice(8, 10)}` : `${prev.start.slice(0, 5)}${today.slice(5, 10)}`;
@@ -70,22 +81,22 @@ export function comparisonRangeLabel(kind: "month" | "year", range: DateRange): 
 }
 
 /** 期間の種類を切り替えるときの基準の日：今の期間に今日が入っていれば今日、なければ今の期間の初め */
-export function switchDay(p: SummaryPeriod, today: string, weekStart: WeekStart = "monday"): string {
-  const r = summaryRange(p, weekStart);
+export function switchDay(p: SummaryPeriod, today: string, weekStart: WeekStart = "monday", payday?: PaydayBoundary): string {
+  const r = summaryRange(p, weekStart, payday);
   return inRange(today, r) ? today : r.start;
 }
 
 /** 期間の切り替え：同じ日を含む週・月・年に合わせる。任意は前の任意の範囲（なければ今月初めから今日） */
-export function periodAround(kind: SummaryPeriodKind, day: string, prev?: SummaryPeriod, weekStart: WeekStart = "monday"): SummaryPeriod {
+export function periodAround(kind: SummaryPeriodKind, day: string, prev?: SummaryPeriod, weekStart: WeekStart = "monday", payday?: PaydayBoundary): SummaryPeriod {
   const custom = { customStart: prev?.customStart ?? monthRange(day.slice(0, 7)).start, customEnd: prev?.customEnd ?? day };
   if (kind === "week") return { kind, anchor: weekRange(day, weekStart).start, ...custom };
-  if (kind === "month") return { kind, anchor: `${day.slice(0, 7)}-01`, ...custom };
+  if (kind === "month") return { kind, anchor: payday ? day : `${day.slice(0, 7)}-01`, ...custom };
   if (kind === "year") return { kind, anchor: `${day.slice(0, 4)}-01-01`, ...custom };
   return { kind, anchor: day, ...custom };
 }
 
 /** 選んだ期間で終わる推移。年は明細のある年と選択中の年を並べる。 */
-export function summaryTrendRanges(period: SummaryPeriod, txs: readonly Transaction[], weekStart: WeekStart): DateRange[] {
+export function summaryTrendRanges(period: SummaryPeriod, txs: readonly Transaction[], weekStart: WeekStart, payday?: PaydayBoundary): DateRange[] {
   if (period.kind === "year") {
     const last = period.anchor.slice(0, 4);
     const years = new Set([last]);
@@ -95,10 +106,11 @@ export function summaryTrendRanges(period: SummaryPeriod, txs: readonly Transact
     }
     return [...years].sort().slice(-12).map((year) => summaryRange({ ...period, anchor: `${year}-01-01` }));
   }
-  const end = summaryRange(period, weekStart).end;
+  const end = summaryRange(period, weekStart, payday).end;
   if (!end) return [];
   const base = period.kind === "custom" ? periodAround("month", end) : period;
-  return Array.from({ length: 12 }, (_, i) => summaryRange(shiftSummaryPeriod(base, i - 11), weekStart));
+  const boundary = period.kind === "month" ? payday : undefined;
+  return Array.from({ length: 12 }, (_, i) => summaryRange(shiftSummaryPeriod(base, i - 11, boundary), weekStart, boundary));
 }
 
 export function perEntryStats(amounts: readonly number[]): { average: number; median: number } | null {

@@ -507,6 +507,8 @@ function checkSettings(s: unknown): string | null {
     reqEnum(s, "weekStart", ["monday", "sunday"], at),
     s.simpleMode === undefined || typeof s.simpleMode === "boolean" ? null : `${at}.simpleMode が true/false ではありません`,
     checkSubscriptionTarget(s.subscriptionTarget),
+    opt(s, "paydayConfigured", at, isBool, "true/false"),
+    s.summaryMonthStart === undefined ? null : reqEnum(s, "summaryMonthStart", ["calendar", "payday"], at),
     opt(s, "summaryTagSplit", at, isBool, "true/false"),
     s.hiddenSummarySections === undefined || (Array.isArray(s.hiddenSummarySections) && s.hiddenSummarySections.every((key: unknown) => typeof key === "string")) ? null : `${at}.hiddenSummarySections が文字列の配列ではありません`,
     s.summarySectionOrder === undefined || (Array.isArray(s.summarySectionOrder) && s.summarySectionOrder.every((key: unknown) => typeof key === "string")) ? null : `${at}.summarySectionOrder が文字列の配列ではありません`,

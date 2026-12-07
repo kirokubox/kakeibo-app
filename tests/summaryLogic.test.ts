@@ -21,6 +21,7 @@ import {
   shiftSummaryPeriod,
   savingsRate,
   summaryRange,
+  summaryTrendRanges,
   switchDay,
   focusDetail,
   moneyKindBreakdown,
@@ -379,4 +380,17 @@ test("同じ日までに切った範囲に記録が無ければ差を出さな�
   // 12月が終わってから12月を見ると、11月まるごとと比べるので差が出る
   const whole = previousComparisonRange(periodAround("month", "2026-12-15"), "2027-01-05")!;
   assert.notEqual(comparableBreakdown(rows, cats, "expense", whole.range), null);
+});
+
+test("給料日を基準に選んだ月と直前の区切りを求める", () => {
+  const payday = { payday: 25, paydayHolidayShift: "none" } as const;
+  const period = periodAround("month", "2026-12-07", undefined, "monday", payday);
+  assert.deepEqual(summaryRange(period, "monday", payday), { start: "2026-11-25", end: "2026-12-24" });
+  const trend = summaryTrendRanges(period, [], "monday", payday);
+  assert.equal(trend.length, 12);
+  assert.deepEqual(trend[11], { start: "2026-11-25", end: "2026-12-24" });
+  assert.deepEqual(previousComparisonRange(period, "2026-12-07", "monday", payday), {
+    range: { start: "2026-10-25", end: "2026-11-24" },
+    sameDay: false,
+  });
 });

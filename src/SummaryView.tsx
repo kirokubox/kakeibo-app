@@ -100,7 +100,9 @@ interface DrillStep {
 /** 集計タブ：開閉なしで縦に並べる（キロクカレンダーと同じ考え方） */
 export function SummaryView({ tabBar, today, weekStart, settings, version, focus = null, onOpenSettings, onOpenSettingsTo, onEdit, onRecordSubscriptionExpense, onChanged, onSettingsChange }: Props) {
   const { data, error } = useAllData(version);
-  const [period, setPeriod] = useState<SummaryPeriod>(() => periodAround("month", today, undefined, weekStart));
+  const paydayConfigured = settings.paydayConfigured !== false && settings.payday > 0;
+  const paydayBoundary = paydayConfigured && settings.summaryMonthStart === "payday" ? settings : undefined;
+  const [period, setPeriod] = useState<SummaryPeriod>(() => ({ ...periodAround("month", today, undefined, weekStart), anchor: today }));
   const [kind, setKind] = useState<CategoryKind>("expense");
   const [path, setPathState] = useState<DrillStep[]>([]);
   const [selectedTag, setSelectedTagState] = useState<SpendFocus | null>(null);
@@ -158,8 +160,8 @@ export function SummaryView({ tabBar, today, weekStart, settings, version, focus
     }
   }, [depth]);
 
-  const range = summaryRange(period, weekStart);
-  const endDay = range.end && range.end < today ? range.end : today;
+  const range = summaryRange(period, weekStart, paydayBoundary);
+  const endDay = range.end && (today > range.end || today < range.start) ? range.end : today;
   const chartKey = `${period.kind}:${range.start}:${range.end}`;
   const shortDate = (date: string) => `${Number(date.slice(5, 7))}/${Number(date.slice(8, 10))}`;
   const txs = data?.transactions;
@@ -179,17 +181,19 @@ export function SummaryView({ tabBar, today, weekStart, settings, version, focus
     if (!txs || !categories || (period.kind !== "month" && period.kind !== "year")) return null;
     // v1.3.0：今日を含む月・年は、前の期間を同じ日まで切って比べる（範囲の計算は summaryLogic）。前年同月差はなくした。
     // 比べる期間（切ったあとの範囲）に記録が無いときは null（差を出さない）
-    const target = previousComparisonRange(period, today, weekStart);
+    const target = previousComparisonRange(period, today, weekStart, paydayBoundary);
     if (!target) return null;
     const previous = comparableBreakdown(txs, categories, kind, target.range, applied);
     return previous ? { previous, range: target.range, sameDay: target.sameDay } : null;
-  }, [txs, categories, kind, period, weekStart, applied, today]);
+  }, [txs, categories, kind, period, weekStart, applied, today, paydayBoundary]);
   // 比べている範囲の一言（今の期間を見ているときだけ。分類の一覧の見出しの下と、分類を押した先に1回だけ）
   const comparisonNote = comparisons?.sameDay && (period.kind === "month" || period.kind === "year") ? comparisonRangeLabel(period.kind, comparisons.range) : null;
   const kinds = useMemo(() => (txs ? moneyKindBreakdown(txs, range, fixed) : null), [txs, fixed, range.start, range.end]); // eslint-disable-line react-hooks/exhaustive-deps
   const tagSpend = useMemo(() => (txs ? tagSpendBreakdown(txs, range, fixed, tagDefs) : null), [txs, fixed, tagDefs, range.start, range.end]); // eslint-disable-line react-hooks/exhaustive-deps
-  const trendRanges = useMemo(() => summaryTrendRanges(period, txs ?? [], weekStart), [period, txs, weekStart]);
-  const trendLabels = trendRanges.map(({ start }) => period.kind === "week" ? shortDate(start) : period.kind === "year" ? `${Number(start.slice(0, 4))}年` : monthLabel(start));
+  const trendRanges = useMemo(() => summaryTrendRanges(period, txs ?? [], weekStart, paydayBoundary), [period, txs, weekStart, paydayBoundary]);
+  const trendLabels = trendRanges.map(({ start }) => period.kind === "week" || (period.kind === "month" && paydayBoundary) ? shortDate(start) : period.kind === "year" ? `${Number(start.slice(0, 4))}年` : monthLabel(start));
+  const trendDetails = period.kind === "month" && paydayBoundary
+    ? trendRanges.map((span) => `${shortDate(span.start)}〜${shortDate(span.end)}`) : trendLabels;
   const trendUnit = period.kind === "week" ? "週" : period.kind === "year" ? "年" : "月";
   const kindPeriods = useMemo(() => txs ? trendRanges.map((span) => moneyKindBreakdown(txs, span, fixed).rows) : [], [txs, trendRanges, fixed]);
   const budgetBars = useMemo(() => {
@@ -204,8 +208,8 @@ export function SummaryView({ tabBar, today, weekStart, settings, version, focus
   const targets = useMemo(() => new Map((categories ?? []).filter((c) => c.monthlyTarget).map((c) => [c.id, c.monthlyTarget!])), [categories]);
   const adjust = useMemo(() => (txs && data ? adjustmentStats(txs, data.accounts, range) : null), [txs, data, range.start, range.end]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const changeKind = (k: SummaryPeriodKind) => setPeriod((p) => periodAround(k, switchDay(p, today, weekStart), p, weekStart));
-  const shift = (n: number) => setPeriod((p) => shiftSummaryPeriod(p, n));
+  const changeKind = (k: SummaryPeriodKind) => setPeriod((p) => periodAround(k, switchDay(p, today, weekStart, paydayBoundary), p, weekStart, paydayBoundary));
+  const shift = (n: number) => setPeriod((p) => shiftSummaryPeriod(p, n, paydayBoundary));
   const visible = (key: string) => isSummarySectionVisible(settings, key);
   const toggleSection = (key: string) => {
     const hidden = hiddenSummarySections(settings);
@@ -234,7 +238,7 @@ export function SummaryView({ tabBar, today, weekStart, settings, version, focus
 
   const title = (() => {
     if (period.kind === "week") return weekTitle(period.anchor);
-    if (period.kind === "month") return monthTitle(period.anchor.slice(0, 7));
+    if (period.kind === "month") return paydayBoundary ? `${shortDate(range.start)}〜${shortDate(range.end)}` : monthTitle(period.anchor.slice(0, 7));
     if (period.kind === "year") return `${period.anchor.slice(0, 4)}年`;
     return "任意の期間";
   })();
@@ -264,7 +268,22 @@ export function SummaryView({ tabBar, today, weekStart, settings, version, focus
           <input type="date" className="text-input" aria-label="終了日" value={period.customEnd} onChange={(e) => setPeriod((p) => ({ ...p, customEnd: e.target.value }))} />
         </div>
       )}
-      {period.kind !== "custom" && (
+      {period.kind === "month" && paydayConfigured && (
+        <div className="segmented summary-month-start" role="group" aria-label="月の始まり">
+          {(["calendar", "payday"] as const).map((boundary) => (
+            <button type="button" key={boundary} className={`seg${(settings.summaryMonthStart ?? "calendar") === boundary ? " on" : ""}`}
+              aria-pressed={(settings.summaryMonthStart ?? "calendar") === boundary}
+              onClick={() => {
+                if ((settings.summaryMonthStart ?? "calendar") === boundary) return;
+                const day = switchDay(period, today, weekStart, paydayBoundary);
+                void onSettingsChange({ ...settings, summaryMonthStart: boundary }).then(() =>
+                  setPeriod(periodAround("month", day, period, weekStart, boundary === "payday" ? settings : undefined))
+                );
+              }}>{boundary === "calendar" ? "1日から" : "給料日から"}</button>
+          ))}
+        </div>
+      )}
+      {period.kind !== "custom" && !(period.kind === "month" && paydayBoundary) && (
         <p className="field-hint center">
           {shortDate(range.start)}〜{shortDate(range.end)}
         </p>
@@ -312,7 +331,7 @@ export function SummaryView({ tabBar, today, weekStart, settings, version, focus
     const tagHistory = selectedTag.kind === "tag"
       ? focusDetail(txs, categories, selectedTag, { start: "", end: "9999-12-31" }, fixed, tagDefs) : null;
     const previous = selectedTag.kind === "tag" && range.start && range.end
-      ? focusDetail(txs, categories, selectedTag, previousComparisonRange(period, today, weekStart)?.range
+      ? focusDetail(txs, categories, selectedTag, previousComparisonRange(period, today, weekStart, paydayBoundary)?.range
         ?? summaryRange(shiftSummaryPeriod(period, -1), weekStart), fixed, tagDefs) : null;
     const dates = tagHistory?.transactions.map((tx) => tx.date).sort() ?? [];
     const tagId = selectedTag.kind === "tag" ? selectedTag.id : undefined;
@@ -376,7 +395,7 @@ export function SummaryView({ tabBar, today, weekStart, settings, version, focus
           {tagTrend && (
             <section className="card summary-section" aria-label={`${trendUnit}ごとの推移`}>
               <h2>{trendUnit}ごとの推移</h2>
-              <SelectableChart key={`${chartKey}:${tagId}`} labels={trendLabels}
+              <SelectableChart key={`${chartKey}:${tagId}`} labels={trendDetails}
                 rows={(i) => [{ key: "v", label, value: tagTrend[i] }]}>
                 {(selection) => <BarChart labels={trendLabels}
                   series={[{ key: "v", label, color: trendColor, values: tagTrend }]}
@@ -434,7 +453,7 @@ export function SummaryView({ tabBar, today, weekStart, settings, version, focus
           {comparisons && categoryAmount(comparisons.previous.rows, step.id) !== 0 && (
             <section className="card summary-section" aria-label="分類の前の期間との比較">
               <h2>前の期間との比較</h2>
-              <p>前{period.kind === "month" ? "月" : "年"}との差：{formatYen(categoryDifference(sum, categoryAmount(comparisons.previous.rows, step.id)))}</p>
+              <p>{period.kind === "month" && paydayBoundary ? "前の区切り" : period.kind === "month" ? "前月" : "前年"}との差：{formatYen(categoryDifference(sum, categoryAmount(comparisons.previous.rows, step.id)))}</p>
               {comparisonNote && <p className="muted small comparison-range">{comparisonNote}</p>}
             </section>
           )}
@@ -466,7 +485,7 @@ export function SummaryView({ tabBar, today, weekStart, settings, version, focus
           </section>
           <section className="card summary-section" aria-label={`${trendUnit}ごとの推移`}>
             <h2>{trendUnit}ごとの推移</h2>
-            <SelectableChart key={`${chartKey}:${step.id}`} labels={trendLabels}
+            <SelectableChart key={`${chartKey}:${step.id}`} labels={trendDetails}
               rows={(i) => [{ key: "v", label: step.name, value: trend[i] }]}>
               {(selection) => <LineChart labels={trendLabels}
                 series={[{ key: "v", label: step.name, color: kind === "expense" ? EXPENSE : INCOME, values: trend }]}
@@ -598,7 +617,7 @@ export function SummaryView({ tabBar, today, weekStart, settings, version, focus
                     }}
                   />
                 </div>
-                <CategoryList targets={kind === "expense" ? targets : undefined} rows={breakdown.rows} onPick={(r) => setPath([{ id: r.id, name: r.name }])} comparisons={comparisons} periodKind={period.kind} />
+                <CategoryList targets={kind === "expense" ? targets : undefined} rows={breakdown.rows} onPick={(r) => setPath([{ id: r.id, name: r.name }])} comparisons={comparisons} periodKind={period.kind} paydayMonth={!!paydayBoundary && period.kind === "month"} />
               </>
             )}
           </section>
@@ -616,7 +635,7 @@ export function SummaryView({ tabBar, today, weekStart, settings, version, focus
               ))}
             </ul>
             <h3>{trendUnit}ごとの推移（お金の種類）</h3>
-            <SelectableChart key={chartKey} labels={trendLabels}
+            <SelectableChart key={chartKey} labels={trendDetails}
               rows={(i) => series.map((item) => ({ ...item, value: item.values[i] }))}>
               {(selection) => <BarChart labels={trendLabels} series={series} stacked ariaLabel="お金の種類別の推移" {...selection} />}
             </SelectableChart>
@@ -664,7 +683,7 @@ export function SummaryView({ tabBar, today, weekStart, settings, version, focus
         {visible("income") && data && (
           <section className="card summary-section" aria-label={`${trendUnit}ごとの収入と支出`} style={{ order: sectionOrder.indexOf("income") + 1 }}>
             <h2>{trendUnit}ごとの収入と支出</h2>
-            <SelectableChart key={chartKey} labels={trendLabels} rows={(i) => {
+            <SelectableChart key={chartKey} labels={trendDetails} rows={(i) => {
               const m = incomeExpense[i];
               const rate = savingsRate(m.income, m.expense);
               return [
@@ -698,7 +717,7 @@ export function SummaryView({ tabBar, today, weekStart, settings, version, focus
         {visible("asset") && assets && (
           <section className="card summary-section" aria-label="資産の残高の推移" style={{ order: sectionOrder.indexOf("asset") + 1 }}>
             <h2>資産の残高の推移（{trendUnit}末）</h2>
-            <SelectableChart key={chartKey} labels={trendLabels}
+            <SelectableChart key={chartKey} labels={trendDetails}
               rows={(i) => assetSeries.map((item) => ({ ...item, value: item.values[i] }))}>
               {(selection) => <LineChart labels={trendLabels} series={assetSeries} ariaLabel="使える資産の合計と、選んだ資産の残高" {...selection} />}
             </SelectableChart>
@@ -801,9 +820,9 @@ function categoryAmount(rows: readonly CategoryRow[], id: Id | null): number {
   return rows.flatMap((r) => r.children ?? []).find((r) => r.id === id)?.amount ?? 0;
 }
 
-function CategoryList({ rows, onPick, comparisons, periodKind, targets }: { targets?: ReadonlyMap<Id, number>; rows: readonly CategoryRow[]; onPick: (r: CategoryRow) => void; comparisons?: { previous: CategoryBreakdown } | null; periodKind?: SummaryPeriodKind }) {
+function CategoryList({ rows, onPick, comparisons, periodKind, targets, paydayMonth }: { paydayMonth?: boolean; targets?: ReadonlyMap<Id, number>; rows: readonly CategoryRow[]; onPick: (r: CategoryRow) => void; comparisons?: { previous: CategoryBreakdown } | null; periodKind?: SummaryPeriodKind }) {
   // 差は「前月差（前年差）」の1つだけ（v1.3.0で前年同月差をなくした）
-  const differences = (r: CategoryRow) => comparisons && categoryAmount(comparisons.previous.rows, r.id) !== 0 ? `前${periodKind === "month" ? "月" : "年"}差 ${formatYen(categoryDifference(r.amount, categoryAmount(comparisons.previous.rows, r.id)))}` : "";
+  const differences = (r: CategoryRow) => comparisons && categoryAmount(comparisons.previous.rows, r.id) !== 0 ? `${paydayMonth ? "前の区切りとの差" : periodKind === "month" ? "前月差" : "前年差"} ${formatYen(categoryDifference(r.amount, categoryAmount(comparisons.previous.rows, r.id)))}` : "";
   return (
     <ul className="list cat-list">
       {rows.map((r) => (

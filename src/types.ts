@@ -270,6 +270,8 @@ export type WeekStart = "monday" | "sunday";
 export type HomeMainFigure = "remaining" | "spent";
 /** 設定。1端末に1つだけ持つ（IndexedDB の settings ストア、キー "app"）。バックアップには入るが、追加インポートでは上書きしない */
 export interface Settings {
+  paydayConfigured?: boolean;
+  summaryMonthStart?: "calendar" | "payday";
   payday: number; // 初期値 25
   paydayHolidayShift: HolidayShift; // 初期値 'before'
   defenseFund: number; // 初期値 0（一般向け。本人用の値は本人用の初期データで入れる）

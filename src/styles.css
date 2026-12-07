@@ -978,3 +978,6 @@ button.home-card:active { background: var(--kb-surface-2); }
 .tag-overlap-note { margin: var(--kb-space-2) 0 0; }
 
 .untagged-summary { border-top: 1px solid var(--kb-line); margin-top: var(--kb-space-2); color: var(--kb-text-2); }
+
+.summary-month-start { align-self: center; width: fit-content; }
+.summary-month-start .seg { min-height: 44px; padding-inline: var(--kb-space-3); font-size: var(--kb-fs-sm); }

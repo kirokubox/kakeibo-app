@@ -505,7 +505,7 @@ export function SettingsView({ settings, initialTarget = null, notify, persisten
       </main>
 
       {sheet === "payday" && (
-        <NumberSheet title="給料日" description="1〜31日。その月にない日は月末になります" kind="days" value={settings.payday} validate={(n) => validatePayday(n)} onSave={(n) => change({ payday: n })} onClose={closeSheet} />
+        <NumberSheet title="給料日" description="1〜31日。その月にない日は月末になります" kind="days" value={settings.payday} validate={(n) => validatePayday(n)} onSave={(n) => change({ payday: n, paydayConfigured: true })} onClose={closeSheet} />
       )}
       {sheet === "fund" && (
         <NumberSheet title="生活防衛資金" description="使える額から先に外しておくお金です" kind="yen" value={settings.defenseFund} validate={(n) => validateDefenseFund(n)} onSave={(n) => change({ defenseFund: n })} onClose={closeSheet} />

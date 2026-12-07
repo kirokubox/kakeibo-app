@@ -375,7 +375,7 @@ export function paydayDiffMessage(s: PaydaySettings): string {
 
 /** 「区切りもこの日にする」：設定の給料日と休日ならを、このひな形に合わせる */
 export function settingsFollowingPayroll<T extends PaydaySettings>(settings: T, p: Pick<Payroll, "day" | "holidayShift">): T {
-  return { ...settings, payday: p.day, paydayHolidayShift: p.holidayShift };
+  return { ...settings, payday: p.day, paydayHolidayShift: p.holidayShift, paydayConfigured: true };
 }
 
 /** 「このままにする」：このひな形には、次から聞かない印を付ける */
