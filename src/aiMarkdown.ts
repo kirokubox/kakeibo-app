@@ -144,7 +144,7 @@ export function buildAiMarkdown(input: AiMarkdownInput): string {
       return [s.period === "week" ? "週" : "月", `${s.start} 〜 ${s.end}`, yen(s.amount), yen(spent), s.amount - spent >= 0 ? yen(s.amount - spent) : `${yen(s.amount - spent).replace("-", "−")}（こえている）`];
     });
     out.push(table(["種類", "期間", "予算", "使った額", "あと"], rows));
-    out.push("", "> 使った額 = お金の種類が変動費の分類の支出（給料明細の控除・立替分と、取り置きから払った分を除く）。予算の期間は期間の外にはみ出すことがある。", "");
+    out.push("", "> 使った額 = 日々の支出 = お金の種類が変動費の分類の支出（給料明細の控除・立替分と、取り置きから払った分を除く）。予算の期間は期間の外にはみ出すことがある。", "");
   }
 
   // 4. 分類別の合計

@@ -101,7 +101,7 @@ function UsableBreakdown({ summary, onClose, onOpenSettingsTo, onAddAccount, onA
           <dd>{formatYen(u.reserveTotal)}</dd>
         </div>
         <div className="row">
-          <dt>− 決まった出費</dt>
+          <dt>− 出ていく予定</dt>
           <dd>{formatYen(u.committed)}</dd>
         </div>
         <div className="row total">
@@ -122,7 +122,7 @@ function UsableBreakdown({ summary, onClose, onOpenSettingsTo, onAddAccount, onA
           </li>
         </ul>
       )}
-      <h3 className="breakdown-title">決まった出費の中身</h3>
+      <h3 className="breakdown-title">出ていく予定の中身</h3>
       {u.items.length === 0 ? (
         <p className="muted small">給料日の前日（{formatMonthDayWeekday(addDays(u.deadline, -1))}）までの予定はありません。</p>
       ) : (
@@ -131,7 +131,7 @@ function UsableBreakdown({ summary, onClose, onOpenSettingsTo, onAddAccount, onA
             <li key={`${i.date}-${i.label}-${idx}`} className="list-row static">
               <span className="list-main">
                 <span className="list-name">{i.label}</span>
-                <span className="list-sub">{i.kind === "planned" ? `予定出費（${i.date.slice(0, 7)}）` : i.kind === "future" ? `先の日付の明細・${formatMonthDayWeekday(i.date)}` : formatMonthDayWeekday(i.date)}</span>
+                <span className="list-sub">{i.kind === "planned" ? `予定出費（${i.date.slice(0, 7)}）` : i.kind === "future" ? `先の日付の支出・${formatMonthDayWeekday(i.date)}` : `繰り返しの支払い・${formatMonthDayWeekday(i.date)}`}</span>
               </span>
               <span className="list-amount">{formatYen(i.amount)}</span>
             </li>
@@ -139,7 +139,7 @@ function UsableBreakdown({ summary, onClose, onOpenSettingsTo, onAddAccount, onA
         </ul>
       )}
       <p className="muted small breakdown-note">
-        残り{u.days}日（今日から給料日の前日まで）。先の日付の収入は、その日が来るまで残高・使える額に足しません。先の日付の支出は、次の給料日の前日までなら「決まった出費」として先に引きます。
+        使える額は、予算の月の区切り（1日から・給料日から）に関係なく、いつも次の給料日の前日までのお金です。残り{u.days}日（今日から給料日の前日まで）。出ていく予定＝その日までの繰り返しの支払い・先の日付の支出・予定出費（取り置きで足りない分）。先の日付の収入は、その日が来るまで足しません。
       </p>
       <div className="sheet-actions">
         <button type="button" className="secondary-btn" onClick={onClose}>

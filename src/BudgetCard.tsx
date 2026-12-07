@@ -229,7 +229,7 @@ export function WeekCard({ week, bars, dayAmounts, dayTypeIds, onPickDay, topCat
           <DayBars bars={bars} today={today} dayAmounts={dayAmounts} dayTypeIds={dayTypeIds} onPickDay={onPickDay} />
           <TopCategories label="今週多かったもの" categories={topCategories} />
           <InfoNote label="数え方">
-            使った額は明細の日付で数えます。今週内の先の日付は今週に入り、来週以降は入りません。
+            使った額は日々の支出です（取り置き（ゆとりを含む）から払った分と立替分は入りません）。明細の日付で数え、今週内の先の日付は今週に入り、来週以降は入りません。
             {dayAmounts && (dayTypeIds ? "棒の横線は日の額、濃い棒は休日です。棒を押すと、その日の種類を切り替えられます。" : "棒の横線は日の額です。")}
           </InfoNote>
           {week.capped ? <span className="home-limit">{CAPPED_NOTE}</span> : limitText && <span className="home-limit">{limitText}</span>}
@@ -332,6 +332,9 @@ export function TargetCard({ targets, start, end, onEdit }: { targets: CategoryT
           </li>
         ))}
       </ul>
+      <InfoNote label="目安とは">
+        予算は、日々のお金のペースを守るための目標です。目安は、分類ごとに「このくらい使っているな」を見るための目印で、上限ではありません。取り置き（ゆとりを含む）から払った分も、その分類に数えます。
+      </InfoNote>
     </section>
   );
 }

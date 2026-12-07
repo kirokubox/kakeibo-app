@@ -345,8 +345,8 @@ export function SummaryView({ tabBar, today, weekStart, settings, version, focus
           {periodControls}
           <section className="card band" aria-label={`${label}の合計`}>
             <div>
-              <p className="band-label">件数</p>
-              <p className="band-value">{detail.count}件</p>
+              <p className="band-label">回数</p>
+              <p className="band-value">{detail.count}回</p>
             </div>
             <div>
               <p className="band-label">合計</p>
@@ -475,8 +475,8 @@ export function SummaryView({ tabBar, today, weekStart, settings, version, focus
               <CategoryList targets={kind === "expense" ? targets : undefined} rows={kids} onPick={(r) => r.id && setPath((p) => [...p, { id: r.id, name: r.name }])} />
             </section>
           )}
-          <section className="card summary-section" aria-label="分類ごとの回数と金額">
-            <h2>分類ごとの回数と金額</h2>
+          <section className="card summary-section" aria-label="回数と1回あたり">
+            <h2>回数と1回あたり</h2>
             <dl className="rows">
               <div className="row"><dt>回数</dt><dd>{amounts.length}回</dd></div>
               {stats && <>
@@ -680,7 +680,7 @@ export function SummaryView({ tabBar, today, weekStart, settings, version, focus
                 line={{ key: "budget", label: "予算", color: PALETTE[0], values: budgetBars.map((b) => b.budget) }}
                 ariaLabel="予算と使った額" {...selection} />}
             </SelectableChart>
-            <Legend items={[{ label: "使った額（変動費）", color: EXPENSE }, { label: "予算", color: PALETTE[0] }]} />
+            <Legend items={[{ label: "使った額（日々の支出）", color: EXPENSE }, { label: "予算", color: PALETTE[0] }]} />
           </section>
         )}
 
