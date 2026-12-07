@@ -136,7 +136,7 @@ export function OutlookView({ tabBar, today, version, settings, onOpenSettings, 
               {summary.lowest && (
                 <div className="row">
                   <dt>{periodLabel(summary.lowest.start, summary.lowest.end)} が一番低い</dt>
-                  <dd className={summary.lowest.closing < settings.defenseFund ? "caution" : undefined}><Yen value={summary.lowest.closing} /></dd>
+                  <dd className={summary.lowest.closing < 0 ? "caution" : undefined}><Yen value={summary.lowest.closing} /></dd>
                 </div>
               )}
               <div className="row">
@@ -152,7 +152,9 @@ export function OutlookView({ tabBar, today, version, settings, onOpenSettings, 
             <OutlookTable columns={outlook.columns} />
             <InfoNote label="見通しの見方">
               <ul className="info-list">
-                <li>期首＝区切りのはじめの使える資産。期末＝期首＋収入−出費の見込み。</li>
+                <li>期首＝使える資産−生活防衛資金−取り置き（ホームの使える額と同じ出発点）。期末＝期首＋収入−出費の見込み。期末が0円より下になると、生活防衛資金に手をつける見込みです。</li>
+                <li>取り置きへ入れる見込み＝直近の終わった区切りで、取り置き（ゆとりの週の余りを含む）へ入れた額の平均{formatYen(outlook.reserveInAverage)}。今の区切りは、もう入れた{formatYen(outlook.currentReserveIn)}を引いた残り。取り置きから払う分は、取り置きの中のお金なので引きません。</li>
+                <li>予定出費は、取り置きで足りない分だけ引きます。</li>
                 <li>日々の支出の見込み＝直近の終わった{outlook.averagedPeriods > 0 ? `${outlook.averagedPeriods}区切り` : "区切り"}の平均{outlook.averagedPeriods === 0 ? "（まだ無いので0円で計算）" : ""}。今の区切りは、もう使った{formatYen(outlook.currentSpent)}を引いた残り。日々の支出は、取り置き（ゆとりを含む）から払った分と立替分を除いた変動費です。</li>
                 <li>収入＝給料明細のひな形の手取り（前回の金額）。賞与は支給する月だけ。「毎月変わる」の行は入れていません。</li>
                 <li>予定収入は期末に足しますが、使える額・予算には入れません。</li>
@@ -240,7 +242,8 @@ function OutlookTable({ columns }: { columns: OutlookColumn[] }) {
           {([
             ["期首", selected.openAssets], ["収入", selected.income], ["予定収入", selected.plannedIncome],
             ["立替の戻り", selected.reimbIncome], ["繰り返し・先の日付の支出", selected.fixed],
-            ["予定出費", selected.planned], ["取り置き", selected.plannedReserved],
+            ["予定出費（取り置きで足りない分）", selected.planned - selected.plannedReserved],
+            ["取り置きへ入れる見込み", selected.reserveIn],
             ["日々の支出の見込み", selected.variable], ["カード引き落とし（参考）", selected.cardDebit],
             ["収支", selected.net], ["期末", selected.closing],
           ] as const).map(([label, value]) => <div className="row" key={label}><dt>{label}</dt><dd>{value === null ? "—" : <Yen value={value} />}</dd></div>)}

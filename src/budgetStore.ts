@@ -5,6 +5,7 @@ import type { BudgetContext } from "./budgetLogic";
 import type { OutlookData } from "./outlookLogic";
 import { getAll, newBase, saveStores } from "./storage";
 import { planYutori } from "./yutoriLogic";
+import { closedReleases } from "./reserveLogic";
 import type { BudgetSnapshot, CardStatement, PlannedIncome, Settings, SubscriptionReview } from "./types";
 
 /** 使える額・予算・見通しに必要なデータ一式（論理削除したものも含む） */
@@ -65,8 +66,10 @@ export function ensureBudgets(settings: Settings, today: string): Promise<number
       makeBase: ctx.makeBase,
       now: new Date().toISOString(),
     });
-    const count = written.length + yutori.reserves.length + yutori.reserveMoves.length;
-    if (count > 0) await saveStores({ budgetSnapshots: written, reserves: yutori.reserves, reserveMoves: yutori.reserveMoves });
+    // 閉じた取り置きに残っているお金は、使える額へ戻す（v3.7.0）
+    const released = closedReleases(ctx.data.reserves, ctx.data.reserveMoves, today, ctx.makeBase);
+    const count = written.length + yutori.reserves.length + yutori.reserveMoves.length + released.length;
+    if (count > 0) await saveStores({ budgetSnapshots: written, reserves: yutori.reserves, reserveMoves: [...yutori.reserveMoves, ...released] });
     return count;
   });
 }

@@ -260,7 +260,7 @@ export function ReserveDetailView({ reserve, bundle, today, usable, manualBudget
       )}
       {sheet === "close" && (
         <BottomSheet title="取り置きを閉じる" onClose={() => setSheet(null)}>
-          <p className="sheet-message">残っている{formatYen(balance)}を使える額に戻しますか。</p>
+          <p className="sheet-message">残っている{formatYen(balance)}を使える額に戻して、閉じます。</p>
           <div className="sheet-actions stack">
             <button
               type="button"
@@ -279,9 +279,6 @@ export function ReserveDetailView({ reserve, bundle, today, usable, manualBudget
               }}
             >
               戻して閉じる
-            </button>
-            <button type="button" className="secondary-btn" onClick={() => closeOnly("残したまま閉じました")}>
-              残したまま閉じる
             </button>
             <button type="button" className="text-btn" onClick={() => setSheet(null)}>
               キャンセル

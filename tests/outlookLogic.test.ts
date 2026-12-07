@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { BudgetSettings } from "../src/budgetLogic.js";
-import { OUTLOOK_LENGTHS, averageVariable, buildOutlook, futurePeriods, pastPeriods, payrollIncomeBetween, periodLabel, summarizeOutlook } from "../src/outlookLogic.js";
+import { OUTLOOK_LENGTHS, averageReserveIn, averageVariable, reserveInBetween, buildOutlook, futurePeriods, pastPeriods, payrollIncomeBetween, periodLabel, summarizeOutlook } from "../src/outlookLogic.js";
 import { outlookRow } from "../src/outlookRows.js";
 import type { OutlookData } from "../src/outlookLogic.js";
 import type { Payroll, PlannedExpense, Recurring, ReserveMove } from "../src/types.js";
@@ -15,7 +15,7 @@ test("見通しの4列は3・6・12か月で同じ計算を使う", () => {
       const row = outlookRow(column);
       assert.equal(row.open, column.openAssets);
       assert.equal(row.income, column.income + column.plannedIncome + column.reimbIncome);
-      assert.equal(row.expense, column.fixed + column.planned + (column.variable ?? 0));
+      assert.equal(row.expense, column.fixed + column.planned - column.plannedReserved + column.reserveIn + (column.variable ?? 0));
       assert.equal(row.close, column.closing);
     }
   }
@@ -95,28 +95,34 @@ test("見通しの表：期末の見込みを前の列から引き継ぎ、手�
   const o = buildOutlook(sample(), S, "2026-10-26", 3);
   assert.equal(o.columns.length, 3);
   const [c0, c1, c2] = o.columns;
-  // 今の区切り：はじめ = 今日の使える資産 = 500,000 − 1,000 − 10,000 − 20,000 − 30,000 − 4,000(投資 200,000 は含めない)
-  assert.equal(c0.openAssets, 435000);
+  // 今の区切り：はじめ = 今日の使える資産 435,000（500,000 − 1,000 − 10,000 − 20,000 − 30,000 − 4,000。投資 200,000 は含めない）
+  //   − 生活防衛資金 100,000 − 取り置き 10,000（v3.7.0：ホームの使える額と同じ出発点）
+  assert.equal(c0.openAssets, 325000);
+  // 取り置きへ入れる見込み：直近3区切りで 10,000・0・0 → 平均 3,333。今の区切りではまだ入れていない
+  assert.equal(o.reserveInAverage, 3333);
+  assert.equal(o.currentReserveIn, 0);
+  assert.equal(c0.reserveIn, 3333);
   assert.equal(c0.income, 0); // 今の区切りでは今日より後の給料日の分は入れない(10/23 は今日より前、11/25 は次の区切り)
   assert.equal(c0.fixed, 80000); // 家賃 10/27
   assert.equal(c0.planned, 33000); // 過ぎた月 3,000 + 11月 30,000
   assert.equal(c0.variable, 16000); // 平均 20,000 − 今の区切りでもう使った 4,000
   assert.equal(o.currentSpent, 4000);
-  assert.equal(c0.net, -129000);
-  assert.equal(c0.closing, 306000);
+  assert.equal(c0.net, -80000 - 33000 - 3333 - 16000);
+  assert.equal(c0.closing, 192667);
   // 次の区切り：はじめ = 前の列の期末の見込み
-  assert.equal(c1.openAssets, 306000);
+  assert.equal(c1.openAssets, 192667);
   assert.equal(c1.income, 240000); // 給料明細のひな形の手取り(300,000 − 60,000)、11/25
   assert.equal(c1.fixed, 80000); // 11/27
   assert.equal(c1.planned, 20000);
   assert.equal(c1.plannedReserved, 10000); // 取り置き済みの額
   assert.equal(c1.variable, 20000);
-  assert.equal(c1.net, 120000);
-  assert.equal(c1.closing, 426000);
-  assert.equal(c2.openAssets, 426000);
+  // 予定出費 20,000 のうち取り置き済み 10,000 は取り置きの中のお金なので、引くのは足りない 10,000 だけ
+  assert.equal(c1.net, 240000 - 80000 - 10000 - 3333 - 20000);
+  assert.equal(c1.closing, 319334);
+  assert.equal(c2.openAssets, 319334);
   assert.equal(c2.planned, 15000);
-  assert.equal(c2.net, 240000 - 80000 - 15000 - 20000);
-  assert.equal(c2.closing, 551000);
+  assert.equal(c2.net, 240000 - 80000 - 15000 - 3333 - 20000);
+  assert.equal(c2.closing, 441001);
   assert.equal(c0.belowFund, false);
   assert.deepEqual(c1.plannedItems.map((p) => [p.planned.id, p.covered]), [["dec", 10000]]);
   assert.deepEqual(c0.fixedItems.map((i) => `${i.date}:${i.amount}`), ["2026-10-27:80000"]);
@@ -178,4 +184,27 @@ test("まとめ：収入−出費の合計・期末の見込みが一番低い�
   const small = summarizeOutlook([col("2026-10-23", 100, 10, false), col("2026-11-25", 50, -50, true), col("2026-12-25", 50, 0, true), col("2027-01-25", 200, 150, false)]);
   assert.deepEqual(small, { net: 110, lowest: { start: "2026-11-25", end: "2026-11-25", closing: 50 }, belowCount: 2 });
   assert.deepEqual(summarizeOutlook([]), { net: 0, lowest: null, belowCount: 0 });
+});
+
+test("取り置きへ入れる額：入れた − 戻した。取り置き間の移動は打ち消し合い、払った分は数えない（v3.7.0）", () => {
+  const mv = (id: string, kind: ReserveMove["kind"], amount: number, date: string, extra: Partial<ReserveMove> = {}): ReserveMove =>
+    ({ id, createdAt: T0, updatedAt: T0, deletedAt: null, reserveId: "rs1", kind, amount, date, ...extra });
+  const span = { start: "2026-09-25", end: "2026-10-22" };
+  const moves = [
+    mv("a", "assign", 8000, "2026-09-30"),
+    mv("r", "release", 3000, "2026-10-01"),
+    mv("s", "spend", 5000, "2026-10-02"),
+    mv("t1", "release", 2000, "2026-10-03", { transferId: "x" }),
+    mv("t2", "assign", 2000, "2026-10-03", { reserveId: "rs2", transferId: "x" }),
+    mv("out", "assign", 9999, "2026-10-23"),
+    mv("del", "assign", 9999, "2026-10-01", { deletedAt: T0 }),
+  ];
+  assert.equal(reserveInBetween(moves, span), 5000);
+  // 区切りの平均：戻した方が多い区切りは 0 として数える
+  const d = { ...sample(), reserveMoves: [mv("a", "assign", 6000, "2026-09-30"), mv("b", "release", 9000, "2026-09-01")] };
+  assert.equal(averageReserveIn(d, "2026-10-26", S), 2000);
+  // 今の区切りで入れた分は、今の列の見込みから引く
+  const o = buildOutlook({ ...sample(), reserveMoves: [...sample().reserveMoves, mv("c", "assign", 1000, "2026-10-24")] }, S, "2026-10-26", 3);
+  assert.equal(o.currentReserveIn, 1000);
+  assert.equal(o.columns[0].reserveIn, 3333 - 1000);
 });

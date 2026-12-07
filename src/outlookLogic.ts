@@ -9,10 +9,11 @@ import { inflowOf, nextPaydayAfter, outflowOf, paydayOnOrBefore, recurringFlows,
 import { fixedCategoryIds } from "./categoryLogic.js";
 import type { BudgetSettings, CommittedItem, DateSpan } from "./budgetLogic.js";
 import { futureOccurrences, openPlannedIncomes, plannedStatuses, sortPlanned } from "./plannedLogic.js";
-import { reserveBalances, spendByTx } from "./reserveLogic.js";
+import { reserveBalances, spendByTx, totalReserveBalance } from "./reserveLogic.js";
 import { isPayMonth } from "./payrollLogic.js";
 import { payrollForecast } from "./scheduleLogic.js";
-import type { CardStatement, DataSet, PlannedExpense, PlannedIncome, Transaction } from "./types.js";
+import type { CardStatement, DataSet, PlannedExpense, PlannedIncome, ReserveMove, Transaction } from "./types.js";
+import { inRange } from "./periodLogic.js";
 
 export type OutlookData = Pick<DataSet, "accounts" | "categories" | "transactions" | "recurrings" | "reserves" | "reserveMoves" | "plannedExpenses" | "payrolls"> & {
   /** 予定収入（省略は無し） */
@@ -35,20 +36,22 @@ export interface OutlookColumn {
   /** 見出しに使う区切り（今の区切りは給料日から） */
   start: string;
   end: string;
-  /** 期のはじめの使える資産（今の区切りは今日の使える資産、次からは前の列の期末の見込み） */
+  /** 期のはじめ（今の区切りは 今日の使える資産 − 生活防衛資金 − 取り置きの残高。ホームの使える額と同じ出発点。次からは前の列の期末の見込み。v3.7.0） */
   openAssets: number;
   income: number;
   fixed: number;
   planned: number;
-  /** 予定出費のうち取り置き済みの額（薄く併記する） */
+  /** 予定出費のうち取り置き済みの額。取り置きの中のお金で払うので、期末からは引かない（v3.7.0） */
   plannedReserved: number;
+  /** 取り置きへ入れる見込み（直近の終わった区切りで取り置きへ入れた額の平均。ゆとりの週の余りを含む。今の区切りは、もう入れた分を引いた残り。v3.7.0） */
+  reserveIn: number;
   /** 変動費の見込み（直近の終わった区切りの平均。1区切りもなければ null） */
   variable: number | null;
-  /** 期末の見込み = はじめ + 収入 + 予定収入（見込み） − 決まった出費 − 予定出費 − 変動費の見込み */
+  /** 期末の見込み = はじめ + 収入 + 予定収入（見込み） + 立替の戻り − 繰り返し・先の日付の支出 − 予定出費（取り置きで足りない分） − 取り置きへ入れる見込み − 日々の支出の見込み */
   closing: number;
-  /** 収入（予定収入を含む） − 出費（決まった出費 + 予定出費 + 変動費の見込み） */
+  /** 収入（予定収入を含む） − 出費（上の引く行の合計） */
   net: number;
-  /** 生活防衛資金を下回る見込み */
+  /** 生活防衛資金を下回る見込み（はじめから生活防衛資金を引いているので、期末が0円未満） */
   belowFund: boolean;
   fixedItems: CommittedItem[];
   plannedItems: OutlookPlanned[];
@@ -67,6 +70,10 @@ export interface Outlook {
   averagedPeriods: number;
   /** 今の区切りで、もう使った変動費（今の列の変動費の見込みから引いている） */
   currentSpent: number;
+  /** 取り置きへ入れる見込みに使った、直近の終わった区切りの平均（区切りが無ければ 0） */
+  reserveInAverage: number;
+  /** 今の区切りで、もう取り置きへ入れた額（戻した分を引く。0未満は0） */
+  currentReserveIn: number;
 }
 
 /** 見出し：10/23〜11/24 */
@@ -113,6 +120,30 @@ export function averageVariable(data: Pick<OutlookData, "transactions" | "reserv
   }
   if (values.length === 0) return { average: null, periods: 0 };
   return { average: Math.round(values.reduce((a, b) => a + b, 0) / values.length), periods: values.length };
+}
+
+/** 区切りの中で取り置きへ入れた額（入れた − 戻した。取り置き間の移動は打ち消し合う。払った分は数えない） */
+export function reserveInBetween(moves: readonly ReserveMove[], span: DateSpan): number {
+  let sum = 0;
+  for (const m of moves) {
+    if (m.deletedAt !== null || !inRange(m.date, span)) continue;
+    if (m.kind === "assign") sum += m.amount;
+    else if (m.kind === "release") sum -= m.amount;
+  }
+  return sum;
+}
+
+/** 直近の終わった3区切りで取り置きへ入れた額の平均（変動費の見込みと同じ区切り。無ければ 0。v3.7.0） */
+export function averageReserveIn(data: Pick<OutlookData, "transactions" | "reserveMoves">, today: string, s: BudgetSettings): number {
+  const dates = [...data.transactions.filter((t) => t.deletedAt === null).map((t) => t.date), ...data.reserveMoves.filter((m) => m.deletedAt === null).map((m) => m.date)];
+  if (dates.length === 0) return 0;
+  const first = dates.reduce((min, d) => (d < min ? d : min), dates[0]);
+  const values: number[] = [];
+  for (const p of pastPeriods(today, s, 3)) {
+    if (first > p.start) break;
+    values.push(Math.max(0, reserveInBetween(data.reserveMoves, p)));
+  }
+  return values.length === 0 ? 0 : Math.round(values.reduce((a, b) => a + b, 0) / values.length);
 }
 
 /** 給料明細のひな形から、期間の手取りの見込み（すでにその日の給料明細を入れていれば数えない。毎年のひな形＝賞与は支給する月だけ） */
@@ -179,13 +210,16 @@ export function buildOutlook(data: OutlookData, s: BudgetSettings, today: string
   const { average, periods } = averageVariable(data, today, s);
   const spentMap = spendByTx(data.reserveMoves);
   const reimbOutstanding = outstandingSummary(outstandingGroups(txs)).total;
+  const reserveInAverage = averageReserveIn(data, today, s);
 
   const spans = futurePeriods(today, s, months);
   // 繰り返しのある予定出費は、先の分も見込みとして入れる（取り置きは結ばない。v1.7.0）
   const planned = sortPlanned([...openPlanned, ...futureOccurrences(openPlanned, today.slice(0, 7), spans[spans.length - 1].end.slice(0, 7))]);
   const currentSpent = variableSpent(txs, spans[0], spentMap, fixedCategoryIds(data.categories));
+  const currentReserveIn = Math.max(0, reserveInBetween(data.reserveMoves, { start: spans[0].start, end: today }));
   const columns: OutlookColumn[] = [];
-  let open = totals.usable;
+  // 出発点はホームの使える額と同じ：使える資産 − 生活防衛資金 − 取り置きの残高（v3.7.0）
+  let open = totals.usable - s.defenseFund - totalReserveBalance(data.reserves, data.reserveMoves);
   spans.forEach((span, i) => {
     const from = i === 0 ? today : span.start;
     const flows = recurringFlows(data.recurrings, accounts, txs, from, span.end);
@@ -212,7 +246,8 @@ export function buildOutlook(data: OutlookData, s: BudgetSettings, today: string
     // 今の区切りは、平均から「もう使った分」を引いた残り（使った分はすでに資産から減っているため）
     const variable = average === null ? null : i === 0 ? Math.max(0, average - currentSpent) : average;
     const reimbIncome = i === 0 ? reimbOutstanding : 0;
-    const net = income + plannedIncome + reimbIncome - fixed - plannedSum - (variable ?? 0);
+    const reserveIn = i === 0 ? Math.max(0, reserveInAverage - currentReserveIn) : reserveInAverage;
+    const net = income + plannedIncome + reimbIncome - fixed - (plannedSum - plannedReserved) - reserveIn - (variable ?? 0);
     const closing = open + net;
     columns.push({
       start: span.start,
@@ -222,10 +257,11 @@ export function buildOutlook(data: OutlookData, s: BudgetSettings, today: string
       fixed,
       planned: plannedSum,
       plannedReserved,
+      reserveIn,
       variable,
       closing,
       net,
-      belowFund: closing < s.defenseFund,
+      belowFund: closing < 0,
       fixedItems,
       plannedItems,
       plannedIncome,
@@ -235,7 +271,7 @@ export function buildOutlook(data: OutlookData, s: BudgetSettings, today: string
     });
     open = closing;
   });
-  return { columns, averagedPeriods: periods, currentSpent };
+  return { columns, averagedPeriods: periods, currentSpent, reserveInAverage, currentReserveIn };
 }
 
 export interface OutlookSummary {

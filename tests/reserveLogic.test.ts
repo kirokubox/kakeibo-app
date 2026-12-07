@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   afterSpendOffer,
+  closedReleases,
   assignWarning,
   lastSpend,
   refillAmount,
@@ -207,4 +208,23 @@ test("1回きりから払ったあとの案内：残りがあれば戻して閉�
   assert.deepEqual(afterSpendOffer(reserve("a"), 0), { kind: "close" });
   assert.equal(afterSpendOffer(reserve("a", { repeat: true }), 1200), null);
   assert.equal(afterSpendOffer(reserve("a", { closedAt: T1 }), 1200), null);
+});
+
+test("閉じた取り置きの残りは使える額へ戻す（v3.7.0）", () => {
+  const T = "2026-01-01T00:00:00.000Z";
+  const r = (id: string, extra: Record<string, unknown> = {}) => ({ id, createdAt: T, updatedAt: T, deletedAt: null, name: `テスト${id}`, ...extra });
+  const m = (id: string, reserveId: string, kind: "assign" | "release" | "spend", amount: number) =>
+    ({ id, createdAt: T, updatedAt: T, deletedAt: null, reserveId, kind, amount, date: "2026-11-01" });
+  const reserves = [r("open"), r("closedLeft", { closedAt: T }), r("closedEmpty", { closedAt: T }), r("deleted", { closedAt: T, deletedAt: T })];
+  const moves = [
+    m("1", "open", "assign", 5000),
+    m("2", "closedLeft", "assign", 7000), m("3", "closedLeft", "spend", 2000),
+    m("4", "closedEmpty", "assign", 3000), m("5", "closedEmpty", "release", 3000),
+    m("6", "deleted", "assign", 4000),
+  ];
+  let n = 0;
+  const out = closedReleases(reserves, moves, "2026-12-08", () => ({ id: `new${++n}`, createdAt: T, updatedAt: T, deletedAt: null }));
+  assert.deepEqual(out.map((x) => [x.reserveId, x.kind, x.amount, x.date]), [["closedLeft", "release", 5000, "2026-12-08"]]);
+  // 戻したあとは何もしない（2回目に開いたとき）
+  assert.deepEqual(closedReleases(reserves, [...moves, ...out], "2026-12-08", () => ({ id: "x", createdAt: T, updatedAt: T, deletedAt: null })), []);
 });

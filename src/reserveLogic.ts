@@ -48,6 +48,21 @@ export function totalReserveBalance(reserves: readonly Reserve[], moves: readonl
   return total;
 }
 
+/**
+ * 閉じた取り置きに残っているお金を使える額へ戻す出し入れ（v3.7.0）。閉じたら残りはいつも使える額へ戻る。
+ * 前の版で「残したまま閉じる」を選んだ分や、閉じたあとに支出を直して残りができた分も、アプリを開いたときに戻す。
+ */
+export function closedReleases(reserves: readonly Reserve[], moves: readonly ReserveMove[], today: string, makeBase: () => Base): ReserveMove[] {
+  const balances = reserveBalances(moves);
+  const out: ReserveMove[] = [];
+  for (const r of reserves) {
+    if (r.deletedAt !== null || !r.closedAt) continue;
+    const left = balances.get(r.id) ?? 0;
+    if (left > 0) out.push(newMove(makeBase(), r.id, "release", left, today));
+  }
+  return out;
+}
+
 /** 支出（txId）→ 取り置きから払った額（論理削除済みは除く） */
 export function spendByTx(moves: readonly ReserveMove[]): Map<Id, number> {
   const map = new Map<Id, number>();
