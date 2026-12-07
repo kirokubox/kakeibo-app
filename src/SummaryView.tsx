@@ -323,21 +323,40 @@ export function SummaryView({ tabBar, today, weekStart, settings, version, focus
     else onEdit(tx);
   };
 
+  // v3.6.0：押した先の3つの画面（分類・タグ・お金の種類）は同じ並び。合計と回数 → 前の期間との差 → 全期間 → 推移（棒）→ 中の内訳 → 明細
+  const previousLabel = period.kind === "week" ? "前の週" : period.kind === "month" ? (paydayBoundary ? "前の区切り" : "前月") : period.kind === "year" ? "前年" : "前の期間";
+  const previousRange = range.start && range.end
+    ? previousComparisonRange(period, today, weekStart, paydayBoundary)?.range ?? summaryRange(shiftSummaryPeriod(period, -1, paydayBoundary), weekStart, paydayBoundary)
+    : null;
+  const ALL_TIME = { start: "", end: "9999-12-31" };
+  const detailLines = (total: number, previous: { total: number; count: number } | null, history: { total: number; dates: readonly string[] }) => {
+    const dates = [...history.dates].sort();
+    return (
+      <>
+        {previous && previous.count > 0 && <>
+          <p className="field-hint">{previousLabel}との差 {formatYen(categoryDifference(total, previous.total))}</p>
+          {comparisonNote && <p className="muted small comparison-range">{comparisonNote}</p>}
+        </>}
+        {dates.length > 0 && (
+          <p className="field-hint">全期間 {formatYen(history.total)}（{formatShortDate(dates[0], today)}〜{formatShortDate(dates[dates.length - 1], today)}）</p>
+        )}
+      </>
+    );
+  };
+
   // ---- お金の種類・タグの画面（v3.0.0：お金の種類を押すと、その中のタグの割合。タグを押すと、そのタグの直近12か月） ----
   if (selectedTag && data && txs && categories) {
     const label = focusLabel(selectedTag, tagDefs);
     const detail = focusDetail(txs, categories, selectedTag, range, fixed, tagDefs);
     const inner = settings.recordingFields?.tags !== false && selectedTag.kind === "money" && selectedTag.key !== "deduction" ? tagSpendBreakdown(txs, range, fixed, tagDefs, selectedTag.key) : null;
     const innerRows = inner ? inner.rows.filter((r) => r.amount > 0) : [];
-    const tagTrend = selectedTag.kind === "tag" ? trendRanges.map((span) => focusDetail(txs, categories, selectedTag, span, fixed, tagDefs).total) : null;
-    const tagHistory = selectedTag.kind === "tag"
-      ? focusDetail(txs, categories, selectedTag, { start: "", end: "9999-12-31" }, fixed, tagDefs) : null;
-    const previous = selectedTag.kind === "tag" && range.start && range.end
-      ? focusDetail(txs, categories, selectedTag, previousComparisonRange(period, today, weekStart, paydayBoundary)?.range
-        ?? summaryRange(shiftSummaryPeriod(period, -1), weekStart), fixed, tagDefs) : null;
-    const dates = tagHistory?.transactions.map((tx) => tx.date).sort() ?? [];
+    const tagTrend = trendRanges.map((span) => focusDetail(txs, categories, selectedTag, span, fixed, tagDefs).total);
+    const tagHistory = focusDetail(txs, categories, selectedTag, ALL_TIME, fixed, tagDefs);
+    const previous = previousRange ? focusDetail(txs, categories, selectedTag, previousRange, fixed, tagDefs) : null;
     const tagId = selectedTag.kind === "tag" ? selectedTag.id : undefined;
-    const trendColor = tagId === undefined || tagId === null ? NO_TAG_COLOR : tagColor(tagDefs.find((d) => d.id === tagId) ?? { colorIndex: 0 });
+    const trendColor = selectedTag.kind === "money" ? KIND_COLORS[selectedTag.key]
+      : tagId === undefined || tagId === null ? NO_TAG_COLOR : tagColor(tagDefs.find((d) => d.id === tagId) ?? { colorIndex: 0 });
+    const trendKey = selectedTag.kind === "money" ? selectedTag.key : String(tagId);
     return (
       <>
         {header}
@@ -353,11 +372,17 @@ export function SummaryView({ tabBar, today, weekStart, settings, version, focus
               <p className="band-value expense">{formatYen(detail.total)}</p>
             </div>
           </section>
-          {tagHistory && dates.length > 0 && (
-            <p className="field-hint">全期間 {formatYen(tagHistory.total)}（{formatShortDate(dates[0], today)}〜{formatShortDate(dates[dates.length - 1], today)}）</p>
-          )}
-          {previous && previous.count > 0 && (
-            <p className="field-hint">前の期間との差 {formatYen(categoryDifference(detail.total, previous.total))}</p>
+          {detailLines(detail.total, previous, { total: tagHistory.total, dates: tagHistory.transactions.map((tx) => tx.date) })}
+          {trendLabels.length > 0 && (
+            <section className="card summary-section" aria-label={`${trendUnit}ごとの推移`}>
+              <h2>{trendUnit}ごとの推移</h2>
+              <SelectableChart key={`${chartKey}:${trendKey}`} labels={trendDetails}
+                rows={(i) => [{ key: "v", label, value: tagTrend[i] }]}>
+                {(selection) => <BarChart labels={trendLabels}
+                  series={[{ key: "v", label, color: trendColor, values: tagTrend }]}
+                  ariaLabel={`${label}の${trendUnit}ごとの推移`} {...selection} />}
+              </SelectableChart>
+            </section>
           )}
           {inner && (
             <section className="card summary-section" aria-label={`${label}のタグ`}>
@@ -394,17 +419,6 @@ export function SummaryView({ tabBar, today, weekStart, settings, version, focus
               </ul>
             )}
           </section>
-          {tagTrend && trendLabels.length > 0 && (
-            <section className="card summary-section" aria-label={`${trendUnit}ごとの推移`}>
-              <h2>{trendUnit}ごとの推移</h2>
-              <SelectableChart key={`${chartKey}:${tagId}`} labels={trendDetails}
-                rows={(i) => [{ key: "v", label, value: tagTrend[i] }]}>
-                {(selection) => <BarChart labels={trendLabels}
-                  series={[{ key: "v", label, color: trendColor, values: tagTrend }]}
-                  ariaLabel={`${label}の${trendUnit}ごとの推移`} {...selection} />}
-              </SelectableChart>
-            </section>
-          )}
           <h2 className="list-group-title">明細（金額の大きい順）</h2>
           {detail.transactions.length > 0 ? (
             <section className="card list-card tag-detail-list">
@@ -441,24 +455,36 @@ export function SummaryView({ tabBar, today, weekStart, settings, version, focus
     const kids = rowsInfo?.children ? childPalette(rowsInfo.children) : [];
     const amounts = items.map((tx) => kind === "expense" ? countedExpense(tx) : countedIncome(tx, applied)).filter((amount) => amount > 0);
     const stats = perEntryStats(amounts);
+    const amountOf = (tx: Transaction) => kind === "expense" ? countedExpense(tx) : countedIncome(tx, applied);
+    const previousItems = previousRange ? categoryTransactions(txs, categories, step.id, kind, previousRange).filter((tx) => amountOf(tx) > 0) : null;
+    const historyItems = categoryTransactions(txs, categories, step.id, kind, ALL_TIME).filter((tx) => amountOf(tx) > 0);
     return (
       <>
         {header}
         <main ref={mainRef} className="content entries-content summary-content">
           {periodControls}
-          <section className="card band single" aria-label="この分類の合計">
+          <section className="card band" aria-label="この分類の合計">
             <div>
-              <p className="band-label">{kind === "expense" ? "支出" : "収入"}（{step.name}）</p>
+              <p className="band-label">回数</p>
+              <p className="band-value">{amounts.length}回</p>
+            </div>
+            <div>
+              <p className="band-label">合計</p>
               <p className={`band-value ${kind === "expense" ? "expense" : "income"}`}>{formatYen(sum)}</p>
             </div>
           </section>
-          {comparisons && categoryAmount(comparisons.previous.rows, step.id) !== 0 && (
-            <section className="card summary-section" aria-label="分類の前の期間との比較">
-              <h2>前の期間との比較</h2>
-              <p>{period.kind === "month" && paydayBoundary ? "前の区切り" : period.kind === "month" ? "前月" : "前年"}との差：{formatYen(categoryDifference(sum, categoryAmount(comparisons.previous.rows, step.id)))}</p>
-              {comparisonNote && <p className="muted small comparison-range">{comparisonNote}</p>}
-            </section>
-          )}
+          {detailLines(sum,
+            previousItems ? { total: previousItems.reduce((s, tx) => s + amountOf(tx), 0), count: previousItems.length } : null,
+            { total: historyItems.reduce((s, tx) => s + amountOf(tx), 0), dates: historyItems.map((tx) => tx.date) })}
+          {trendLabels.length > 0 && <section className="card summary-section" aria-label={`${trendUnit}ごとの推移`}>
+            <h2>{trendUnit}ごとの推移</h2>
+            <SelectableChart key={`${chartKey}:${step.id}`} labels={trendDetails}
+              rows={(i) => [{ key: "v", label: step.name, value: trend[i] }]}>
+              {(selection) => <BarChart labels={trendLabels}
+                series={[{ key: "v", label: step.name, color: kind === "expense" ? EXPENSE : INCOME, values: trend }]}
+                ariaLabel={`${step.name}の${trendUnit}ごとの推移`} {...selection} />}
+            </SelectableChart>
+          </section>}
           {kids.length > 0 && (
             <section className="card summary-section" aria-label="小分類">
               <h2>小分類</h2>
@@ -475,24 +501,12 @@ export function SummaryView({ tabBar, today, weekStart, settings, version, focus
               <CategoryList targets={kind === "expense" ? targets : undefined} rows={kids} onPick={(r) => r.id && setPath((p) => [...p, { id: r.id, name: r.name }])} />
             </section>
           )}
-          <section className="card summary-section" aria-label="回数と1回あたり">
-            <h2>回数と1回あたり</h2>
+          {stats && <section className="card summary-section" aria-label="1回あたり">
+            <h2>1回あたり</h2>
             <dl className="rows">
-              <div className="row"><dt>回数</dt><dd>{amounts.length}回</dd></div>
-              {stats && <>
-                <div className="row"><dt>1回あたりの平均</dt><dd>{formatYen(stats.average)}</dd></div>
-                <div className="row"><dt>中央値</dt><dd>{formatYen(stats.median)}</dd></div>
-              </>}
+              <div className="row"><dt>平均</dt><dd>{formatYen(stats.average)}</dd></div>
+              <div className="row"><dt>中央値</dt><dd>{formatYen(stats.median)}</dd></div>
             </dl>
-          </section>
-          {trendLabels.length > 0 && <section className="card summary-section" aria-label={`${trendUnit}ごとの推移`}>
-            <h2>{trendUnit}ごとの推移</h2>
-            <SelectableChart key={`${chartKey}:${step.id}`} labels={trendDetails}
-              rows={(i) => [{ key: "v", label: step.name, value: trend[i] }]}>
-              {(selection) => <LineChart labels={trendLabels}
-                series={[{ key: "v", label: step.name, color: kind === "expense" ? EXPENSE : INCOME, values: trend }]}
-                ariaLabel={`${step.name}の${trendUnit}ごとの推移`} {...selection} />}
-            </SelectableChart>
           </section>}
           <h2 className="list-group-title">この期間の明細（{items.length}件）</h2>
           {groups.map((g) => (
