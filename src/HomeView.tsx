@@ -1,3 +1,5 @@
+import { useContext } from "react";
+import { TagDefsContext } from "./tagStore";
 import { useMemo, useState } from "react";
 import { InfoNote } from "./InfoNote";
 import type { ReactNode } from "react";
@@ -25,7 +27,7 @@ import { exportBackup, newBase, saveRecord, saveStores } from "./storage";
 import { SearchView } from "./SearchView";
 import { estimatedTransactions } from "./recurrence";
 import { outstandingGroups, outstandingSummary, returnEntryPrefill } from "./reimburseLogic";
-import { isReviewDue } from "./subscriptionLogic";
+import { cancellationChecks, isReviewDue, subscriptionMatcher } from "./subscriptionLogic";
 import { prepareCardDebitOn } from "./transferLogic";
 import { useToast } from "./Toast";
 import { TxRow } from "./TxRow";
@@ -77,6 +79,7 @@ export function HomeView({ tabBar, today, version, settings, onOpenSettings, onO
   /** 資産を足す（使える額の内訳の「資産と明細を入れると」から） */
   const [addingAccount, setAddingAccount] = useState(false);
   const [toast, showToast] = useToast();
+  const tagDefs = useContext(TagDefsContext);
   const { bundle, error } = useBudgetBundle(version, { settings, today });
 
   const summary = useMemo(() => (bundle ? summarizeHome(bundle, bundle.budgetSnapshots, settings, today) : null), [bundle, settings, today]);
@@ -154,7 +157,10 @@ export function HomeView({ tabBar, today, version, settings, onOpenSettings, onO
     const backup = backupNotice(settings, summary.hasTransactions, today);
     if (backup) notices.push({ key: "backup", text: backup, action: { label: "保存", run: () => void saveBackupNow() } });
     if (estimated.length > 0) notices.push({ key: "estimated", text: `見込みのままの明細 ${estimated.length}件`, action: { label: "編集", run: () => onEdit(estimated[0]) } });
-    if (bundle && isReviewDue(bundle.subscriptionReviews, bundle.transactions, today)) {
+    if (bundle && cancellationChecks(bundle.subscriptionReviews).some(({ item }) => !item.cancellation?.confirmedAt)) {
+      notices.push({ key: "subscription-cancellation", text: "解約を確かめる", action: { label: "確かめる", run: onGoSummary } });
+    }
+    if (bundle && isReviewDue(bundle.subscriptionReviews, bundle.transactions, today, subscriptionMatcher(settings.subscriptionTarget, bundle.categories, tagDefs))) {
       notices.push({ key: "subscription", text: "サブスクを見直す時期です", action: { label: "見直す", run: onGoSummary } });
     }
     for (const d of dueNotices) {

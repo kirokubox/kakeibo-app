@@ -229,7 +229,10 @@ export interface CardStatement extends Base {
 
 /** サブスクの見直しの記録（reviewedAt の日に、内容ごとに「続ける／やめる」を選んだ） */
 export type SubscriptionDecision = "keep" | "cancel";
+export type SubscriptionTarget = { kind: "categories"; ids: Id[] } | { kind: "tag"; id: Id };
+
 export interface SubscriptionReviewItem {
+  cancellation?: { nextDate: string; confirmedAt?: string; checkedAt?: string };
   content: string;
   decision: SubscriptionDecision;
   /** 見直したときの直近の金額 */
@@ -287,6 +290,8 @@ export interface Settings {
   simpleMode?: boolean;
   /** 集計で隠す項目。無い場合は表示モードごとの既定を使う */
   hiddenSummarySections?: string[];
+  summaryTagSplit?: boolean;
+  subscriptionTarget?: SubscriptionTarget;
   /** 集計項目の表示順。古い設定には無い */
   summarySectionOrder?: string[];
 }
@@ -311,6 +316,7 @@ export interface DataStoreRecords {
 
 /** 自分で作るタグ（v3.0.0）。初めから「満足」「見直し」が入っている（固定のid。名前を変える・消すのも自由） */
 export interface TagDef extends Base {
+  hidden?: boolean;
   name: string;
   /** 並び（小さい順） */
   order: number;

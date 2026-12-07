@@ -7,7 +7,7 @@ import { TagNameSheet } from "./TagNameSheet";
 import { useToast } from "./Toast";
 import type { TagDef, Transaction } from "./types";
 
-type Action = "rename" | "up" | "down" | "delete";
+type Action = "rename" | "up" | "down" | "hide" | "delete";
 
 /**
  * 設定の「タグ」（v3.0.0）：自分で作るタグの一覧。名前を変える・並べ替える・消す・追加する。
@@ -30,7 +30,16 @@ export function TagListView({ onBack }: { onBack: () => void }) {
     void reload().catch(() => setTags([]));
   }, []);
 
-  const list = useMemo(() => (tags ? activeTags(tags) : []), [tags]);
+  const active = useMemo(() => activeTags(tags ?? []), [tags]);
+  const list = active.filter((t) => !t.hidden);
+  const hidden = active.filter((t) => t.hidden);
+  const [showHidden, setShowHidden] = useState(false);
+
+  const setHidden = async (tag: TagDef, hide: boolean) => {
+    await saveRecord("tags", { ...tag, hidden: hide, updatedAt: newBase().updatedAt });
+    close();
+    await reload();
+  };
   const close = () => {
     setSheet(null);
     setPicked(null);
@@ -43,13 +52,14 @@ export function TagListView({ onBack }: { onBack: () => void }) {
     const next = [...list];
     [next[i], next[j]] = [next[j], next[i]];
     const now = newBase().updatedAt;
-    await saveRecords("tags", next.map((x, k) => ({ ...x, order: k, updatedAt: now })));
+    await saveRecords("tags", next.map((x, k) => ({ ...x, order: list[k].order, updatedAt: now })));
     await reload();
   };
 
   const onAction = async (a: Action) => {
     if (!picked) return;
     if (a === "rename") return setSheet("rename");
+    if (a === "hide") return setHidden(picked, true);
     if (a === "delete") return setSheet("delete");
     close();
     await move(picked, a);
@@ -88,6 +98,7 @@ export function TagListView({ onBack }: { onBack: () => void }) {
     { value: "rename", label: "名前を変える" },
     ...(index > 0 ? [{ value: "up" as const, label: "上へ" }] : []),
     ...(index >= 0 && index < list.length - 1 ? [{ value: "down" as const, label: "下へ" }] : []),
+    { value: "hide", label: "非表示" },
     { value: "delete", label: "消す" },
   ];
 
@@ -133,6 +144,16 @@ export function TagListView({ onBack }: { onBack: () => void }) {
         <button type="button" className="link-row" onClick={() => setSheet("add")}>
           <span>＋ タグを追加</span>
         </button>
+        {hidden.length > 0 && <section className="card list-card">
+          <button type="button" className="setting-row" aria-expanded={showHidden} onClick={() => setShowHidden(!showHidden)}>非表示のタグ {hidden.length}件</button>
+          {showHidden && <ul className="list">{hidden.map((tag) => (
+            <li key={tag.id}>
+              <button type="button" className="list-row" onClick={() => void setHidden(tag, false)}>
+                <span className="list-name">{tag.name}</span><span>戻す</span>
+              </button>
+            </li>
+          ))}</ul>}
+        </section>}
       </main>
       {/* ChoiceSheet は選んだあとに onClose も呼ぶので、メニューを閉じるだけにする（名前を変える・消すのシートを消さない） */}
       {sheet === "menu" && picked && <ChoiceSheet title={picked.name} options={options} value={null} onSelect={(v) => void onAction(v)} onClose={() => setSheet((s) => (s === "menu" ? null : s))} />}

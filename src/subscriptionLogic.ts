@@ -3,10 +3,11 @@
 import { daysBetween } from "./budgetLogic.js";
 import { addDays, toDateKey } from "./dateUtils.js";
 import { nextOccurrence } from "./recurrence.js";
-import { addMonths } from "./periodLogic.js";
+import { addMonths, monthRange } from "./periodLogic.js";
 import { seedCategoryId } from "./seedCategories.js";
 import { normalizeText } from "./searchLogic.js";
-import type { Base, Id, Recurring, SubscriptionDecision, SubscriptionReview, Transaction } from "./types.js";
+import { txTagIds } from "./tagLogic.js";
+import type { Base, Category, Id, Recurring, SubscriptionDecision, SubscriptionReview, SubscriptionReviewItem, SubscriptionTarget, TagDef, Transaction } from "./types.js";
 
 /** 初期分類「サブスク＞サブスク」のID（一般向けの初期分類）。本人が名前を変えても同じIDで判定する */
 export const SUBSCRIPTION_CATEGORY_ID = seedCategoryId("expense", "サブスク", "サブスク");
@@ -45,8 +46,37 @@ export interface SubscriptionSummary {
   categoryId?: Id;
 }
 
-function isSubscriptionTx(t: Transaction): boolean {
-  return t.deletedAt === null && t.type === "expense" && t.categoryId !== undefined && SUBSCRIPTION_CATEGORY_IDS.includes(t.categoryId);
+export const DEFAULT_SUBSCRIPTION_TARGET: SubscriptionTarget = { kind: "categories", ids: [...SUBSCRIPTION_CATEGORY_IDS] };
+
+type SubscriptionExpense = Pick<Transaction, "type" | "categoryId" | "tag" | "tagIds">;
+
+export function subscriptionMatcher(target: SubscriptionTarget = DEFAULT_SUBSCRIPTION_TARGET, categories: readonly Category[] = [], tags: readonly TagDef[] = []) {
+  if (target.kind === "tag" && tags.some((tag) => tag.id === target.id && tag.deletedAt === null)) {
+    return (expense: SubscriptionExpense) => expense.type === "expense" && txTagIds(expense).includes(target.id);
+  }
+  const ids = new Set(target.kind === "categories" ? target.ids : SUBSCRIPTION_CATEGORY_IDS);
+  for (const category of categories) {
+    if (category.deletedAt === null && category.parentId && ids.has(category.parentId)) ids.add(category.id);
+  }
+  return (expense: SubscriptionExpense) => expense.type === "expense" && expense.categoryId !== undefined && ids.has(expense.categoryId);
+}
+
+const defaultMatch = subscriptionMatcher();
+
+export function nextSubscriptionPayment(lastDate: string, today: string, nextDate?: string): string {
+  if (nextDate) return nextDate;
+  const base = lastDate || today;
+  const month = addMonths(base.slice(0, 7), 1);
+  const next = month + base.slice(7);
+  return next > monthRange(month).end ? monthRange(month).end : next;
+}
+
+export function cancellationChecks(reviews: readonly SubscriptionReview[]) {
+  const latest = new Map<string, { review: SubscriptionReview; item: SubscriptionReviewItem }>();
+  for (const review of reviews.filter((r) => r.deletedAt === null).sort((a, b) => a.reviewedAt.localeCompare(b.reviewedAt) || a.createdAt.localeCompare(b.createdAt))) {
+    for (const item of review.items) latest.set(subscriptionKey(item.content), { review, item });
+  }
+  return [...latest.values()].filter(({ item }) => item.decision === "cancel" && item.cancellation);
 }
 
 function byDateAsc(a: Transaction, b: Transaction): number {
@@ -62,19 +92,15 @@ function isMonthly(dates: readonly string[]): boolean {
   return true;
 }
 
-function isSubscriptionRecurring(r: Recurring): boolean {
-  return r.deletedAt === null && r.template.type === "expense" && r.template.categoryId !== undefined && SUBSCRIPTION_CATEGORY_IDS.includes(r.template.categoryId);
-}
-
 /**
  * サブスクの分類の明細をまとめる。最後に払った日が新しい順。
  * v1.4.0：繰り返しから作った明細（`recurringId`）は内容の文字ではなく繰り返しの単位でまとめる。
  * サブスクの分類の繰り返しで、まだ明細が無いもの（これから払う）も入れる（recurrings と today を渡したとき）。
  */
-export function summarizeSubscriptions(txs: readonly Transaction[], recurrings: readonly Recurring[] = [], today?: string): SubscriptionSummary[] {
+export function summarizeSubscriptions(txs: readonly Transaction[], recurrings: readonly Recurring[] = [], today?: string, match = defaultMatch): SubscriptionSummary[] {
   const groups = new Map<string, Transaction[]>();
   for (const t of txs) {
-    if (!isSubscriptionTx(t)) continue;
+    if (t.deletedAt !== null || !match(t)) continue;
     const groupId = t.recurringId ? `rec:${t.recurringId}` : `content:${subscriptionKey(t.content)}`;
     const list = groups.get(groupId);
     if (list) list.push(t);
@@ -107,7 +133,7 @@ export function summarizeSubscriptions(txs: readonly Transaction[], recurrings: 
   }
   if (today) {
     for (const r of recurrings) {
-      if (!isSubscriptionRecurring(r) || groups.has(`rec:${r.id}`)) continue;
+      if ((r.deletedAt !== null || !match(r.template)) || groups.has(`rec:${r.id}`)) continue;
       const next = nextOccurrence(r, today);
       if (!next) continue;
       out.push({
@@ -151,7 +177,7 @@ export function latestDecisions(reviews: readonly SubscriptionReview[]): Map<str
 export function recordDecision(
   reviews: readonly SubscriptionReview[],
   today: string,
-  item: { content: string; decision: SubscriptionDecision; amount: number },
+  item: SubscriptionReviewItem,
   makeBase: () => Base,
 ): SubscriptionReview {
   const key = subscriptionKey(item.content);
@@ -190,8 +216,8 @@ export function usageStartDate(txs: readonly Transaction[]): string | null {
  * ホームのお知らせを出すか：最後の見直しから90日。初回は使い始めて90日後。
  * 見直す対象（サブスクの明細）がなければ出さない。
  */
-export function isReviewDue(reviews: readonly SubscriptionReview[], txs: readonly Transaction[], today: string): boolean {
-  if (!txs.some(isSubscriptionTx)) return false;
+export function isReviewDue(reviews: readonly SubscriptionReview[], txs: readonly Transaction[], today: string, match = defaultMatch): boolean {
+  if (!txs.some((t) => t.deletedAt === null && match(t))) return false;
   const base = lastReviewDate(reviews) ?? usageStartDate(txs);
   if (base === null) return false;
   return daysBetween(base, today) >= REVIEW_INTERVAL_DAYS;
@@ -206,10 +232,10 @@ export interface ContinuedCancel {
 }
 
 /** 「やめる」にしたのに、その日より後も支払いが出ている内容（解約忘れに気づくため） */
-export function continuedAfterCancel(reviews: readonly SubscriptionReview[], txs: readonly Transaction[]): ContinuedCancel[] {
+export function continuedAfterCancel(reviews: readonly SubscriptionReview[], txs: readonly Transaction[], match = defaultMatch): ContinuedCancel[] {
   const decisions = latestDecisions(reviews);
   const out: ContinuedCancel[] = [];
-  for (const s of summarizeSubscriptions(txs)) {
+  for (const s of summarizeSubscriptions(txs.filter((t) => !t.recurringId && t.source !== "recurring"), [], undefined, match)) {
     const d = decisions.get(s.key);
     if (d && d.decision === "cancel" && s.lastDate !== "" && s.lastDate > d.reviewedAt) out.push({ key: s.key, content: s.content, decidedAt: d.reviewedAt, lastDate: s.lastDate });
   }

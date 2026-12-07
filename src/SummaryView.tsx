@@ -51,7 +51,7 @@ import {
 } from "./summaryLogic";
 import type { CategoryBreakdown, CategoryRow, MoneyKind, SpendFocus, SummaryPeriod, SummaryPeriodKind, TagSpendBreakdown, TagSpendRow } from "./summaryLogic";
 import { TagDefsContext } from "./tagStore";
-import { NO_TAG_COLOR, tagColor } from "./tagLogic";
+import { activeTags, NO_TAG_COLOR, tagColor } from "./tagLogic";
 import { useToast } from "./Toast";
 import { TxRow } from "./TxRow";
 import type { CategoryKind, Id, Settings, Transaction, WeekStart } from "./types";
@@ -70,14 +70,13 @@ interface Props {
   /** 開いたときに寄せる節（ホームのお知らせ「サブスクを見直す」から。表示する項目でオフでも、そのときは出す） */
   focus?: "subscription" | null;
   onEdit: (tx: Transaction) => void;
+  onRecordSubscriptionExpense: (content: string, amount: number) => void;
   onChanged: () => void;
   onSettingsChange: (settings: Settings) => Promise<void>;
 }
 
 const KIND_LABELS: Record<SummaryPeriodKind, string> = { week: "週", month: "月", year: "年", custom: "任意" };
 const KIND_COLORS: Record<MoneyKind, string> = { variable: "#e0a070", fixed: "#9aa5ab", deduction: "#7d6b91" };
-/** 集計の下の段に初めに出すタグの数（残りは「すべて ›」） */
-const TAG_ROWS_SHOWN = 5;
 function tagRowColor(r: Pick<TagSpendRow, "colorIndex">): string {
   return r.colorIndex === null ? NO_TAG_COLOR : tagColor({ colorIndex: r.colorIndex });
 }
@@ -99,13 +98,12 @@ interface DrillStep {
 }
 
 /** 集計タブ：開閉なしで縦に並べる（キロクカレンダーと同じ考え方） */
-export function SummaryView({ tabBar, today, weekStart, settings, version, focus = null, onOpenSettings, onOpenSettingsTo, onEdit, onChanged, onSettingsChange }: Props) {
+export function SummaryView({ tabBar, today, weekStart, settings, version, focus = null, onOpenSettings, onOpenSettingsTo, onEdit, onRecordSubscriptionExpense, onChanged, onSettingsChange }: Props) {
   const { data, error } = useAllData(version);
   const [period, setPeriod] = useState<SummaryPeriod>(() => periodAround("month", today, undefined, weekStart));
   const [kind, setKind] = useState<CategoryKind>("expense");
   const [path, setPathState] = useState<DrillStep[]>([]);
   const [selectedTag, setSelectedTagState] = useState<SpendFocus | null>(null);
-  const [allTags, setAllTags] = useState(false);
   const tagDefs = useContext(TagDefsContext);
   const [showSections, setShowSections] = useState(false);
   const [sectionOrder, setSectionOrder] = useState(() => summarySectionOrder(settings.summarySectionOrder));
@@ -211,7 +209,7 @@ export function SummaryView({ tabBar, today, weekStart, settings, version, focus
   const visible = (key: string) => isSummarySectionVisible(settings, key);
   const toggleSection = (key: string) => {
     const hidden = hiddenSummarySections(settings);
-    void onSettingsChange({ ...settings, hiddenSummarySections: hidden.includes(key) ? hidden.filter((item) => item !== key) : [...hidden, key] });
+    void onSettingsChange({ ...settings, summaryTagSplit: true, hiddenSummarySections: hidden.includes(key) ? hidden.filter((item) => item !== key) : [...hidden, key] });
   };
   const [openDestinations, setOpenDestinations] = useState<string[]>([]);
   const destinationId = (key: string, categoryId?: string) => `${key}:${categoryId ?? ""}`;
@@ -311,6 +309,12 @@ export function SummaryView({ tabBar, today, weekStart, settings, version, focus
     const inner = selectedTag.kind === "money" && selectedTag.key !== "deduction" ? tagSpendBreakdown(txs, range, fixed, tagDefs, selectedTag.key) : null;
     const innerRows = inner ? inner.rows.filter((r) => r.amount > 0) : [];
     const tagTrend = selectedTag.kind === "tag" ? trendRanges.map((span) => focusDetail(txs, categories, selectedTag, span, fixed, tagDefs).total) : null;
+    const tagHistory = selectedTag.kind === "tag"
+      ? focusDetail(txs, categories, selectedTag, { start: "", end: "9999-12-31" }, fixed, tagDefs) : null;
+    const previous = selectedTag.kind === "tag" && range.start && range.end
+      ? focusDetail(txs, categories, selectedTag, previousComparisonRange(period, today, weekStart)?.range
+        ?? summaryRange(shiftSummaryPeriod(period, -1), weekStart), fixed, tagDefs) : null;
+    const dates = tagHistory?.transactions.map((tx) => tx.date).sort() ?? [];
     const tagId = selectedTag.kind === "tag" ? selectedTag.id : undefined;
     const trendColor = tagId === undefined || tagId === null ? NO_TAG_COLOR : tagColor(tagDefs.find((d) => d.id === tagId) ?? { colorIndex: 0 });
     return (
@@ -328,6 +332,12 @@ export function SummaryView({ tabBar, today, weekStart, settings, version, focus
               <p className="band-value expense">{formatYen(detail.total)}</p>
             </div>
           </section>
+          {tagHistory && dates.length > 0 && (
+            <p className="field-hint">全期間 {formatYen(tagHistory.total)}（{formatShortDate(dates[0], today)}〜{formatShortDate(dates[dates.length - 1], today)}）</p>
+          )}
+          {previous && previous.count > 0 && (
+            <p className="field-hint">前の期間との差 {formatYen(categoryDifference(detail.total, previous.total))}</p>
+          )}
           {inner && (
             <section className="card summary-section" aria-label={`${label}のタグ`}>
               <h2>タグ</h2>
@@ -594,30 +604,17 @@ export function SummaryView({ tabBar, today, weekStart, settings, version, focus
           </section>
         )}
 
-        {visible("tag") && kinds && tagSpend && (() => {
-          // v3.0.0：2段。上「お金の種類」（支出の合計＝100%）、下「タグ」（控除を除いた支出に対する割合。金額の大きい5つ＋すべて）
-          const withAmount = tagSpend.rows.filter((r) => r.amount > 0);
-          const shownTags = allTags ? tagSpend.rows : withAmount.slice(0, TAG_ROWS_SHOWN);
-          const canExpand = allTags || tagSpend.rows.length > shownTags.length;
-          const series = MONEY_KIND_KEYS.map((k) => ({ key: k, label: MONEY_KIND_LABELS[k], color: KIND_COLORS[k], values: kindPeriods.map((rows) => rows.find((r) => r.key === k)!.amount) }));
+        {visible("moneyType") && kinds && (() => {
+          const series = MONEY_KIND_KEYS.map((key) => ({ key, label: MONEY_KIND_LABELS[key], color: KIND_COLORS[key],
+            values: kindPeriods.map((rows) => rows.find((row) => row.key === key)!.amount) }));
           return (
-          <section className="card summary-section" aria-label="お金の種類とタグ" style={{ order: sectionOrder.indexOf("tag") + 1 }}>
-            <h2>お金の種類とタグ</h2>
-            <h3>お金の種類</h3>
+          <section className="card summary-section" aria-label="お金の種類" style={{ order: sectionOrder.indexOf("moneyType") + 1 }}>
+            <h2>お金の種類</h2>
             <ul className="tag-bars">
               {kinds.rows.map((r) => (
                 <SpendBar key={r.key} label={MONEY_KIND_LABELS[r.key]} color={KIND_COLORS[r.key]} amount={r.amount} ratio={r.ratio} onClick={() => setSelectedTag({ kind: "money", key: r.key })} />
               ))}
             </ul>
-            <div className="section-head-row tag-head">
-              <h3>タグ</h3>
-              {canExpand && (
-                <button type="button" className="link-btn target-more" aria-expanded={allTags} onClick={() => setAllTags((v) => !v)}>
-                  {allTags ? "たたむ" : "すべて ›"}
-                </button>
-              )}
-            </div>
-            <TagBars breakdown={tagSpend} rows={shownTags} onPick={(id) => setSelectedTag({ kind: "tag", id })} />
             <h3>{trendUnit}ごとの推移（お金の種類）</h3>
             <SelectableChart key={chartKey} labels={trendLabels}
               rows={(i) => series.map((item) => ({ ...item, value: item.values[i] }))}>
@@ -626,6 +623,21 @@ export function SummaryView({ tabBar, today, weekStart, settings, version, focus
             <Legend items={series} />
           </section>
           );
+        })()}
+
+        {visible("tag") && tagSpend && (() => {
+          const rowsById = new Map(tagSpend.rows.filter((row) => row.amount > 0).map((row) => [row.id, row]));
+          const rows = activeTags(tagDefs).flatMap((tag) => rowsById.get(tag.id) ?? []);
+          const untagged = rowsById.get(null);
+          return <section className="card summary-section" aria-label="タグ" style={{ order: sectionOrder.indexOf("tag") + 1 }}>
+            <h2>タグ</h2>
+            <TagBars breakdown={tagSpend} rows={rows} onPick={(id) => setSelectedTag({ kind: "tag", id })} />
+            {untagged && <ul className="tag-bars untagged-summary">
+              <SpendBar label={untagged.name} color={tagRowColor(untagged)} amount={untagged.amount} ratio={untagged.ratio}
+                onClick={() => setSelectedTag({ kind: "tag", id: null })} />
+            </ul>}
+            {!rows.length && !untagged && <p className="empty-note">この期間の明細はありません</p>}
+          </section>;
         })()}
 
         {visible("budget") && budgetBars.length > 0 && (
@@ -751,11 +763,14 @@ export function SummaryView({ tabBar, today, weekStart, settings, version, focus
               today={today}
               showToast={showToast}
               onChanged={onChanged}
-              onEditCategory={(id) => onOpenSettingsTo({ page: "categories", kind: "expense", leafId: id })}
+              tags={data.tags}
+              target={settings.subscriptionTarget}
+              onTarget={(subscriptionTarget) => onSettingsChange({ ...settings, subscriptionTarget })}
+              onRecordExpense={onRecordSubscriptionExpense}
             />
           </div>
         )}
-        <section className="card summary-section" aria-label="表示する項目" style={{ order: 10 }}>
+        <section className="card summary-section" aria-label="表示する項目" style={{ order: SUMMARY_SECTIONS.length + 1 }}>
           <button type="button" className="setting-row" onClick={() => setShowSections((current) => !current)}><span className="setting-label">表示する項目</span><Icon name="chevron-right" size={18} /></button>
           {showSections && <div className="summary-section-choices">
             {sectionOrder.map((key) => {

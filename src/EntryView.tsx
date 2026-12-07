@@ -351,7 +351,7 @@ export function EntryView({ mode, today, simpleMode = false, showToast, onChange
   const toAccount = accountList.find((a) => a.id === tdraft.toId);
   // タグの行：支出なら分類（固定費も）に関係なく出す（v3.0.0）。タグが1つも無くても「＋ タグを追加」は出す
   const showTags = !isTransfer && canTag(draft.type);
-  const tagList = showTags ? activeTags(tagDefs) : [];
+  const tagList = showTags ? activeTags(tagDefs).filter((tag) => !tag.hidden) : [];
   const dirty = JSON.stringify({ isTransfer, draft, tdraft, reimb, settlesTxId }) !== initialJson || JSON.stringify(repeat) !== initialRepeatJson || actual || reserveId !== initialReserveId;
 
   const curDate = isTransfer ? tdraft.date : draft.date;

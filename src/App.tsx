@@ -303,7 +303,7 @@ export default function App() {
 
     return (
       <div className="app">
-        <SummaryView tabBar={tabBar} today={today} weekStart={settings.weekStart} settings={settings} version={dataVersion} focus={summaryFocus} onOpenSettings={() => openSettings()} onOpenSettingsTo={openSettings} onSettingsChange={updateSettings} onEdit={openEdit} onChanged={bump} />
+        <SummaryView tabBar={tabBar} today={today} weekStart={settings.weekStart} settings={settings} version={dataVersion} focus={summaryFocus} onOpenSettings={() => openSettings()} onOpenSettingsTo={openSettings} onSettingsChange={updateSettings} onEdit={openEdit} onRecordSubscriptionExpense={(content, amount) => openEntry({ kind: "new", date: today, type: "expense", prefill: { content, amount } })} onChanged={bump} />
         {overlays}
       </div>
     );

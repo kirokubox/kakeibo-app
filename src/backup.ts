@@ -369,14 +369,22 @@ const checkReview: Check = (v, at) => {
       const item: unknown = v.items[i];
       const p = `${at}.items[${i}]`;
       if (!isRecord(item)) itemsProblem = `${p} がオブジェクトではありません`;
-      else itemsProblem = first(reqStr(item, "content", p), reqEnum(item, "decision", ["keep", "cancel"], p), reqYen(item, "amount", p));
+      else {
+        const cancellation = item.cancellation;
+        itemsProblem = first(reqStr(item, "content", p), reqEnum(item, "decision", ["keep", "cancel"], p), reqYen(item, "amount", p));
+        if (!itemsProblem && cancellation !== undefined) {
+          itemsProblem = isRecord(cancellation) ? first(reqDate(cancellation, "nextDate", p),
+            cancellation.confirmedAt === undefined ? null : reqDate(cancellation, "confirmedAt", p),
+            cancellation.checkedAt === undefined ? null : reqDate(cancellation, "checkedAt", p)) : `${p}.cancellation が不正です`;
+        }
+      }
     }
   }
   return first(reqDate(v, "reviewedAt", at), itemsProblem);
 };
 
 /** 自分で作るタグ（v3.0.0） */
-const checkTagDef: Check = (v, at) => first(reqStr(v, "name", at), reqInt(v, "order", at), reqInt(v, "colorIndex", at));
+const checkTagDef: Check = (v, at) => first(reqStr(v, "name", at), reqInt(v, "order", at), reqInt(v, "colorIndex", at), opt(v, "hidden", at, isBool, "true/false"));
 
 const STORE_CHECKS: { [K in DataStoreName]: Check } = {
   accounts: checkAccount,
@@ -474,6 +482,13 @@ function checkDayTypeOverrides(v: unknown, at: string): string | null {
   return null;
 }
 
+function checkSubscriptionTarget(value: unknown): string | null {
+  if (value === undefined) return null;
+  if (isRecord(value) && (value.kind === "tag" && typeof value.id === "string"
+    || value.kind === "categories" && Array.isArray(value.ids) && value.ids.every((id: unknown) => typeof id === "string"))) return null;
+  return "settings.subscriptionTarget が不正です";
+}
+
 function checkSettings(s: unknown): string | null {
   if (!isRecord(s)) return "settings がオブジェクトではありません";
   const at = "settings";
@@ -491,6 +506,8 @@ function checkSettings(s: unknown): string | null {
     reqEnum(s, "homeMainFigure", ["remaining", "spent"], at),
     reqEnum(s, "weekStart", ["monday", "sunday"], at),
     s.simpleMode === undefined || typeof s.simpleMode === "boolean" ? null : `${at}.simpleMode が true/false ではありません`,
+    checkSubscriptionTarget(s.subscriptionTarget),
+    opt(s, "summaryTagSplit", at, isBool, "true/false"),
     s.hiddenSummarySections === undefined || (Array.isArray(s.hiddenSummarySections) && s.hiddenSummarySections.every((key: unknown) => typeof key === "string")) ? null : `${at}.hiddenSummarySections が文字列の配列ではありません`,
     s.summarySectionOrder === undefined || (Array.isArray(s.summarySectionOrder) && s.summarySectionOrder.every((key: unknown) => typeof key === "string")) ? null : `${at}.summarySectionOrder が文字列の配列ではありません`,
     Number.isSafeInteger(s.backupReminderDays) && (s.backupReminderDays as number) >= 0 ? null : `${at}.backupReminderDays が 0 以上の整数ではありません`,

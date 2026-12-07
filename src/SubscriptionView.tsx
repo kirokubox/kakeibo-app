@@ -1,7 +1,7 @@
-import { useMemo, useState } from "react";
-import { BottomSheet } from "./BottomSheet";
+import { useEffect, useMemo, useState } from "react";
+import { BottomSheet, ChoiceSheet } from "./BottomSheet";
 import { formatMonthDayWeekday } from "./dateUtils";
-import { ruleLabel } from "./recurrence";
+import { nextOccurrence, ruleLabel } from "./recurrence";
 import { formatYen } from "./money";
 import { getAll, newBase, saveStores } from "./storage";
 import {
@@ -14,24 +14,30 @@ import {
   isReviewDue,
   isStale,
   lastReviewDate,
-  SUBSCRIPTION_CATEGORY_IDS,
+  DEFAULT_SUBSCRIPTION_TARGET,
+  cancellationChecks,
+  nextSubscriptionPayment,
+  subscriptionMatcher,
   latestDecisions,
   monthlyTotal,
   recordDecision,
   summarizeSubscriptions,
 } from "./subscriptionLogic";
+import { activeTags } from "./tagLogic";
+import type { SubscriptionSummary } from "./subscriptionLogic";
 import type { ShowToast } from "./Toast";
-import type { Category, Id, Recurring, SubscriptionDecision, SubscriptionReview, Transaction } from "./types";
+import type { Category, Id, Recurring, SubscriptionDecision, SubscriptionReview, SubscriptionTarget, TagDef, Transaction } from "./types";
 
 interface Props {
   transactions: readonly Transaction[];
   /** 繰り返し（v1.4.0）：繰り返しの単位でまとめ、まだ明細の無いサブスクの繰り返しも出す。「やめる」で終わりにする */
   recurrings: readonly Recurring[];
   reviews: readonly SubscriptionReview[];
-  /** 対象の分類の名前を出し、「分類を編集」へ行くため（v1.9.0） */
-  categories?: readonly Category[];
-  /** その分類の編集を開く（設定の分類へ。戻ると集計へ戻る） */
-  onEditCategory?: (categoryId: Id) => void;
+  categories: readonly Category[];
+  tags: readonly TagDef[];
+  target?: SubscriptionTarget;
+  onTarget: (target: SubscriptionTarget) => Promise<void>;
+  onRecordExpense: (content: string, amount: number) => void;
   today: string;
   showToast: ShowToast;
   /** 記録したあと（ホームのお知らせなどを読み直してもらう） */
@@ -43,78 +49,125 @@ function dateWithYear(d: string): string {
 }
 
 /** サブスク見直し：サブスクの分類の一覧で、3か月に1回「続ける／やめる」を記録する */
-export function SubscriptionView({ transactions, recurrings, reviews, categories = [], onEditCategory, today, showToast, onChanged }: Props) {
+export function SubscriptionView({ transactions, recurrings, reviews, categories, tags, target = DEFAULT_SUBSCRIPTION_TARGET, onTarget, onRecordExpense, today, showToast, onChanged }: Props) {
   const [busy, setBusy] = useState(false);
-  /** 「やめる」を押したとき、同じ内容の繰り返しが見つかった：終わりにするか聞く */
-  const [asking, setAsking] = useState<{ content: string; amount: number; recs: Recurring[]; endThem: boolean } | null>(null);
-  const summaries = useMemo(() => summarizeSubscriptions(transactions, recurrings, today), [transactions, recurrings, today]);
+  const [selection, setSelection] = useState<SubscriptionTarget | null>(null);
+  const [restoredTarget, setRestoredTarget] = useState(false);
+  const [asking, setAsking] = useState<{ summary: SubscriptionSummary; recs: Recurring[]; selected: Id[]; exact: boolean } | null>(null);
+  const activeTagDefs = activeTags(tags);
+  const missingTag = target.kind === "tag" && !activeTagDefs.some((tag) => tag.id === target.id);
+  const effectiveTarget = missingTag ? DEFAULT_SUBSCRIPTION_TARGET : target;
+  const match = useMemo(() => subscriptionMatcher(effectiveTarget, categories, tags), [effectiveTarget, categories, tags]);
+  const summaries = useMemo(() => summarizeSubscriptions(transactions, recurrings, today, match), [transactions, recurrings, today, match]);
   const decisions = useMemo(() => latestDecisions(reviews), [reviews]);
-  const continued = useMemo(() => new Map(continuedAfterCancel(reviews, transactions).map((c) => [c.key, c])), [reviews, transactions]);
-  // 一覧は今払っているものだけ（v1.4.0）。やめたもの・3か月以上払っていないものは出さない（データは消さない）
-  const shown = useMemo(() => activeSubscriptions(summaries, decisions, new Set(continued.keys()), today), [summaries, decisions, continued, today]);
-  const recById = useMemo(() => new Map(recurrings.map((r) => [r.id, r])), [recurrings]);
-  /** 見直しの対象の分類（初期分類のサブスク。本人が名前を変えても同じIDで探す） */
-  const subCategory = categories.find((c) => c.deletedAt === null && SUBSCRIPTION_CATEGORY_IDS.includes(c.id));
+  const continued = useMemo(() => new Map(continuedAfterCancel(reviews, transactions, match).map((c) => [c.key, c])), [reviews, transactions, match]);
+  const shown = activeSubscriptions(summaries, decisions, new Set(continued.keys()), today);
+  const checks = useMemo(() => cancellationChecks(reviews), [reviews]);
   const last = lastReviewDate(reviews);
-  const due = isReviewDue(reviews, transactions, today);
+  const due = isReviewDue(reviews, transactions, today, match);
   const monthly = monthlyTotal(shown, decisions, today);
+  const expenseCategories = categories.filter((c) => c.deletedAt === null && c.kind === "expense");
+  const parents = expenseCategories.filter((c) => c.parentId === null).sort((a, b) => a.order - b.order);
+  const targetLabel = effectiveTarget.kind === "tag" ? activeTagDefs.find((tag) => tag.id === effectiveTarget.id)?.name
+    : effectiveTarget === DEFAULT_SUBSCRIPTION_TARGET ? "サブスク" : expenseCategories.filter((c) => effectiveTarget.ids.includes(c.id)).map((c) => c.name).join("、");
 
-  /** 「やめる」：繰り返しの単位のものは、その繰り返しをそのまま終わりにする（v1.4.0）。
-   *  内容でまとめたものは、同じ内容・同じ分類の終わっていない繰り返しがあれば聞く。なければそのまま記録 */
-  const askCancel = async (content: string, amount: number, categoryId: Id | undefined, recurringId?: Id) => {
-    if (busy) return;
-    const rec = recurringId ? recById.get(recurringId) : undefined;
-    if (rec) {
-      await decide(content, amount, "cancel", [rec]);
-      return;
-    }
-    try {
-      const recs = findMatchingRecurrings(await getAll("recurrings"), content, categoryId, today);
-      if (recs.length > 0) {
-        setAsking({ content, amount, recs, endThem: true });
-        return;
-      }
-    } catch {
-      // 繰り返しを読めなかったときは、記録だけ行う
-    }
-    await decide(content, amount, "cancel");
-  };
+  useEffect(() => {
+    if (!missingTag || restoredTarget) return;
+    setRestoredTarget(true);
+    void onTarget(DEFAULT_SUBSCRIPTION_TARGET).catch((error) => showToast(String(error)));
+  }, [missingTag, restoredTarget, onTarget, showToast]);
 
-  const decide = async (content: string, amount: number, decision: SubscriptionDecision, endRecs: readonly Recurring[] = []) => {
+  const save = async (run: () => Promise<void>) => {
     if (busy) return;
     setBusy(true);
     try {
-      const rec = recordDecision(reviews, today, { content, decision, amount }, () => newBase());
-      const ended = endRecs.map((r) => endRecurringBeforeNext(r, today)).filter((r): r is Recurring => r !== null);
-      await saveStores({ subscriptionReviews: [rec], ...(ended.length > 0 ? { recurrings: ended } : {}) });
-      showToast(
-        decision === "keep" ? `「${content}」は続けると記録しました` : ended.length > 0 ? `「${content}」はやめると記録し、繰り返しも終わりにしました` : `「${content}」はやめると記録しました`,
-      );
+      await run();
       onChanged();
-    } catch (e) {
-      showToast(e instanceof Error ? e.message : "記録できませんでした");
+    } catch (error) {
+      showToast(error instanceof Error ? error.message : "記録できませんでした");
     } finally {
       setBusy(false);
     }
   };
 
+  const decide = async (summary: SubscriptionSummary, decision: SubscriptionDecision, endRecs: readonly Recurring[] = [], candidates = endRecs) => {
+    await save(async () => {
+      const next = candidates.flatMap((rec) => nextOccurrence(rec, today)?.date ?? []).sort()[0] ?? summary.nextDate;
+      const cancellation = decision === "cancel" ? { nextDate: nextSubscriptionPayment(summary.lastDate, today, next) } : undefined;
+      const review = recordDecision(await getAll("subscriptionReviews"), today,
+        { content: summary.content, decision, amount: summary.amount, ...(cancellation ? { cancellation } : {}) }, () => newBase());
+      const ended = endRecs.map((rec) => endRecurringBeforeNext(rec, today)).filter((rec): rec is Recurring => rec !== null);
+      await saveStores({ subscriptionReviews: [review], ...(ended.length ? { recurrings: ended } : {}) });
+      setAsking(null);
+      showToast(decision === "keep" ? "続けると記録しました" : "やめると記録しました");
+    });
+  };
+
+  const askCancel = (summary: SubscriptionSummary) => {
+    const exact = findMatchingRecurrings(recurrings, summary.content, undefined, today).filter((r) => match(r.template));
+    if (summary.recurringId) {
+      const own = recurrings.find((rec) => rec.id === summary.recurringId);
+      if (own && nextOccurrence(own, today)) {
+        void decide(summary, "cancel", [own]);
+        return;
+      }
+    }
+    const candidates = exact.length ? exact : recurrings.filter((rec) => rec.deletedAt === null && match(rec.template) && nextOccurrence(rec, today));
+    if (candidates.length) setAsking({ summary, recs: candidates, selected: exact.map((rec) => rec.id), exact: exact.length > 0 });
+    else void decide(summary, "cancel");
+  };
+
   return (
     <section className="card summary-section" aria-label="サブスク見直し">
       <h2>サブスク見直し</h2>
+      <div className="segmented" role="group" aria-label="見直しの対象">
+        <button type="button" className={`seg${effectiveTarget.kind === "categories" ? " on" : ""}`}
+          aria-pressed={effectiveTarget.kind === "categories"} onClick={() => setSelection(effectiveTarget.kind === "categories" ? effectiveTarget : DEFAULT_SUBSCRIPTION_TARGET)}>分類</button>
+        <button type="button" className={`seg${effectiveTarget.kind === "tag" ? " on" : ""}`}
+          aria-pressed={effectiveTarget.kind === "tag"} onClick={() => setSelection({ kind: "tag", id: effectiveTarget.kind === "tag" ? effectiveTarget.id : "" })}>タグ</button>
+      </div>
+      {targetLabel && <p className="field-hint">{targetLabel}</p>}
+      {restoredTarget && <p className="field-hint">対象のタグが消えたため、初期の分類に戻しました。</p>}
+      {checks.some(({ item }) => !item.cancellation!.confirmedAt || !item.cancellation!.checkedAt) && <ul className="list sub-list">
+        {checks.map(({ review, item }) => {
+          const cancellation = item.cancellation!;
+          const pending = !cancellation.confirmedAt;
+          const askPayment = today > cancellation.nextDate && !cancellation.checkedAt;
+          if (!pending && !askPayment) return null;
+          const live = findMatchingRecurrings(recurrings, item.content, undefined, today).filter((rec) => match(rec.template));
+          const update = (change: Partial<typeof cancellation>, record = false) => save(async () => {
+            const items = review.items.map((old) => old === item ? { ...old, cancellation: { ...cancellation, ...change } } : old);
+            await saveStores({ subscriptionReviews: [{ ...review, items }] });
+            if (record) onRecordExpense(item.content, item.amount);
+          });
+          return <li className="sub-row" key={item.content}>
+            <div className="sub-head"><strong>{item.content}</strong><span className="list-amount">{formatYen(item.amount)}</span></div>
+            {pending && <div className="sub-actions"><span>解約を確かめる</span>
+              <button type="button" className="chip" disabled={busy} onClick={() => void update({ confirmedAt: today })}>解約した</button>
+            </div>}
+            {live.length > 0 && <div className="sub-actions"><span>繰り返しが続いています</span>
+              <button type="button" className="chip" disabled={busy} onClick={() => void save(async () => {
+                const ended = live.map((r) => endRecurringBeforeNext(r, today)).filter((r): r is Recurring => r !== null);
+                await saveStores({ recurrings: ended });
+              })}>終わりにする</button>
+            </div>}
+            {askPayment && <>
+              <p>{item.content}の引き落としは止まっていましたか？</p>
+              <div className="sub-actions">
+                <button type="button" className="chip" disabled={busy} onClick={() => void update({ checkedAt: today, confirmedAt: cancellation.confirmedAt ?? today })}>止まった</button>
+                <button type="button" className="chip" disabled={busy} onClick={() => void update({ checkedAt: today }, true)}>まだ払っていた</button>
+              </div>
+            </>}
+          </li>;
+        })}
+      </ul>}
       <p className="muted small">
-        サブスクの分類の支出を、繰り返しから作ったものは繰り返しごと、それ以外は内容ごとにまとめています。{REVIEW_INTERVAL_DAYS}日（3か月）に1回、続けるかやめるかを記録します。
+        選んだ対象の支出を、繰り返しごと、または内容ごとにまとめています。{REVIEW_INTERVAL_DAYS}日（3か月）に1回、続けるかやめるかを記録します。
         {last ? `最後の見直し：${dateWithYear(last)}。` : "まだ見直していません。"}
       </p>
       {due && <p className="payroll-note review-due">サブスクを見直す時期です</p>}
       {summaries.length === 0 ? (
-        <div className="empty-note">
-          <p>サブスクの分類{subCategory ? `（${subCategory.name}）` : ""}の明細はまだありません。</p>
-          {subCategory && onEditCategory && (
-            <button type="button" className="secondary-btn" onClick={() => onEditCategory(subCategory.id)}>
-              分類を編集
-            </button>
-          )}
-        </div>
+        <p className="empty-note">この対象の明細はまだありません。</p>
       ) : shown.length === 0 ? (
         <p className="empty-note">今払っているサブスクはありません。</p>
       ) : (
@@ -140,10 +193,10 @@ export function SubscriptionView({ transactions, recurrings, reviews, categories
                   </p>
                   {cont && <p className="field-error">やめると決めたのに続いています（決めた日 {dateWithYear(cont.decidedAt)}、最後の支払い {dateWithYear(cont.lastDate)}）。解約できているか確かめてください。</p>}
                   <div className="sub-actions" role="group" aria-label={`${s.content}を続けるか`}>
-                    <button type="button" className={`chip${d?.decision === "keep" ? " on" : ""}`} aria-pressed={d?.decision === "keep"} disabled={busy} onClick={() => void decide(s.content, s.amount, "keep")}>
+                    <button type="button" className={`chip${d?.decision === "keep" ? " on" : ""}`} aria-pressed={d?.decision === "keep"} disabled={busy} onClick={() => void decide(s, "keep")}>
                       続ける
                     </button>
-                    <button type="button" className={`chip${d?.decision === "cancel" ? " on" : ""}`} aria-pressed={d?.decision === "cancel"} disabled={busy} onClick={() => void askCancel(s.content, s.amount, s.categoryId, s.recurringId)}>
+                    <button type="button" className={`chip${d?.decision === "cancel" ? " on" : ""}`} aria-pressed={d?.decision === "cancel"} disabled={busy} onClick={() => askCancel(s)}>
                       やめる
                     </button>
                   </div>
@@ -153,40 +206,44 @@ export function SubscriptionView({ transactions, recurrings, reviews, categories
           </ul>
         </>
       )}
-      {asking && (
-        <BottomSheet title={`「${asking.content}」をやめる`} onClose={() => setAsking(null)}>
-          <p className="sheet-message">同じ内容の繰り返しが見つかりました。</p>
-          <ul className="list">
-            {asking.recs.map((r) => (
-              <li key={r.id} className="list-row static">
-                <span className="list-main">
-                  <span className="list-name">{r.template.content || "（内容なし）"}</span>
-                  <span className="list-sub">{ruleLabel(r.rule)}</span>
-                </span>
-                <span className="list-amount">{formatYen(r.template.amount)}</span>
-              </li>
+      {selection?.kind === "tag" && (
+        activeTagDefs.length ? <ChoiceSheet title="対象のタグ" value={selection.id}
+          options={activeTagDefs.map((tag) => ({ value: tag.id, label: tag.name }))}
+          onSelect={(id) => void onTarget({ kind: "tag", id }).catch((error) => showToast(String(error)))} onClose={() => setSelection(null)} />
+          : <BottomSheet title="対象のタグ" onClose={() => setSelection(null)}><p className="sheet-message">設定からタグを追加できます。</p></BottomSheet>
+      )}
+      {selection?.kind === "categories" && (
+        <BottomSheet title="対象の分類" onClose={() => setSelection(null)}>
+          {parents.map((parent) => <div key={parent.id}>
+            {[parent, ...expenseCategories.filter((c) => c.parentId === parent.id).sort((a, b) => a.order - b.order)].map((category) => (
+              <label key={category.id} className="check-row">
+                <input type="checkbox" checked={selection.ids.includes(category.id)}
+                  onChange={() => setSelection({ kind: "categories", ids: selection.ids.includes(category.id) ? selection.ids.filter((id) => id !== category.id) : [...selection.ids, category.id] })} />
+                <span>{category.parentId ? `　${category.name}` : category.name}</span>
+              </label>
             ))}
-          </ul>
-          <label className="check-row">
-            <input type="checkbox" checked={asking.endThem} onChange={(e) => setAsking({ ...asking, endThem: e.target.checked })} />
-            <span>この繰り返しも終わりにする（終わりの日は次の予定日の前日。作り済みの明細は残します）</span>
-          </label>
-          <div className="sheet-actions">
-            <button type="button" className="secondary-btn" onClick={() => setAsking(null)}>
-              やめる
-            </button>
-            <button
-              type="button"
-              className="primary-btn"
-              disabled={busy}
-              onClick={() => {
-                const a = asking;
-                void decide(a.content, a.amount, "cancel", a.endThem ? a.recs : []).then(() => setAsking(null));
-              }}
-            >
-              記録する
-            </button>
-          </div>
+          </div>)}
+          <div className="sheet-actions"><button type="button" className="primary-btn" disabled={!selection.ids.length} onClick={() => {
+            void onTarget(selection).then(() => setSelection(null)).catch((error) => showToast(String(error)));
+          }}>保存</button></div>
+        </BottomSheet>
+      )}
+      {asking && (
+        <BottomSheet title={`「${asking.summary.content}」をやめる`} onClose={() => setAsking(null)}>
+          <p className="sheet-message">{asking.exact ? "同じ内容の繰り返しが見つかりました。" : "この中にありますか？"}</p>
+          <p className="field-hint">選んだ繰り返しは次の予定日の前日で終わります。</p>
+          {asking.recs.map((r) => (
+            <label key={r.id} className="check-row">
+              <input type="checkbox" checked={asking.selected.includes(r.id)} onChange={() => setAsking({ ...asking,
+                selected: asking.selected.includes(r.id) ? asking.selected.filter((id) => id !== r.id) : [...asking.selected, r.id] })} />
+              <span className="list-main"><span className="list-name">{r.template.content || "（内容なし）"}</span><span className="list-sub">{ruleLabel(r.rule)}</span></span>
+              <span className="list-amount">{formatYen(r.template.amount)}</span>
+            </label>
+          ))}
+          <div className="sheet-actions"><button type="button" className="primary-btn" disabled={busy} onClick={() => {
+            const selected = asking.recs.filter((r) => asking.selected.includes(r.id));
+            void decide(asking.summary, "cancel", selected, asking.exact ? asking.recs : selected);
+          }}>記録する</button></div>
         </BottomSheet>
       )}
     </section>

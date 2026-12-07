@@ -1,7 +1,7 @@
 import type { Settings } from "./types.js";
 
 export const SUMMARY_SECTIONS = [
-  ["category", "支出の内訳"], ["destination", "収入の行き先"], ["tag", "お金の種類とタグ"], ["budget", "予算と実績"],
+  ["category", "支出の内訳"], ["destination", "収入の行き先"], ["moneyType", "お金の種類"], ["tag", "タグ"], ["budget", "予算と実績"],
   ["income", "月ごとの収入と支出"], ["payday", "給料日区切りの使える額"],
   ["asset", "資産の残高の推移"], ["adjust", "残高修正"], ["subscription", "サブスク見直し"],
 ] as const;
@@ -11,6 +11,7 @@ export function summarySectionOrder(saved?: readonly string[]): string[] {
   const defaults = SUMMARY_SECTIONS.map(([key]) => key);
   const known = new Set<string>(defaults);
   const order = [...new Set((saved ?? []).filter((key) => known.has(key)))];
+  if (order.includes("tag") && !order.includes("moneyType")) order.splice(order.indexOf("tag"), 0, "moneyType");
   return [...order, ...defaults.filter((key) => !order.includes(key))];
 }
 
@@ -27,7 +28,8 @@ export function moveSummarySection(order: readonly string[], from: string, to: s
 const SIMPLE_VISIBLE = new Set(["category", "income", "asset"]);
 
 export function hiddenSummarySections(settings: Settings): string[] {
-  if (settings.hiddenSummarySections !== undefined) return settings.hiddenSummarySections;
+  if (settings.hiddenSummarySections !== undefined) return !settings.summaryTagSplit && settings.hiddenSummarySections.includes("tag") && !settings.hiddenSummarySections.includes("moneyType")
+    ? [...settings.hiddenSummarySections, "moneyType"] : settings.hiddenSummarySections;
   return settings.simpleMode ? SUMMARY_SECTIONS.map(([key]) => key).filter((key) => !SIMPLE_VISIBLE.has(key)) : [];
 }
 

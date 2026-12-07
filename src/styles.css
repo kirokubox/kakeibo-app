@@ -976,3 +976,5 @@ button.home-card:active { background: var(--kb-surface-2); }
 .summary-section .section-head-row.tag-head h3 { margin: 0; }
 .tag-base-note { margin: 0 0 var(--kb-space-2); }
 .tag-overlap-note { margin: var(--kb-space-2) 0 0; }
+
+.untagged-summary { border-top: 1px solid var(--kb-line); margin-top: var(--kb-space-2); color: var(--kb-text-2); }
