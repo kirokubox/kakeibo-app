@@ -1,9 +1,12 @@
 import { useState } from "react";
 import { BottomSheet } from "./BottomSheet";
 import { validateReserveDraft } from "./reserveLogic";
-import { newBase, saveRecord } from "./storage";
+import { getAll, newBase, saveRecord } from "./storage";
+import { similarPlannedForReserve } from "./plannedLogic";
+import { formatMonthJa } from "./dateUtils";
+import { formatYen } from "./money";
 import type { ShowToast } from "./Toast";
-import type { Reserve } from "./types";
+import type { PlannedExpense, Reserve } from "./types";
 import { YenInput } from "./YenInput";
 import { TEXT_MAX } from "./textLimits";
 
@@ -23,6 +26,8 @@ export function ReserveEditor({ reserve, reserves, showToast, onDone, onClose }:
   const [month, setMonth] = useState(reserve?.targetMonth ?? "");
   const [busy, setBusy] = useState(false);
   const [touched, setTouched] = useState(false);
+  // 似た予定出費（v3.8.0）：新しく作るときだけ、作る前に一度だけ知らせる。もう一度押すとそのまま作る
+  const [similar, setSimilar] = useState<PlannedExpense[] | null>(null);
   const isYutori = reserve?.yutori !== undefined; // ゆとりは名前だけ直せる（種類・目標・使う月は固定）
   const error = validateReserveDraft({ name, targetAmount: target, targetMonth: repeat ? "" : month }, reserves, reserve?.id);
 
@@ -44,6 +49,14 @@ export function ReserveEditor({ reserve, reserves, showToast, onDone, onClose }:
       else delete next.targetAmount;
       if (month !== "" && !repeat) next.targetMonth = month;
       else delete next.targetMonth;
+      if (!reserve && similar === null) {
+        const found = similarPlannedForReserve(next, await getAll("plannedExpenses"));
+        if (found.length > 0) {
+          setSimilar(found);
+          setBusy(false);
+          return;
+        }
+      }
       await saveRecord("reserves", next);
       showToast(reserve ? "取り置きを更新しました" : "取り置きを作りました");
       onDone();
@@ -99,11 +112,20 @@ export function ReserveEditor({ reserve, reserves, showToast, onDone, onClose }:
             {error}
           </p>
         )}
+        {similar && similar.length > 0 && (
+          <div className="notice warning" role="status">
+            <p>似た予定出費があります。</p>
+            <ul className="info-list">
+              {similar.map((p) => <li key={p.id}>{p.name}（{formatMonthJa(p.month)}・{formatYen(p.amount)}）{p.reserveId ? "・取り置きと結び済み" : ""}</li>)}
+            </ul>
+            <p>同じ出費なら、予定出費の編集で取り置きを「新しく作る」か、今ある取り置きを選んで結ぶと、二重になりません。別のものなら、このまま作れます。</p>
+          </div>
+        )}
         <button type="button" className="text-btn" onClick={onClose}>キャンセル</button>
       </div>
       <div className="sheet-actions save-band">
         <button type="button" className="primary-btn" disabled={busy} onClick={() => void save()}>
-          保存
+          {similar && similar.length > 0 ? "このまま作る" : "保存"}
         </button>
       </div>
     </BottomSheet>

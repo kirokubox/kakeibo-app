@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   doneCandidates,
+  similarPlannedForReserve,
+  similarReservesForPlanned,
   isPlannedDone,
   linkedOpenReserve,
   markPlannedDone,
@@ -158,4 +160,28 @@ test("取り置きの一覧・詳細に出す「予定：帰省 2027-01」(結�
   assert.equal(notes.get("r1"), "予定：テスト帰省 2027-01、テスト車検 2027-03"); // 月の順
   assert.equal(notes.has("r2"), false);
   assert.equal(notes.size, 1);
+});
+
+test("予定出費と取り置きの二重の候補：名前が同じか、金額と月が同じ（v3.8.0）", () => {
+  const T = "2026-01-01T00:00:00.000Z";
+  const base = { createdAt: T, updatedAt: T, deletedAt: null };
+  const reserves = [
+    { ...base, id: "r1", name: " テスト旅行 " },
+    { ...base, id: "r2", name: "テスト別", targetAmount: 50000, targetMonth: "2027-03" },
+    { ...base, id: "r3", name: "テスト旅行", closedAt: T },
+    { ...base, id: "y", name: "テスト旅行", yutori: { weeklyAuto: true } },
+    { ...base, id: "r4", name: "テスト家電", targetAmount: 50000, targetMonth: "2027-04" },
+  ] as never[];
+  assert.deepEqual(similarReservesForPlanned({ name: "テスト旅行", amount: 50000, month: "2027-03" }, reserves).map((r: { id: string }) => r.id), ["r1", "r2"]);
+  assert.deepEqual(similarReservesForPlanned({ name: "テスト車検", amount: 1, month: "2027-03" }, reserves), []);
+  const planned = [
+    { ...base, id: "p1", name: "テスト車検", month: "2027-05", amount: 80000 },
+    { ...base, id: "p2", name: "テスト別", month: "2027-06", amount: 30000 },
+    { ...base, id: "p3", name: "テスト車検", month: "2027-05", amount: 80000, doneAt: T },
+    { ...base, id: "p4", name: "テスト車検", month: "2027-05", amount: 80000, deletedAt: T },
+  ] as never[];
+  assert.deepEqual(similarPlannedForReserve({ name: "テスト車検" }, planned).map((p: { id: string }) => p.id), ["p1"]);
+  assert.deepEqual(similarPlannedForReserve({ name: "テスト貯金", targetAmount: 30000, targetMonth: "2027-06" }, planned).map((p: { id: string }) => p.id), ["p2"]);
+  // 金額だけ・月だけでは似ているとしない
+  assert.deepEqual(similarPlannedForReserve({ name: "テスト貯金", targetAmount: 30000 }, planned), []);
 });

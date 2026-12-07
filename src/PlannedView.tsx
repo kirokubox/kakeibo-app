@@ -5,7 +5,7 @@ import { formatMonthJa, nowIso } from "./dateUtils";
 import { formatYen } from "./money";
 import { Yen } from "./Yen";
 import { shortDate } from "./periodLogic";
-import { doneCandidates, isPlannedDone, visiblePlanned, planSetAside, plannedStatuses, reopenWithNext, repeatText, skipPlanned, sortPlanned, validatePlannedDraft } from "./plannedLogic";
+import { doneCandidates, isPlannedDone, visiblePlanned, planSetAside, plannedStatuses, reopenWithNext, repeatText, similarReservesForPlanned, skipPlanned, sortPlanned, validatePlannedDraft } from "./plannedLogic";
 import { savePlannedPaid } from "./plannedStore";
 import { NumberSheet } from "./NumberSheet";
 import { ReserveMoveSheet } from "./ReserveDetailView";
@@ -311,6 +311,8 @@ function PlannedEditor({
   const repeatMonths = repeatKind === "none" ? undefined : repeatKind === "yearly" ? 12 : repeatN;
   const [busy, setBusy] = useState(false);
   const [touched, setTouched] = useState(false);
+  // 似た取り置き（v3.8.0）：取り置きを結ばずに新しく追加するときだけ、追加する前に一度だけ知らせる
+  const [similar, setSimilar] = useState<Reserve[] | null>(null);
   const error = validatePlannedDraft({ name, month, amount, repeatMonths });
   // 結べる取り置き：閉じていないもの(いま結んでいるものは閉じていても出す)
   const choices = splitReserves(bundle.reserves).open.concat(bundle.reserves.filter((r) => r.deletedAt === null && r.id === planned?.reserveId && r.closedAt));
@@ -335,6 +337,14 @@ function PlannedEditor({
       }
       if (reserveId && reserveId !== NEW_RESERVE) next.reserveId = reserveId;
       else delete next.reserveId;
+      if (!planned && !next.reserveId && similar === null) {
+        const found = similarReservesForPlanned(next, bundle.reserves);
+        if (found.length > 0) {
+          setSimilar(found);
+          setBusy(false);
+          return;
+        }
+      }
       await saveRecord("plannedExpenses", next);
       showToast(planned ? "予定出費を更新しました" : "予定出費を追加しました");
       onDone();
@@ -402,6 +412,15 @@ function PlannedEditor({
             {error}
           </p>
         )}
+        {similar && similar.length > 0 && (
+          <div className="notice warning" role="status">
+            <p>似た取り置きがあります。</p>
+            <ul className="info-list">
+              {similar.map((r) => <li key={r.id}>{r.name}{r.targetMonth ? `（${formatMonthJa(r.targetMonth)}` : ""}{r.targetAmount !== undefined ? `${r.targetMonth ? "・" : "（"}${formatYen(r.targetAmount)}` : ""}{r.targetMonth || r.targetAmount !== undefined ? "）" : ""}</li>)}
+            </ul>
+            <p>同じ出費なら、上の「取り置き」でその取り置きを選ぶと結べて、二重になりません。別のものなら、このまま追加できます。</p>
+          </div>
+        )}
         <button type="button" className="text-btn" onClick={onClose}>キャンセル</button>
       </div>
       {nSheet && (
@@ -417,7 +436,7 @@ function PlannedEditor({
       <div className={`sheet-actions save-band${onDelete ? " split" : ""}`}>
         {onDelete && <button type="button" className="secondary-btn danger-text" onClick={onDelete}>削除</button>}
         <button type="button" className="primary-btn" disabled={busy} onClick={() => void save()}>
-          保存
+          {similar && similar.length > 0 && !reserveId ? "このまま追加" : "保存"}
         </button>
       </div>
     </BottomSheet>

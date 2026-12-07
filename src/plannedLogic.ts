@@ -282,3 +282,20 @@ export function futureOccurrences(list: readonly PlannedExpense[], todayMonth: s
   }
   return out;
 }
+
+/**
+ * 予定出費と取り置きの二重の候補（v3.8.0）。名前が同じ（前後の空白は無視）か、金額と月が同じなら「似ている」。
+ * 予定出費を別々に作ったときに、同じ出費を二重に数えていないか気づけるようにする（作る前に一度だけ知らせる。止めない）。
+ */
+export function similarReservesForPlanned(draft: { name: string; amount: number; month: string }, reserves: readonly Reserve[]): Reserve[] {
+  const name = draft.name.trim();
+  return reserves.filter((r) => r.deletedAt === null && !r.closedAt && r.yutori === undefined
+    && ((name !== "" && r.name.trim() === name) || (r.targetAmount === draft.amount && r.targetMonth === draft.month)));
+}
+
+/** 取り置きを作るときの、似た予定出費（済んでいないもの）。v3.8.0 */
+export function similarPlannedForReserve(draft: { name: string; targetAmount?: number; targetMonth?: string }, planned: readonly PlannedExpense[]): PlannedExpense[] {
+  const name = draft.name.trim();
+  return planned.filter((p) => p.deletedAt === null && p.doneAt === undefined
+    && ((name !== "" && p.name.trim() === name) || (draft.targetAmount !== undefined && draft.targetMonth !== undefined && p.amount === draft.targetAmount && p.month === draft.targetMonth)));
+}
