@@ -138,7 +138,17 @@ function checkTemplate(t: unknown, at: string): string | null {
     opt(t, "recurringId", at, isNonEmptyStr, "文字列"),
     opt(t, "payrollId", at, isNonEmptyStr, "文字列"),
     opt(t, "payrollBatchId", at, isNonEmptyStr, "文字列"),
+    opt(t, "refunded", at, isYen, "整数の金額"),
+    checkRefunds(t, at),
   );
+}
+
+/** 返品・キャンセルの返金が指す支出：{ txId: 文字列 }（v3.9.0） */
+function checkRefunds(t: Rec, at: string): string | null {
+  const s = t.refunds;
+  if (s === undefined) return null;
+  if (!isRecord(s)) return `${at}.refunds がオブジェクトではありません`;
+  return reqId(s, "txId", `${at}.refunds`);
 }
 
 function checkReimbursement(t: Rec, at: string): string | null {

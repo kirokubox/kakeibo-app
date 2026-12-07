@@ -585,6 +585,9 @@ button.entry-row:active { background: var(--kb-surface-2); }
 
 .settle-label { width: auto; white-space: nowrap; }
 .settle-rest { margin-left: var(--kb-space-1); color: var(--kb-text-2); font-size: var(--kb-fs-s); }
+/* 返金した支出（v3.9.0）：内容が長くても切らずに2行まで（画面の作りの共通ルール3） */
+.entry-value.refund-value { flex-direction: column; align-items: flex-start; white-space: normal; gap: 0; }
+.entry-value.refund-value .settle-rest { margin-left: 0; }
 .settle-over { color: var(--kb-warning); background: var(--kb-warning-soft); margin: 0; padding-top: var(--kb-space-2); }
 .sheet-actions.between { justify-content: space-between; }
 .chip-item { list-style: none; }
@@ -766,6 +769,9 @@ button.home-card:active { background: var(--kb-surface-2); }
 .summary-section h3 { margin: var(--kb-space-4) 0 var(--kb-space-2); font-size: var(--kb-fs-m); }
 .summary-section .segmented { margin-bottom: var(--kb-space-3); }
 .band.single { grid-template-columns: 1fr; }
+/* 押した先の画面のまとめ（合計・回数の2つ＋下の小さい字。v3.9.0） */
+.band.two { grid-template-columns: repeat(2, 1fr); }
+.band .band-note { grid-column: 1 / -1; margin: 0 !important; color: var(--kb-text-2); font-size: var(--kb-fs-xs) !important; }
 .chart-columns { position: relative; }
 .chart-column-buttons { position: absolute; inset-block: 0; display: flex; }
 .chart-column-buttons button { flex: 1 1 0; min-width: 0; padding: 0; border: 0; background: transparent; cursor: pointer; }

@@ -1,6 +1,7 @@
 // 期間（暦月・週。週の始まりは設定で月曜か日曜）と、明細の集計（画面から切り離した純粋なロジック）
 import { addDays, weekdayOf } from "./dateUtils.js";
 import { reimbAmountOf } from "./reimburseLogic.js";
+import { isRefundCategory, refundedOf } from "./refundLogic.js";
 import type { Account, Id, Transaction, WeekStart } from "./types.js";
 
 /** 全体の明細に出す取引。残高修正の表示だけを資産ごとの設定で切り替える。 */
@@ -14,12 +15,15 @@ export type AppliedReturns = ReadonlyMap<Id, number>;
 
 /** 期間の合計に数える収入の額：返金は、立替に充てた額を除く（多い分だけ収入） */
 export function countedIncome(t: Transaction, applied?: AppliedReturns): number {
+  // 返品・キャンセルの返金は、元の支出から引くので収入には数えない（v3.9.0）
+  if (t.type === "income" && t.refunds && isRefundCategory(t.categoryId)) return 0;
   return t.amount - (t.settles ? (applied?.get(t.id) ?? 0) : 0);
 }
 
 /** 期間の合計に数える支出の額：立替のある支出は、立替の金額を除く */
 export function countedExpense(t: Transaction): number {
-  return t.amount - reimbAmountOf(t);
+  // 返品・キャンセルで返ってきた分も除く（買った日に数える。v3.9.0）
+  return t.amount - reimbAmountOf(t) - refundedOf(t);
 }
 
 export interface DateRange {

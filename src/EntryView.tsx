@@ -7,7 +7,9 @@ import { evaluate, formatExpr, pressKey, startPad } from "./calculator";
 import type { PadKey, PadState } from "./calculator";
 import { CategoryPanel } from "./CategoryPanel";
 import { AccountEditHost } from "./AccountEditHost";
-import { ChoiceSheet, ConfirmSheet } from "./BottomSheet";
+import { BottomSheet, ChoiceSheet, ConfirmSheet } from "./BottomSheet";
+import { isRefundCategory, refundCandidates, refundableOf } from "./refundLogic";
+import { syncRefundStore } from "./refundStore";
 import { ReserveEditor } from "./ReserveEditor";
 import type { SettingsTarget } from "./settingsTarget";
 import { RecurrenceSheet, RepeatFields } from "./RecurrenceSheet";
@@ -145,7 +147,7 @@ interface Props {
 
 /** account = 資産（振替では出金）、to = 振替の入金、fee = 振替の手数料 */
 type Panel = "account" | "to" | "category" | "amount" | "fee" | null;
-type Sheet = null | "discard" | "delete" | "favorites" | "reimb" | "settle" | "repeat" | "deleteRec" | "reserve" | "similar" | "addTag";
+type Sheet = null | "discard" | "delete" | "favorites" | "reimb" | "settle" | "refund" | "repeat" | "deleteRec" | "reserve" | "similar" | "addTag";
 type ErrorKey = MissingField | "to" | "reimb";
 
 
@@ -222,6 +224,10 @@ export function EntryView({ mode, today, simpleMode = false, showToast, onChange
   const [reimb, setReimb] = useState<Reimb | null>(init.reimb);
   const [settlesTxId, setSettlesTxId] = useState<Id | null>(init.settlesTxId);
   const [reimburseSet, setReimburseSet] = useState<Transaction[]>([]);
+  // 返品・キャンセルの返金が指す支出（v3.9.0）。コピーでは引き継がない
+  const initialRefundsTxId = mode.kind === "edit" && mode.tx.type === "income" && mode.tx.refunds ? mode.tx.refunds.txId : null;
+  const [refundsTxId, setRefundsTxId] = useState<Id | null>(initialRefundsTxId);
+  const [allTxs, setAllTxs] = useState<Transaction[] | null>(null);
   // 取り置きから払う
   const [reserveId, setReserveId] = useState<Id | null>(() => (mode.kind === "edit" && mode.tx.type === "expense" ? (mode.tx.reserveId ?? null) : mode.kind === "new" ? (mode.prefill?.reserveId ?? null) : null));
   const [initialReserveId, setInitialReserveId] = useState<Id | null>(() => (mode.kind === "edit" && mode.tx.type === "expense" ? (mode.tx.reserveId ?? null) : null));
@@ -356,7 +362,7 @@ export function EntryView({ mode, today, simpleMode = false, showToast, onChange
   const showReimbursement = fields.reimbursement !== false;
   const showTags = fields.tags !== false && !isTransfer && canTag(draft.type);
   const tagList = showTags ? activeTags(tagDefs).filter((tag) => !tag.hidden) : [];
-  const dirty = JSON.stringify({ isTransfer, draft, tdraft, reimb, settlesTxId }) !== initialJson || JSON.stringify(repeat) !== initialRepeatJson || actual || reserveId !== initialReserveId;
+  const dirty = JSON.stringify({ isTransfer, draft, tdraft, reimb, settlesTxId }) !== initialJson || refundsTxId !== initialRefundsTxId || JSON.stringify(repeat) !== initialRepeatJson || actual || reserveId !== initialReserveId;
 
   const curDate = isTransfer ? tdraft.date : draft.date;
   const curAmount = isTransfer ? tdraft.amount : draft.amount;
@@ -410,6 +416,14 @@ export function EntryView({ mode, today, simpleMode = false, showToast, onChange
   const settleTarget = settlesTxId ? reimburseSet.find((t) => t.id === settlesTxId) : undefined;
   const settleRemaining = settlesTxId ? remainingFor(settlesTxId, reimburseSet, existing?.id) : null;
   const settleOver = settleRow ? overReturn(draft.amount, settleRemaining) : 0;
+
+  // 返品・キャンセルの返金（v3.9.0）：収入「一時収入＞返金」のときに「返金した支出」の行を出す
+  const refundRow = !isTransfer && draft.type === "income" && isRefundCategory(draft.categoryId);
+  useEffect(() => {
+    if (refundRow && allTxs === null) void getAll("transactions").then(setAllTxs);
+  }, [refundRow, allTxs]);
+  const refundTarget = refundsTxId && allTxs ? allTxs.find((x) => x.id === refundsTxId && x.deletedAt === null && x.type === "expense") : undefined;
+  const refundable = refundTarget && allTxs ? refundableOf(refundTarget, allTxs, existing?.id) : null;
 
   // 取り置きから払う：取り置きが1つ以上あるとき、支出の入力に出す。残高をこえる分の案内
   const openReserves = useMemo(() => reserves.filter((r) => r.deletedAt === null && !r.closedAt), [reserves]);
@@ -742,6 +756,15 @@ export function EntryView({ mode, today, simpleMode = false, showToast, onChange
         return;
       }
       record = applyReimbFields(draftToTransaction(d, categories, newBase(), existing), reimb, settlesTxId);
+      // 返品・キャンセルの返金（v3.9.0）：元の支出のうち、まだ返っていない額より多い返金は止める
+      if (refundRow && refundsTxId) {
+        if (refundable !== null && d.amount !== null && d.amount > refundable) {
+          showToast(`元の支出のうち、まだ返っていない${formatYen(refundable)}より多い返金です。金額か、返金した支出を直してください`);
+          return;
+        }
+        record.refunds = { txId: refundsTxId };
+      } else delete record.refunds;
+      delete record.refunded; // 支出の返ってきた額は、保存のあとにそろえる
       if (reserveId && d.type === "expense") record.reserveId = reserveId;
       else delete record.reserveId;
     }
@@ -820,6 +843,8 @@ export function EntryView({ mode, today, simpleMode = false, showToast, onChange
         saved = record;
       }
       if (saved) noteTransactionChanged(saved);
+      // 返金の結びをそろえる（返金を入れた・直した・支出を直したとき。v3.9.0）
+      await syncRefundStore();
       // 予定出費の「払った」から入れた明細なら、その予定出費を済みにする（v1.2.0。明細を選び直す手間をなくす）
       let plannedDoneToast = "";
       if (saved && mode.kind === "new" && mode.plannedId) {
@@ -852,6 +877,7 @@ export function EntryView({ mode, today, simpleMode = false, showToast, onChange
                 .then(async (restored) => {
                   noteTransactionChanged(restored);
                   await saveRecords("reserveMoves", planSpendSync(restored, await getAll("reserveMoves"), nowIso(), () => newBase()));
+                  await syncRefundStore();
                   onChanged();
                   showToast("直す前に戻しました");
                 })
@@ -879,6 +905,8 @@ export function EntryView({ mode, today, simpleMode = false, showToast, onChange
         setDraft(next);
         setReimb(null);
         setSettlesTxId(null);
+        setRefundsTxId(null);
+        setAllTxs(null);
         setReserveId(null);
         setInitialReserveId(null);
         setInitialJson(JSON.stringify({ isTransfer, draft: next, tdraft, reimb: null, settlesTxId: null }));
@@ -911,6 +939,7 @@ export function EntryView({ mode, today, simpleMode = false, showToast, onChange
       noteTransactionChanged({ ...existing, deletedAt: now, updatedAt: now });
       // 取り置きから払っていた支出なら、取り置きの「使った」も消す
       await saveRecords("reserveMoves", planSpendSync({ ...existing, deletedAt: now }, await getAll("reserveMoves"), now, () => newBase()));
+      await syncRefundStore();
       onChanged();
       const original = existing;
       showToast("削除しました", 5000, {
@@ -920,6 +949,7 @@ export function EntryView({ mode, today, simpleMode = false, showToast, onChange
             .then(async (restored) => {
               noteTransactionChanged(restored);
               await saveRecords("reserveMoves", planSpendSync(restored, await getAll("reserveMoves"), nowIso(), () => newBase()));
+              await syncRefundStore();
               onChanged();
               showToast("元に戻しました");
             })
@@ -1471,6 +1501,23 @@ export function EntryView({ mode, today, simpleMode = false, showToast, onChange
                   )}
                 </>
               )}
+              {refundRow && (
+                <button type="button" ref={setRowRef("refund")} className="entry-row tap settle-row" onClick={() => setSheet("refund")}>
+                  <span className="entry-label settle-label">返金した支出</span>
+                  <span className="entry-value refund-value">
+                    {refundsTxId ? (
+                      refundTarget ? (
+                        <>
+                          <span>{shortDate(refundTarget.date)}{refundTarget.content ? `・${refundTarget.content}` : ""}・{formatYen(refundTarget.amount)}</span>
+                          {refundable !== null && refundable !== refundTarget.amount && <span className="settle-rest">ほかの返金のあと まだ返っていない {formatYen(refundable)}</span>}
+                        </>
+                      ) : allTxs === null ? "" : "削除された支出"
+                    ) : (
+                      <span className="entry-ph">返品・キャンセルした支出を選ぶ（なくてもよい）</span>
+                    )}
+                  </span>
+                </button>
+              )}
             </section>
           </>
         )}
@@ -1585,6 +1632,35 @@ export function EntryView({ mode, today, simpleMode = false, showToast, onChange
         />
       )}
       {sheet === "addTag" && <TagNameSheet tags={tagDefs} onSave={addTag} onClose={() => setSheet(null)} />}
+      {sheet === "refund" && allTxs && (
+        <BottomSheet title="返金した支出" onClose={() => setSheet(null)}>
+          <p className="sheet-message">返品・キャンセルした支出を選ぶと、その支出は返ってきた分を引いた額で、買った日に数えます。この返金は収入に入りません。</p>
+          {(() => {
+            const items = refundCandidates(allTxs, curDate, existing?.id).slice(0, 60);
+            return items.length === 0 ? <p className="empty-note">選べる支出がありません（返金の日までの120日）</p> : (
+              <ul className="choice-list">
+                {refundsTxId && (
+                  <li><button type="button" className="choice" onClick={() => { setRefundsTxId(null); setSheet(null); }}><span className="choice-label">選ばない</span></button></li>
+                )}
+                {items.map(({ tx, refundable: left }) => (
+                  <li key={tx.id}>
+                    <button type="button" className="choice" onClick={() => {
+                      setRefundsTxId(tx.id);
+                      setSheet(null);
+                      setDraft((dd) => ({ ...dd, content: dd.content.trim() === "" ? tx.content : dd.content, amount: dd.amount === null ? left : dd.amount }));
+                    }}>
+                      <span className="choice-text">
+                        <span className="choice-label">{shortDate(tx.date)}{tx.content ? `・${tx.content}` : ""}・{formatYen(tx.amount)}</span>
+                        {left !== tx.amount && <span className="choice-desc">まだ返っていない {formatYen(left)}</span>}
+                      </span>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            );
+          })()}
+        </BottomSheet>
+      )}
       {sheet === "settle" && <OutstandingPicker groups={outstandingGroups(reimburseSet, existing?.id)} onPick={pickSettle} onClose={() => setSheet(null)} />}
       {sheet === "repeat" && (
         <RecurrenceSheet

@@ -94,6 +94,10 @@ export interface Transaction extends Base {
   reimbursement?: { counterparty: string; amount: number; settledTxId?: Id };
   /** 返金の収入が、どの立替（支出）を返したか。立替の残り = 立替の金額 − これで指す収入の合計 */
   settles?: { txId: Id };
+  /** 返品・キャンセルの返金の収入が、どの支出を返したか（収入「一時収入＞返金」だけ。v3.9.0） */
+  refunds?: { txId: Id };
+  /** 返金で返ってきた額の合計（支出だけ。返金の収入の refunds から作る。アプリを開いたとき・保存したときにそろえる。v3.9.0） */
+  refunded?: number;
   reserveId?: Id; // 取り置きから払った支出
   estimated?: boolean; // 見込み額
   reconciledStatementId?: Id; // カード照合済み

@@ -437,6 +437,8 @@ export interface TagCategoryRow {
   name: string;
   count: number;
   amount: number;
+  /** 1回あたりの平均・中央値（3回以上のときだけ。v3.9.0） */
+  stats: { average: number; median: number } | null;
 }
 
 export interface TagDetail {
@@ -460,13 +462,14 @@ export function focusDetail(
   const transactions = txs
     .filter((transaction) => transaction.deletedAt === null && transaction.type === "expense" && inFocus(transaction, fixed, focus, activeIds) && inRange(transaction.date, range) && countedExpense(transaction) > 0)
     .sort((a, b) => countedExpense(b) - countedExpense(a) || b.date.localeCompare(a.date) || b.id.localeCompare(a.id));
-  const groups = new Map<string, { count: number; amount: number }>();
+  const groups = new Map<string, { count: number; amount: number; amounts: number[] }>();
   for (const transaction of transactions) {
     const category = transaction.categoryId ? byId.get(transaction.categoryId) : undefined;
     const parentId = category ? (category.parentId ?? category.id) : "";
-    const current = groups.get(parentId) ?? { count: 0, amount: 0 };
+    const current = groups.get(parentId) ?? { count: 0, amount: 0, amounts: [] };
     current.count += 1;
     current.amount += countedExpense(transaction);
+    current.amounts.push(countedExpense(transaction));
     groups.set(parentId, current);
   }
   const categoryRows = [...groups.entries()]
@@ -475,6 +478,7 @@ export function focusDetail(
       name: id ? (byId.get(id)?.name ?? "分類不明") : "分類なし",
       count: value.count,
       amount: value.amount,
+      stats: perEntryStats(value.amounts),
     }))
     .sort((a, b) => b.amount - a.amount || a.name.localeCompare(b.name, "ja"));
   return {

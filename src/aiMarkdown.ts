@@ -1,5 +1,6 @@
 // AI用Markdown（設定の「AIに渡す書き出し」）。画面から切り離した純粋なロジック。
 // 方針：アプリに記録されているのにMarkdownで欠けている情報（メモ・立替の相手・取り置きの名前など）を、意味を失わずに渡す。
+import { refundedOf } from "./refundLogic.js";
 import { variableSpent } from "./budgetLogic.js";
 import { formatMonthDayWeekday } from "./dateUtils.js";
 import { categoryNames } from "./entryLogic.js";
@@ -69,6 +70,11 @@ function notesOf(t: Transaction, byId: ReadonlyMap<Id, Transaction>, reserveName
   if (t.type === "income" && t.settles) {
     const target = byId.get(t.settles.txId);
     notes.push(target ? `立替の返金（${formatMonthDayWeekday(target.date)} ${target.content || "内容なし"}${target.reimbursement ? `・${target.reimbursement.counterparty}` : ""}）` : "立替の返金（元の明細は見つからない）");
+  }
+  if (t.type === "expense" && refundedOf(t) > 0) notes.push(`返品・キャンセルで ${yen(refundedOf(t))} 返ってきた（この支出から引いて数える）`);
+  if (t.type === "income" && t.refunds) {
+    const target = byId.get(t.refunds.txId);
+    notes.push(target ? `返品・キャンセルの返金（${formatMonthDayWeekday(target.date)} ${target.content || "内容なし"}。収入に数えない）` : "返品・キャンセルの返金（元の明細は見つからない）");
   }
   if (t.reserveId) {
     const name = reserveNames.get(t.reserveId) ?? "不明な取り置き";

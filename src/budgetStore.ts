@@ -6,6 +6,7 @@ import type { OutlookData } from "./outlookLogic";
 import { getAll, newBase, saveStores } from "./storage";
 import { planYutori } from "./yutoriLogic";
 import { closedReleases } from "./reserveLogic";
+import { syncRefundStore } from "./refundStore";
 import type { BudgetSnapshot, CardStatement, PlannedIncome, Settings, SubscriptionReview } from "./types";
 
 /** 使える額・予算・見通しに必要なデータ一式（論理削除したものも含む） */
@@ -50,6 +51,8 @@ async function contextOf(settings: Settings, today: string): Promise<BudgetConte
 /** まだ決まっていない今週・今月の予算を決める(アプリを開いたとき・戻ったとき・日付が変わったとき)。書き込んだ件数を返す */
 export function ensureBudgets(settings: Settings, today: string): Promise<number> {
   return serialized(async () => {
+    // 返品・キャンセルの返金の結びをそろえてから数える（v3.9.0）
+    const refunds = await syncRefundStore();
     const ctx = await contextOf(settings, today);
     const written = planBudgets(ctx);
     // ゆとり：作成と週の余りの同期（予算を決めたあとの記録を見て数える。後から入れた明細にも追いつく）
@@ -68,8 +71,8 @@ export function ensureBudgets(settings: Settings, today: string): Promise<number
     });
     // 閉じた取り置きに残っているお金は、使える額へ戻す（v3.7.0）
     const released = closedReleases(ctx.data.reserves, ctx.data.reserveMoves, today, ctx.makeBase);
-    const count = written.length + yutori.reserves.length + yutori.reserveMoves.length + released.length;
-    if (count > 0) await saveStores({ budgetSnapshots: written, reserves: yutori.reserves, reserveMoves: [...yutori.reserveMoves, ...released] });
+    const count = refunds + written.length + yutori.reserves.length + yutori.reserveMoves.length + released.length;
+    if (count - refunds > 0) await saveStores({ budgetSnapshots: written, reserves: yutori.reserves, reserveMoves: [...yutori.reserveMoves, ...released] });
     return count;
   });
 }

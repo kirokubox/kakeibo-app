@@ -204,8 +204,8 @@ test("押した先の詳細：件数・親分類別・明細を金額の大き�
   assert.equal(detail.count, 3);
   assert.equal(detail.total, 4500);
   assert.deepEqual(detail.categories, [
-    { id: "p1", name: "食費", count: 2, amount: 3000 },
-    { id: "p2", name: "趣味", count: 1, amount: 1500 },
+    { id: "p1", name: "食費", count: 2, amount: 3000, stats: null },
+    { id: "p2", name: "趣味", count: 1, amount: 1500, stats: null },
   ]);
   assert.deepEqual(detail.transactions.map((transaction) => transaction.id), ["b", "c", "a"]);
   assert.equal(focusDetail(list, cats, { kind: "money", key: "variable" }, OCT, FIXED, tags).count, 4);
