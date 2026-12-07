@@ -1,7 +1,7 @@
 // 集計タブのロジック（画面から切り離した純粋なロジック）。
 // 合計の数え方は明細タブと同じ（periodLogic）：立替・返金の除き方、振替・残高修正は収入・支出に数えない。
 import { txEffect } from "./accountLogic.js";
-import { calcUsable, paydayPeriodOf, variableSpent } from "./budgetLogic.js";
+import { calcUsable, currentMonthSpan, paydayPeriodOf, variableSpent } from "./budgetLogic.js";
 import type { BudgetData, BudgetSettings, DateSpan } from "./budgetLogic.js";
 import { addDays } from "./dateUtils.js";
 import { addMonths, countedExpense, countedIncome, inRange, monthKeyOf, monthRange, weekRange } from "./periodLogic.js";
@@ -82,6 +82,33 @@ export function periodAround(kind: SummaryPeriodKind, day: string, prev?: Summar
   if (kind === "month") return { kind, anchor: `${day.slice(0, 7)}-01`, ...custom };
   if (kind === "year") return { kind, anchor: `${day.slice(0, 4)}-01-01`, ...custom };
   return { kind, anchor: day, ...custom };
+}
+
+/** 選んだ期間で終わる推移。年は明細のある年と選択中の年を並べる。 */
+export function summaryTrendRanges(period: SummaryPeriod, txs: readonly Transaction[], weekStart: WeekStart): DateRange[] {
+  if (period.kind === "year") {
+    const last = period.anchor.slice(0, 4);
+    const years = new Set([last]);
+    for (const tx of txs) {
+      const year = tx.date.slice(0, 4);
+      if (tx.deletedAt === null && year <= last) years.add(year);
+    }
+    return [...years].sort().slice(-12).map((year) => summaryRange({ ...period, anchor: `${year}-01-01` }));
+  }
+  const end = summaryRange(period, weekStart).end;
+  if (!end) return [];
+  const base = period.kind === "custom" ? periodAround("month", end) : period;
+  return Array.from({ length: 12 }, (_, i) => summaryRange(shiftSummaryPeriod(base, i - 11), weekStart));
+}
+
+export function perEntryStats(amounts: readonly number[]): { average: number; median: number } | null {
+  if (amounts.length < 3) return null;
+  const sorted = [...amounts].sort((a, b) => a - b);
+  const middle = Math.floor(sorted.length / 2);
+  return {
+    average: Math.round(amounts.reduce((sum, amount) => sum + amount, 0) / amounts.length),
+    median: Math.round((sorted[middle] + sorted[Math.floor((sorted.length - 1) / 2)]) / 2),
+  };
 }
 
 // ---- 分類別 ----
@@ -302,11 +329,11 @@ export interface PaydayUsableBar {
 }
 
 /** 給料日の区切りごとの締め時点の使える額。進行中の区切りは今日時点。 */
-export function paydayUsableTrend(data: BudgetData, settings: BudgetSettings, today: string, count = 12): PaydayUsableBar[] {
+export function paydayUsableTrend(data: BudgetData, settings: BudgetSettings, today: string, count = 12, endDay = today): PaydayUsableBar[] {
   const bars: PaydayUsableBar[] = [];
-  let period = paydayPeriodOf(today, settings);
+  let period = paydayPeriodOf(endDay, settings);
   for (let i = 0; i < count; i++) {
-    const current = i === 0;
+    const current = inRange(today, period);
     const date = current ? today : period.end;
     bars.push({ ...period, date, usable: calcUsable(data, settings, date).usable, current });
     period = paydayPeriodOf(addDays(period.start, -1), settings);
@@ -537,8 +564,26 @@ export function weekBudgetBars(snapshots: readonly BudgetSnapshot[], txs: readon
  * 直近 n 区切りの月の予算と実績。予算の記録（BudgetSnapshot）の区切りを使い、
  * 記録が1件もなければ暦月で実績だけを出す。
  */
-export function monthBudgetBars(snapshots: readonly BudgetSnapshot[], txs: readonly Transaction[], today: string, spendByTx: ReadonlyMap<Id, number>, fixed: ReadonlySet<Id>, n = 12): BudgetBar[] {
+export function monthBudgetBars(snapshots: readonly BudgetSnapshot[], txs: readonly Transaction[], today: string, spendByTx: ReadonlyMap<Id, number>, fixed: ReadonlySet<Id>, n = 12, settings?: BudgetSettings): BudgetBar[] {
   const active = txs.filter((t) => t.deletedAt === null);
+  if (settings) {
+    const byStart = new Map(snapshots.filter((s) => s.deletedAt === null && s.period === "month").map((s) => [s.start, s]));
+    const bars: BudgetBar[] = [];
+    let span = currentMonthSpan(settings, today);
+    for (let i = 0; i < n; i++) {
+      const snap = byStart.get(span.start);
+      const period = snap ? { start: snap.start, end: snap.end } : span;
+      const [, month, day] = period.start.split("-").map(Number);
+      bars.push({
+        label: settings.budgetMonthBoundary === "payday" ? `${month}/${day}` : `${month}月`,
+        ...period,
+        budget: snap?.amount ?? null,
+        spent: variableSpent(active, period, spendByTx, fixed),
+      });
+      span = currentMonthSpan(settings, addDays(span.start, -1));
+    }
+    return bars.reverse();
+  }
   const snaps = snapshots
     .filter((s) => s.deletedAt === null && s.period === "month" && s.start <= today)
     .sort((a, b) => (a.start < b.start ? -1 : 1))
@@ -570,33 +615,27 @@ export interface AssetTrend {
 /** 直近 n か月の月末残高。使える資産の合計と、資産ごと。月末より後の明細は入れない */
 export function assetTrend(accounts: readonly Account[], txs: readonly Transaction[], endMonth: string, n = 12): AssetTrend {
   const months = lastMonths(endMonth, n);
-  const firstMonth = months[0];
-  const lastMonth = months[n - 1];
+  return { months, ...assetTrendAt(accounts, txs, months.map((month) => monthRange(month).end)) };
+}
+
+/** 各期間の末日時点の残高。期間の間の明細も次の残高に反映する。 */
+export function assetTrendAt(accounts: readonly Account[], txs: readonly Transaction[], endDates: readonly string[]): Omit<AssetTrend, "months"> {
   const live = accounts.filter((a) => a.deletedAt === null);
-  const idx = new Map(live.map((a, i) => [a.id, i]));
-  const before = live.map(() => 0);
-  const deltas = live.map(() => new Array<number>(n).fill(0));
-  const monthIndex = new Map(months.map((m, i) => [m, i]));
-  for (const t of txs) {
-    if (t.deletedAt !== null) continue;
-    const m = monthKeyOf(t.date);
-    if (m > lastMonth) continue;
-    const ids = t.toAccountId !== undefined && t.toAccountId !== t.accountId ? [t.accountId, t.toAccountId] : [t.accountId];
-    for (const id of ids) {
-      const i = idx.get(id);
-      if (i === undefined) continue;
-      const e = txEffect(id, t);
-      if (m < firstMonth) before[i] += e;
-      else deltas[i][monthIndex.get(m)!] += e;
+  const balances = new Map(live.map((a) => [a.id, a.openingBalance]));
+  const result = live.map((a) => ({ id: a.id, name: a.name, values: [] as number[] }));
+  const ordered = txs.filter((t) => t.deletedAt === null).sort((a, b) => a.date.localeCompare(b.date));
+  let cursor = 0;
+  const usable = endDates.map((end) => {
+    while (cursor < ordered.length && ordered[cursor].date <= end) {
+      const tx = ordered[cursor++];
+      for (const id of new Set([tx.accountId, tx.toAccountId])) {
+        if (id !== undefined && balances.has(id)) balances.set(id, balances.get(id)! + txEffect(id, tx));
+      }
     }
-  }
-  const result = live.map((a, i) => {
-    let bal = a.openingBalance + before[i];
-    const values = deltas[i].map((d) => (bal += d));
-    return { id: a.id, name: a.name, values, usable: a.includeInUsable };
+    result.forEach((account) => account.values.push(balances.get(account.id)!));
+    return live.reduce((sum, account) => sum + (account.includeInUsable ? balances.get(account.id)! : 0), 0);
   });
-  const usable = months.map((_, k) => result.filter((r) => r.usable).reduce((s, r) => s + r.values[k], 0));
-  return { months, usable, accounts: result.map(({ id, name, values }) => ({ id, name, values })) };
+  return { usable, accounts: result };
 }
 
 // ---- 残高修正 ----

@@ -766,6 +766,11 @@ button.home-card:active { background: var(--kb-surface-2); }
 .summary-section h3 { margin: var(--kb-space-4) 0 var(--kb-space-2); font-size: var(--kb-fs-m); }
 .summary-section .segmented { margin-bottom: var(--kb-space-3); }
 .band.single { grid-template-columns: 1fr; }
+.chart-columns { position: relative; }
+.chart-column-buttons { position: absolute; inset-block: 0; display: flex; }
+.chart-column-buttons button { flex: 1 1 0; min-width: 0; padding: 0; border: 0; background: transparent; cursor: pointer; }
+.chart-column-buttons button:focus-visible { outline: 2px solid currentColor; outline-offset: -2px; }
+.chart-more { min-height: 44px; }
 .chart { display: block; width: 100%; height: auto; }
 .pie-wrap { display: flex; justify-content: center; padding: var(--kb-space-2) 0; }
 .chart.pie { width: 200px; max-width: 70%; }
@@ -805,6 +810,8 @@ button.home-card:active { background: var(--kb-surface-2); }
 .summary-order-reset { display: block; margin: var(--kb-space-2) auto 0; padding: var(--kb-space-2); border: 0; background: transparent; color: var(--kb-accent-strong); }
 .chart-detail { margin-top: var(--kb-space-3); border-top: 1px solid var(--kb-line); padding-top: var(--kb-space-2); }
 .chart-detail h3 { margin-top: 0; }
+.chart-detail .row dt { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
+.chart-detail .row dd { flex: none; white-space: nowrap; }
 .tag-bar-head { display: grid; grid-template-columns: minmax(0, 1fr) auto 16px; align-items: center; gap: var(--kb-space-2); font-size: var(--kb-fs-m); }
 .tag-bar-head > span:first-child { white-space: nowrap; }
 .tag-bar-head > svg { grid-column: 3; }
