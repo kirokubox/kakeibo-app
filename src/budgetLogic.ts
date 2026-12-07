@@ -20,6 +20,7 @@ export type BudgetSettings = Pick<Settings, "payday" | "paydayHolidayShift" | "d
   weekStart?: WeekStart;
   /** 予算の決め方（省略は自動）。manual は budgetPlans があるか、monthlyBudget が1円以上のときだけ効く */
   budgetMode?: BudgetMode;
+  yutoriResumeFrom?: string;
   monthlyBudget?: number | null;
   /** 日ごとの予算（v1.5.0）。manual のとき、日の額のもとになる */
   budgetPlans?: BudgetPlanEntry[];
@@ -693,6 +694,7 @@ function planBudgetsManual(ctx: BudgetContext): BudgetSnapshot[] {
  */
 export function planBudgets(ctx: BudgetContext): BudgetSnapshot[] {
   const { data, settings: s, today } = ctx;
+  if (s.budgetMode === "none") return [];
   // 明細が1件もないうちは決めない(0円で決まってしまうため)
   if (!data.transactions.some((t) => t.deletedAt === null)) return [];
   if (isManualBudget(s)) return planBudgetsManual(ctx);
@@ -728,6 +730,7 @@ export function planBudgets(ctx: BudgetContext): BudgetSnapshot[] {
 
 /** 今の額で決め直す（まだ決まっていなければ決める）。今週の予算。書き込む予算を返す */
 export function planRecalcWeek(ctx: BudgetContext): BudgetSnapshot[] {
+  if (ctx.settings.budgetMode === "none") return [];
   const span = weekSpanOf(ctx.today, ctx.settings, ctx.snapshots);
   const existing = findSnapshot(ctx.snapshots, "week", span.start);
   const plan = isManualBudget(ctx.settings) ? dailyBudgetPlan(ctx.settings, span) : weekBudgetPlan(ctx.data, ctx.settings, span.start, span.end);
@@ -742,6 +745,7 @@ export function planRecalcWeek(ctx: BudgetContext): BudgetSnapshot[] {
  * 自分で決める予算のときは、日の額の合計で決め直し、今週の予算も計算しなおす（画面の入口は出していない）。
  */
 export function planRecalcMonth(ctx: BudgetContext): BudgetSnapshot[] {
+  if (ctx.settings.budgetMode === "none") return [];
   const { data, settings: s, today } = ctx;
   const span = currentMonthSpan(s, today);
   const existing = findSnapshot(ctx.snapshots, "month", span.start);

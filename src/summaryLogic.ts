@@ -95,11 +95,11 @@ export function periodAround(kind: SummaryPeriodKind, day: string, prev?: Summar
   return { kind, anchor: day, ...custom };
 }
 
-/** 選んだ期間で終わる推移。年は明細のある年と選択中の年を並べる。 */
+/** 選んだ期間で終わる推移。年は明細のある年だけ並べる。 */
 export function summaryTrendRanges(period: SummaryPeriod, txs: readonly Transaction[], weekStart: WeekStart, payday?: PaydayBoundary): DateRange[] {
   if (period.kind === "year") {
     const last = period.anchor.slice(0, 4);
-    const years = new Set([last]);
+    const years = new Set<string>();
     for (const tx of txs) {
       const year = tx.date.slice(0, 4);
       if (tx.deletedAt === null && year <= last) years.add(year);

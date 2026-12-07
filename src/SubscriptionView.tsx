@@ -18,6 +18,7 @@ import {
   cancellationChecks,
   nextSubscriptionPayment,
   subscriptionMatcher,
+  subscriptionKey,
   latestDecisions,
   monthlyTotal,
   recordDecision,
@@ -36,6 +37,8 @@ interface Props {
   categories: readonly Category[];
   tags: readonly TagDef[];
   target?: SubscriptionTarget;
+  allowTags?: boolean;
+  targetReset?: boolean;
   onTarget: (target: SubscriptionTarget) => Promise<void>;
   onRecordExpense: (content: string, amount: number) => void;
   today: string;
@@ -49,20 +52,22 @@ function dateWithYear(d: string): string {
 }
 
 /** サブスク見直し：サブスクの分類の一覧で、3か月に1回「続ける／やめる」を記録する */
-export function SubscriptionView({ transactions, recurrings, reviews, categories, tags, target = DEFAULT_SUBSCRIPTION_TARGET, onTarget, onRecordExpense, today, showToast, onChanged }: Props) {
+export function SubscriptionView({ transactions, recurrings, reviews, categories, tags, target = DEFAULT_SUBSCRIPTION_TARGET, allowTags = true, targetReset = false, onTarget, onRecordExpense, today, showToast, onChanged }: Props) {
   const [busy, setBusy] = useState(false);
   const [selection, setSelection] = useState<SubscriptionTarget | null>(null);
   const [restoredTarget, setRestoredTarget] = useState(false);
   const [asking, setAsking] = useState<{ summary: SubscriptionSummary; recs: Recurring[]; selected: Id[]; exact: boolean } | null>(null);
   const activeTagDefs = activeTags(tags);
-  const missingTag = target.kind === "tag" && !activeTagDefs.some((tag) => tag.id === target.id);
+  const missingTag = target.kind === "tag" && (!allowTags || !activeTagDefs.some((tag) => tag.id === target.id));
   const effectiveTarget = missingTag ? DEFAULT_SUBSCRIPTION_TARGET : target;
   const match = useMemo(() => subscriptionMatcher(effectiveTarget, categories, tags), [effectiveTarget, categories, tags]);
   const summaries = useMemo(() => summarizeSubscriptions(transactions, recurrings, today, match), [transactions, recurrings, today, match]);
   const decisions = useMemo(() => latestDecisions(reviews), [reviews]);
   const continued = useMemo(() => new Map(continuedAfterCancel(reviews, transactions, match).map((c) => [c.key, c])), [reviews, transactions, match]);
-  const shown = activeSubscriptions(summaries, decisions, new Set(continued.keys()), today);
   const checks = useMemo(() => cancellationChecks(reviews), [reviews]);
+  const activeChecks = checks.filter(({ item }) => !item.cancellation!.confirmedAt || (!item.cancellation!.checkedAt && today > item.cancellation!.nextDate));
+  const shown = activeSubscriptions(summaries, decisions, new Set(continued.keys()), today)
+    .filter((summary) => !activeChecks.some(({ item }) => subscriptionKey(item.content) === summary.key));
   const last = lastReviewDate(reviews);
   const due = isReviewDue(reviews, transactions, today, match);
   const monthly = monthlyTotal(shown, decisions, today);
@@ -123,17 +128,19 @@ export function SubscriptionView({ transactions, recurrings, reviews, categories
       <div className="segmented" role="group" aria-label="見直しの対象">
         <button type="button" className={`seg${effectiveTarget.kind === "categories" ? " on" : ""}`}
           aria-pressed={effectiveTarget.kind === "categories"} onClick={() => setSelection(effectiveTarget.kind === "categories" ? effectiveTarget : DEFAULT_SUBSCRIPTION_TARGET)}>分類</button>
-        <button type="button" className={`seg${effectiveTarget.kind === "tag" ? " on" : ""}`}
-          aria-pressed={effectiveTarget.kind === "tag"} onClick={() => setSelection({ kind: "tag", id: effectiveTarget.kind === "tag" ? effectiveTarget.id : "" })}>タグ</button>
+        {allowTags && <button type="button" className={`seg${effectiveTarget.kind === "tag" ? " on" : ""}`}
+          aria-pressed={effectiveTarget.kind === "tag"} onClick={() => setSelection({ kind: "tag", id: effectiveTarget.kind === "tag" ? effectiveTarget.id : "" })}>タグ</button>}
       </div>
       {targetLabel && <p className="field-hint">{targetLabel}</p>}
-      {restoredTarget && <p className="field-hint">対象のタグが消えたため、初期の分類に戻しました。</p>}
-      {checks.some(({ item }) => !item.cancellation!.confirmedAt || !item.cancellation!.checkedAt) && <ul className="list sub-list">
-        {checks.map(({ review, item }) => {
+      {(restoredTarget || targetReset) && <p className="field-hint">
+        {allowTags && !targetReset ? "対象のタグが消えたため、初期の分類に戻しました。" : "記録する項目のタグがオフのため、初期の分類に戻しました。"}
+      </p>}
+      {activeChecks.length > 0 && <ul className="list sub-list">
+        {activeChecks.map(({ review, item }) => {
           const cancellation = item.cancellation!;
           const pending = !cancellation.confirmedAt;
           const askPayment = today > cancellation.nextDate && !cancellation.checkedAt;
-          if (!pending && !askPayment) return null;
+          const continuedPayment = continued.get(subscriptionKey(item.content));
           const live = findMatchingRecurrings(recurrings, item.content, undefined, today).filter((rec) => match(rec.template));
           const update = (change: Partial<typeof cancellation>, record = false) => save(async () => {
             const items = review.items.map((old) => old === item ? { ...old, cancellation: { ...cancellation, ...change } } : old);
@@ -142,6 +149,7 @@ export function SubscriptionView({ transactions, recurrings, reviews, categories
           });
           return <li className="sub-row" key={item.content}>
             <div className="sub-head"><strong>{item.content}</strong><span className="list-amount">{formatYen(item.amount)}</span></div>
+            {continuedPayment && <p className="field-error">やめると決めたあとに支払いがあります（{dateWithYear(continuedPayment.lastDate)}）。</p>}
             {pending && <div className="sub-actions"><span>解約を確かめる</span>
               <button type="button" className="chip" disabled={busy} onClick={() => void update({ confirmedAt: today })}>解約した</button>
             </div>}

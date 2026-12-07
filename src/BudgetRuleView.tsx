@@ -2,13 +2,14 @@ import { useMemo, useState } from "react";
 import { budgetOverspend, currentMonthSpan, isManualBudget, nextPeriodStart, resolvePlans, upcomingBudgetPlan, upcomingBudgetText, withoutUpcomingPlans } from "./budgetLogic";
 import { useBudgetBundle } from "./budgetStore";
 import { cycleSequence, defaultByWeekday, defaultDayTypes, OFF_TYPE_ID, ruleAt, WORK_TYPE_ID, withPlan } from "./dayBudgetLogic";
-import { isLocalDate } from "./dateUtils";
+import { addDays, isLocalDate } from "./dateUtils";
+import { weekStartOf } from "./periodLogic";
 import { Icon } from "./Icon";
 import { formatYen } from "./money";
 import { YenInput } from "./YenInput";
 import type { BudgetPlanEntry, BudgetRule, DayType, Settings } from "./types";
 
-type Method = "auto" | "monthTotal" | "perDay" | "dayTypes";
+type Method = "none" | "auto" | "monthTotal" | "perDay" | "dayTypes";
 type PatternKind = "weekday" | "cycle";
 
 const METHODS: Array<{ value: Method; label: string; description: string }> = [
@@ -16,6 +17,7 @@ const METHODS: Array<{ value: Method; label: string; description: string }> = [
   { value: "monthTotal", label: "区切りの合計", description: "区切り（月）の合計を決めます。日の額は合計を日数で割って決まります" },
   { value: "perDay", label: "1日の額", description: "毎日同じ額です。週の予算は、その額×日数になります" },
   { value: "dayTypes", label: "日の種類ごと", description: "仕事日・休日など、日の種類ごとに額を決めます" },
+  { value: "none", label: "使わない", description: "使った額を表示します" },
 ];
 const WEEKDAY_NAMES = ["月", "火", "水", "木", "金", "土", "日"];
 
@@ -51,7 +53,7 @@ function initialForm(settings: Settings, today: string) {
   const pattern = rule?.kind === "dayTypes" ? rule.pattern : null;
   const seq = pattern?.kind === "cycle" ? pattern.sequence : [];
   return {
-    method: (!rule ? "auto" : rule.kind) as Method,
+    method: (settings.budgetMode === "none" ? "none" : !rule ? "auto" : rule.kind) as Method,
     total: rule?.kind === "monthTotal" ? rule.amount : (null as number | null),
     perDay: rule?.kind === "perDay" ? rule.amount : (null as number | null),
     types,
@@ -120,11 +122,15 @@ export function BudgetRuleView({ settings, today, onSave, onBack, showToast, onO
   const save = async () => {
     setBusy(true);
     try {
-      if (method === "auto") {
-        await onSave({ ...settings, budgetMode: "auto" });
+      const resume = settings.budgetMode === "none" ? { yutoriResumeFrom: addDays(weekStartOf(today, settings.weekStart), 7) } : {};
+      if (method === "none") {
+        await onSave({ ...settings, budgetMode: "none" });
+        showToast("予算を使わない設定にしました");
+      } else if (method === "auto") {
+        await onSave({ ...settings, ...resume, budgetMode: "auto" });
         showToast("今の区切りの予算を、自動の計算に戻します", 5000);
       } else if (entry) {
-        await onSave({ ...settings, budgetMode: "manual", budgetPlans: withPlan(basePlans, entry) });
+        await onSave({ ...settings, ...resume, budgetMode: "manual", budgetPlans: withPlan(basePlans, entry) });
         showToast(!already ? "今の区切りから、この予算で数えます" : when === "today" ? "今日から、この予算で数えます" : "次の区切りから、この予算で数えます", 5000);
       }
       onBack();
@@ -148,8 +154,8 @@ export function BudgetRuleView({ settings, today, onSave, onBack, showToast, onO
     }
   };
 
-  const unchangedAuto = method === "auto" && !isManualBudget(settings);
-  const canSave = !busy && (method === "auto" ? !unchangedAuto : entry !== null);
+  const unchangedAuto = method === "auto" && settings.budgetMode !== "none" && !isManualBudget(settings);
+  const canSave = !busy && (method === "none" ? settings.budgetMode !== "none" : method === "auto" ? !unchangedAuto : entry !== null);
   const setType = (id: string, patch: Partial<DayType>) => setTypes((list) => list.map((t) => (t.id === id ? { ...t, ...patch } : t)));
 
   return (

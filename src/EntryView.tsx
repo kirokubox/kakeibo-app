@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { RecordingFieldsContext } from "./recordingFields";
+import { useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { savePlannedPaid } from "./plannedStore";
 import { AccountPanel } from "./AccountPanel";
 import { AmountPad } from "./AmountPad";
@@ -350,7 +351,10 @@ export function EntryView({ mode, today, simpleMode = false, showToast, onChange
   const fromAccount = accountList.find((a) => a.id === tdraft.fromId);
   const toAccount = accountList.find((a) => a.id === tdraft.toId);
   // タグの行：支出なら分類（固定費も）に関係なく出す（v3.0.0）。タグが1つも無くても「＋ タグを追加」は出す
-  const showTags = !isTransfer && canTag(draft.type);
+  const fields = useContext(RecordingFieldsContext);
+  const showMemo = fields.memo !== false;
+  const showReimbursement = fields.reimbursement !== false;
+  const showTags = fields.tags !== false && !isTransfer && canTag(draft.type);
   const tagList = showTags ? activeTags(tagDefs).filter((tag) => !tag.hidden) : [];
   const dirty = JSON.stringify({ isTransfer, draft, tdraft, reimb, settlesTxId }) !== initialJson || JSON.stringify(repeat) !== initialRepeatJson || actual || reserveId !== initialReserveId;
 
@@ -1005,9 +1009,9 @@ export function EntryView({ mode, today, simpleMode = false, showToast, onChange
         { label: "削除", onSelect: () => setSheet("deleteRec"), danger: true },
       ]
     : [
-        ...(simpleMode && !isTransfer && draft.type === "expense" ? [{ label: "立替", onSelect: () => setSheet("reimb") }] : []),
+        ...(simpleMode && showReimbursement && !isTransfer && draft.type === "expense" ? [{ label: "立替", onSelect: () => setSheet("reimb") }] : []),
         ...(simpleMode && reserveRow ? [{ label: "取り置きから払う", onSelect: () => setSheet("reserve") }] : []),
-        ...(simpleMode && settleRow ? [{ label: "返金した立替", onSelect: () => setSheet("settle") }] : []),
+        ...(simpleMode && showReimbursement && settleRow ? [{ label: "返金した立替", onSelect: () => setSheet("settle") }] : []),
         ...(onOpenPayroll && !isEdit ? [{ label: "給料明細から入力", onSelect: () => onOpenPayroll({}) }] : []),
         { label: "よく使う入力に登録", onSelect: () => void registerFavorite() },
         ...(isEdit
@@ -1332,8 +1336,12 @@ export function EntryView({ mode, today, simpleMode = false, showToast, onChange
                     type="button"
                     className="secondary-btn hint-btn"
                     onClick={() => {
-                      if (transferHint) setTdraft((d) => applyTransferHint(d, transferHint));
-                      else if (entryHint) setDraft((d) => applyHint(d, entryHint));
+                      if (transferHint) setTdraft((d) => ({ ...applyTransferHint(d, transferHint), ...(!showMemo ? { memo: d.memo } : {}) }));
+                      else if (entryHint) setDraft((d) => ({
+                        ...applyHint(d, entryHint),
+                        ...(!showMemo ? { memo: d.memo } : {}),
+                        ...(fields.tags === false ? { tagIds: d.tagIds } : {}),
+                      }));
                     }}
                   >
                     合わせる
@@ -1365,7 +1373,7 @@ export function EntryView({ mode, today, simpleMode = false, showToast, onChange
                 </div>
               )}
 
-              {memoFocused && index && !isTransfer && (
+              {showMemo && memoFocused && index && !isTransfer && (
                 <ul className="suggest-bar" aria-label="メモの語の候補" ref={setRowRef("memoSuggest")}>
                   {memoSuggestions.length === 0 && <li className="suggest-empty">{currentWord(draft.memo) === "" && draft.memo !== "" ? "続きを打つと、過去の語が候補に出ます" : "候補なし"}</li>}
                   {memoSuggestions.map((w) => (
@@ -1382,7 +1390,7 @@ export function EntryView({ mode, today, simpleMode = false, showToast, onChange
                   ))}
                 </ul>
               )}
-              <div className="entry-row memo-row" ref={setRowRef("memo")}>
+              {showMemo && <div className="entry-row memo-row" ref={setRowRef("memo")}>
                 <label className="entry-label" htmlFor="entry-memo">
                   メモ
                 </label>
@@ -1402,9 +1410,9 @@ export function EntryView({ mode, today, simpleMode = false, showToast, onChange
                   onBlur={() => setMemoFocused(false)}
                   onChange={(e) => patchCommon({ memo: e.target.value.replace(/\n/g, " ") })}
                 />
-              </div>
+              </div>}
 
-              {!simpleMode && !isTransfer && draft.type === "expense" && (
+              {!simpleMode && showReimbursement && !isTransfer && draft.type === "expense" && (
                 <button
                   type="button"
                   ref={setRowRef("reimb")}
@@ -1441,7 +1449,7 @@ export function EntryView({ mode, today, simpleMode = false, showToast, onChange
                 </>
               )}
 
-              {!simpleMode && settleRow && (
+              {!simpleMode && showReimbursement && settleRow && (
                 <>
                   <button type="button" ref={setRowRef("settle")} className="entry-row tap settle-row" onClick={() => setSheet("settle")}>
                     <span className="entry-label settle-label">返金した立替</span>

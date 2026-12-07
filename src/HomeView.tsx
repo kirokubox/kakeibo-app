@@ -160,7 +160,7 @@ export function HomeView({ tabBar, today, version, settings, onOpenSettings, onO
     if (bundle && cancellationChecks(bundle.subscriptionReviews).some(({ item }) => !item.cancellation?.confirmedAt)) {
       notices.push({ key: "subscription-cancellation", text: "解約を確かめる", action: { label: "確かめる", run: onGoSummary } });
     }
-    if (bundle && isReviewDue(bundle.subscriptionReviews, bundle.transactions, today, subscriptionMatcher(settings.subscriptionTarget, bundle.categories, tagDefs))) {
+    if (bundle && isReviewDue(bundle.subscriptionReviews, bundle.transactions, today, subscriptionMatcher(settings.recordingFields?.tags === false ? undefined : settings.subscriptionTarget, bundle.categories, tagDefs))) {
       notices.push({ key: "subscription", text: "サブスクを見直す時期です", action: { label: "見直す", run: onGoSummary } });
     }
     for (const d of dueNotices) {
@@ -183,7 +183,7 @@ export function HomeView({ tabBar, today, version, settings, onOpenSettings, onO
       });
     }
     if (bundle) {
-      for (const n of yutoriNotices(bundle.reserves, bundle.reserveMoves, summary.usable.usable)) {
+      for (const n of settings.budgetMode === "none" ? [] : yutoriNotices(bundle.reserves, bundle.reserveMoves, summary.usable.usable)) {
         if (n.kind === "fill") {
           notices.push({
             key: "yutori-fill",
@@ -231,6 +231,7 @@ export function HomeView({ tabBar, today, version, settings, onOpenSettings, onO
             <BudgetSwitchCard
               week={{
                 week: summary.week,
+                withoutBudget: settings.budgetMode === "none",
                 bars: summary.week.bars,
                 dayAmounts: summary.week.dayAmounts,
                 dayTypeIds: summary.week.dayTypeIds,
@@ -251,6 +252,7 @@ export function HomeView({ tabBar, today, version, settings, onOpenSettings, onO
                   ? null
                   : {
                       month: summary.month,
+                      withoutBudget: settings.budgetMode === "none",
                       hasData: summary.hasTransactions,
                       onRecalc: recalc("month"),
                       onOpenPayroll,
@@ -300,7 +302,7 @@ export function HomeView({ tabBar, today, version, settings, onOpenSettings, onO
                 <Icon name="chevron-right" size={18} />
               </span>
             </button>}
-            {!settings.simpleMode && outstanding.count > 0 && (
+            {outstanding.count > 0 && (!settings.simpleMode || settings.recordingFields?.reimbursement === false) && (
               <button type="button" className="link-row" onClick={() => setPage("outstanding")}>
                 <span>未回収の立替</span>
                 <span className="link-row-value">

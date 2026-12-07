@@ -82,6 +82,7 @@ export interface YutoriPlan {
  */
 export function planYutori(ctx: YutoriContext): YutoriPlan {
   const out: YutoriPlan = { reserves: [], reserveMoves: [] };
+  if (ctx.settings.budgetMode === "none") return out;
   let reserve = ctx.reserves.find((r) => r.id === YUTORI_ID);
   if (!reserve) {
     if (!ctx.transactions.some((t) => t.deletedAt === null)) return out;
@@ -95,7 +96,8 @@ export function planYutori(ctx: YutoriContext): YutoriPlan {
   const spent = spendByTx(ctx.reserveMoves);
   const fixed = fixedCategoryIds(ctx.categories);
   const existing = new Map(ctx.reserveMoves.map((m) => [m.id, m]));
-  for (const span of yutoriWeeks(ctx, setting.since)) {
+  const since = ctx.settings.yutoriResumeFrom && ctx.settings.yutoriResumeFrom > setting.since ? ctx.settings.yutoriResumeFrom : setting.since;
+  for (const span of yutoriWeeks(ctx, since)) {
     const budget = weekBudgetAmount(ctx.settings, ctx.snapshots, span);
     if (budget === null) continue;
     const surplus = budget - variableSpent(txs, span, spent, fixed);

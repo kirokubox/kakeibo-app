@@ -394,3 +394,9 @@ test("給料日を基準に選んだ月と直前の区切りを求める", () =>
     sameDay: false,
   });
 });
+
+test("年のグラフには選択年以前の明細がある年だけ出す", () => {
+  const period = periodAround("year", "2026-12-07");
+  const transactions = [tx("before", { date: "2024-12-05" }), tx("later", { date: "2027-01-01" })];
+  assert.deepEqual(summaryTrendRanges(period, transactions, "monday"), [{ start: "2024-01-01", end: "2024-12-31" }]);
+});

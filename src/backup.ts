@@ -498,7 +498,8 @@ function checkSettings(s: unknown): string | null {
     reqYen(s, "defenseFund", at),
     reqEnum(s, "budgetMonthBoundary", ["payday", "calendar"], at),
     // 版0.9.0 までのファイルには無い（無ければ auto・null として読む）
-    s.budgetMode === undefined ? null : reqEnum(s, "budgetMode", ["auto", "manual"], at),
+    s.yutoriResumeFrom === undefined ? null : reqDate(s, "yutoriResumeFrom", at),
+    s.budgetMode === undefined ? null : reqEnum(s, "budgetMode", ["auto", "manual", "none"], at),
     s.monthlyBudget === undefined || s.monthlyBudget === null || (isYen(s.monthlyBudget) && (s.monthlyBudget as number) > 0) ? null : `${at}.monthlyBudget が null または1円以上の整数ではありません`,
     // v1.5.0（日ごとの予算）より前のファイルには無い
     checkBudgetPlans(s.budgetPlans, at),
@@ -507,8 +508,13 @@ function checkSettings(s: unknown): string | null {
     reqEnum(s, "weekStart", ["monday", "sunday"], at),
     s.simpleMode === undefined || typeof s.simpleMode === "boolean" ? null : `${at}.simpleMode が true/false ではありません`,
     checkSubscriptionTarget(s.subscriptionTarget),
+    opt(s, "subscriptionTargetReset", at, isBool, "true/false"),
+    s.recordingFields === undefined ? null : isRecord(s.recordingFields)
+      ? first(...(["tags", "memo", "reimbursement"] as const).map((key) => opt(s.recordingFields as Record<string, unknown>, key, at, isBool, "true/false")))
+      : "settings.recordingFields が不正です",
     opt(s, "paydayConfigured", at, isBool, "true/false"),
     s.summaryMonthStart === undefined ? null : reqEnum(s, "summaryMonthStart", ["calendar", "payday"], at),
+    opt(s, "hideSummaryAdjustmentByDefault", at, isBool, "true/false"),
     opt(s, "summaryTagSplit", at, isBool, "true/false"),
     s.hiddenSummarySections === undefined || (Array.isArray(s.hiddenSummarySections) && s.hiddenSummarySections.every((key: unknown) => typeof key === "string")) ? null : `${at}.hiddenSummarySections が文字列の配列ではありません`,
     s.summarySectionOrder === undefined || (Array.isArray(s.summarySectionOrder) && s.summarySectionOrder.every((key: unknown) => typeof key === "string")) ? null : `${at}.summarySectionOrder が文字列の配列ではありません`,

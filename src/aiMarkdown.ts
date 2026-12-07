@@ -27,6 +27,7 @@ export interface AiMarkdownInput {
   budgetSnapshots: readonly BudgetSnapshot[];
   /** 自分で作るタグ（v3.0.0）。消したタグは書き出さない */
   tags: readonly TagDef[];
+  includeEmptyTagColumn?: boolean;
 }
 
 /** 表のセルに入れる文字：`|` は `\|`、改行は `<br>`、前後の空白は除く */
@@ -104,6 +105,7 @@ export function buildAiMarkdown(input: AiMarkdownInput): string {
   const kinds = moneyKindBreakdown(inPeriod, range, fixed);
   const kindAmount = (k: string) => kinds.rows.find((r) => r.key === k)?.amount ?? 0;
   const active = activeTags(input.tags);
+  const tagColumn = input.includeEmptyTagColumn !== false || inPeriod.some((t) => tagsOfTx(t, active).length > 0);
   const tagSpend = tagSpendBreakdown(inPeriod, range, fixed, active);
   out.push("## 期間のまとめ", "");
   out.push(
@@ -172,9 +174,9 @@ export function buildAiMarkdown(input: AiMarkdownInput): string {
       const account =
         t.type === "transfer" ? `${accountNames.get(t.accountId) ?? "資産不明"} → ${accountNames.get(t.toAccountId ?? "") ?? "資産不明"}` : (accountNames.get(t.accountId) ?? "資産不明");
       const amount = t.type === "adjustment" ? signedYen(t.amount) : yen(t.amount);
-      return [t.date, TYPE_LABELS[t.type], category, t.content, amount, tagsOfTx(t, active).map((d) => d.name).join("・"), t.memo, account, notesOf(t, byId, reserveNames, reserveSpend).join("／")];
+      return [t.date, TYPE_LABELS[t.type], category, t.content, amount, ...(tagColumn ? [tagsOfTx(t, active).map((d) => d.name).join("・")] : []), t.memo, account, notesOf(t, byId, reserveNames, reserveSpend).join("／")];
     });
-    out.push(table(["日付", "種類", "分類", "内容", "金額", "タグ", "メモ", "資産", "補足"], rows), "");
+    out.push(table(["日付", "種類", "分類", "内容", "金額", ...(tagColumn ? ["タグ"] : []), "メモ", "資産", "補足"], rows), "");
     out.push(`> ${inPeriod.length}件。金額は記録した額（立替・返金を除く前）。残高修正の金額は増えたら＋、減ったら−。`, "");
   }
 

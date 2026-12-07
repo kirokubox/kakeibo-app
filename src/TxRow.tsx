@@ -1,3 +1,4 @@
+import { RecordingFieldsContext } from "./recordingFields";
 import { useContext } from "react";
 import { categoryNames } from "./entryLogic";
 import { formatYen } from "./money";
@@ -21,6 +22,7 @@ interface Props {
 export function TxRow({ tx, accountNames, categories, onSelect, balanceAfter, planned }: Props) {
   const recurringLabels = useContext(RecurringLabelsContext);
   const tagDefs = useContext(TagDefsContext);
+  const fields = useContext(RecordingFieldsContext);
   const names = categoryNames(categories, tx.categoryId);
   const left =
     tx.type === "transfer" ? { top: "振替", bottom: "" } : tx.type === "adjustment" ? { top: "残高修正", bottom: "" } : { top: names?.parent ?? "分類なし", bottom: names?.child ?? "" };
@@ -51,7 +53,7 @@ export function TxRow({ tx, accountNames, categories, onSelect, balanceAfter, pl
         {planned && <span className="tag-mark estimated">予定</span>}
         {tx.estimated && <span className="tag-mark estimated">見込み</span>}
         {/* 自分で作るタグ（v3.0.0）。色は付けず1色（色はグラフだけ） */}
-        {tx.type === "expense" && tagsOfTx(tx, tagDefs).map((t) => <span key={t.id} className="tag-mark user-tag">{t.name}</span>)}
+        {fields.tags !== false && tx.type === "expense" && tagsOfTx(tx, tagDefs).map((t) => <span key={t.id} className="tag-mark user-tag">{t.name}</span>)}
         {balanceAfter !== undefined && <span className={`tx-balance${balanceAfter < 0 ? " neg" : ""}`}>残高 {formatYen(balanceAfter)}</span>}
       </span>
     </button>

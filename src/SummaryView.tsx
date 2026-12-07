@@ -210,7 +210,9 @@ export function SummaryView({ tabBar, today, weekStart, settings, version, focus
 
   const changeKind = (k: SummaryPeriodKind) => setPeriod((p) => periodAround(k, switchDay(p, today, weekStart, paydayBoundary), p, weekStart, paydayBoundary));
   const shift = (n: number) => setPeriod((p) => shiftSummaryPeriod(p, n, paydayBoundary));
-  const visible = (key: string) => isSummarySectionVisible(settings, key);
+  const sectionAvailable = (key: string) => (key !== "budget" || settings.budgetMode !== "none")
+    && (key !== "tag" || settings.recordingFields?.tags !== false);
+  const visible = (key: string) => sectionAvailable(key) && isSummarySectionVisible(settings, key);
   const toggleSection = (key: string) => {
     const hidden = hiddenSummarySections(settings);
     void onSettingsChange({ ...settings, summaryTagSplit: true, hiddenSummarySections: hidden.includes(key) ? hidden.filter((item) => item !== key) : [...hidden, key] });
@@ -325,7 +327,7 @@ export function SummaryView({ tabBar, today, weekStart, settings, version, focus
   if (selectedTag && data && txs && categories) {
     const label = focusLabel(selectedTag, tagDefs);
     const detail = focusDetail(txs, categories, selectedTag, range, fixed, tagDefs);
-    const inner = selectedTag.kind === "money" && selectedTag.key !== "deduction" ? tagSpendBreakdown(txs, range, fixed, tagDefs, selectedTag.key) : null;
+    const inner = settings.recordingFields?.tags !== false && selectedTag.kind === "money" && selectedTag.key !== "deduction" ? tagSpendBreakdown(txs, range, fixed, tagDefs, selectedTag.key) : null;
     const innerRows = inner ? inner.rows.filter((r) => r.amount > 0) : [];
     const tagTrend = selectedTag.kind === "tag" ? trendRanges.map((span) => focusDetail(txs, categories, selectedTag, span, fixed, tagDefs).total) : null;
     const tagHistory = selectedTag.kind === "tag"
@@ -392,7 +394,7 @@ export function SummaryView({ tabBar, today, weekStart, settings, version, focus
               </ul>
             )}
           </section>
-          {tagTrend && (
+          {tagTrend && trendLabels.length > 0 && (
             <section className="card summary-section" aria-label={`${trendUnit}ごとの推移`}>
               <h2>{trendUnit}ごとの推移</h2>
               <SelectableChart key={`${chartKey}:${tagId}`} labels={trendDetails}
@@ -483,7 +485,7 @@ export function SummaryView({ tabBar, today, weekStart, settings, version, focus
               </>}
             </dl>
           </section>
-          <section className="card summary-section" aria-label={`${trendUnit}ごとの推移`}>
+          {trendLabels.length > 0 && <section className="card summary-section" aria-label={`${trendUnit}ごとの推移`}>
             <h2>{trendUnit}ごとの推移</h2>
             <SelectableChart key={`${chartKey}:${step.id}`} labels={trendDetails}
               rows={(i) => [{ key: "v", label: step.name, value: trend[i] }]}>
@@ -491,7 +493,7 @@ export function SummaryView({ tabBar, today, weekStart, settings, version, focus
                 series={[{ key: "v", label: step.name, color: kind === "expense" ? EXPENSE : INCOME, values: trend }]}
                 ariaLabel={`${step.name}の${trendUnit}ごとの推移`} {...selection} />}
             </SelectableChart>
-          </section>
+          </section>}
           <h2 className="list-group-title">この期間の明細（{items.length}件）</h2>
           {groups.map((g) => (
             <DayGroup key={g.date} group={g} accountNames={accountNames} categories={categories} onSelect={select} />
@@ -634,12 +636,14 @@ export function SummaryView({ tabBar, today, weekStart, settings, version, focus
                 <SpendBar key={r.key} label={MONEY_KIND_LABELS[r.key]} color={KIND_COLORS[r.key]} amount={r.amount} ratio={r.ratio} onClick={() => setSelectedTag({ kind: "money", key: r.key })} />
               ))}
             </ul>
+            {trendLabels.length > 0 && <>
             <h3>{trendUnit}ごとの推移（お金の種類）</h3>
             <SelectableChart key={chartKey} labels={trendDetails}
               rows={(i) => series.map((item) => ({ ...item, value: item.values[i] }))}>
               {(selection) => <BarChart labels={trendLabels} series={series} stacked ariaLabel="お金の種類別の推移" {...selection} />}
             </SelectableChart>
             <Legend items={series} />
+            </>}
           </section>
           );
         })()}
@@ -680,7 +684,7 @@ export function SummaryView({ tabBar, today, weekStart, settings, version, focus
           </section>
         )}
 
-        {visible("income") && data && (
+        {visible("income") && data && trendLabels.length > 0 && (
           <section className="card summary-section" aria-label={`${trendUnit}ごとの収入と支出`} style={{ order: sectionOrder.indexOf("income") + 1 }}>
             <h2>{trendUnit}ごとの収入と支出</h2>
             <SelectableChart key={chartKey} labels={trendDetails} rows={(i) => {
@@ -714,7 +718,7 @@ export function SummaryView({ tabBar, today, weekStart, settings, version, focus
           </SelectableChart>
         </section>}
 
-        {visible("asset") && assets && (
+        {visible("asset") && assets && trendLabels.length > 0 && (
           <section className="card summary-section" aria-label="資産の残高の推移" style={{ order: sectionOrder.indexOf("asset") + 1 }}>
             <h2>資産の残高の推移（{trendUnit}末）</h2>
             <SelectableChart key={chartKey} labels={trendDetails}
@@ -784,7 +788,9 @@ export function SummaryView({ tabBar, today, weekStart, settings, version, focus
               onChanged={onChanged}
               tags={data.tags}
               target={settings.subscriptionTarget}
-              onTarget={(subscriptionTarget) => onSettingsChange({ ...settings, subscriptionTarget })}
+              allowTags={settings.recordingFields?.tags !== false}
+              targetReset={settings.subscriptionTargetReset}
+              onTarget={(subscriptionTarget) => onSettingsChange({ ...settings, subscriptionTarget, subscriptionTargetReset: false })}
               onRecordExpense={onRecordSubscriptionExpense}
             />
           </div>
@@ -792,7 +798,7 @@ export function SummaryView({ tabBar, today, weekStart, settings, version, focus
         <section className="card summary-section" aria-label="表示する項目" style={{ order: SUMMARY_SECTIONS.length + 1 }}>
           <button type="button" className="setting-row" onClick={() => setShowSections((current) => !current)}><span className="setting-label">表示する項目</span><Icon name="chevron-right" size={18} /></button>
           {showSections && <div className="summary-section-choices">
-            {sectionOrder.map((key) => {
+            {sectionOrder.filter(sectionAvailable).map((key) => {
               const label = SUMMARY_SECTIONS.find(([item]) => item === key)?.[1] ?? key;
               return <div key={key} className={`summary-order-row${dropTarget === key ? " drop-target" : ""}`} data-summary-key={key}>
                 <button type="button" className="setting-row" aria-pressed={visible(key)} onClick={() => toggleSection(key)}><span className="setting-label">{label}</span><span className="setting-value">{visible(key) ? "オン" : "オフ"}</span></button>

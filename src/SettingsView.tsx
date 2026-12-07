@@ -1,3 +1,6 @@
+import { outstandingGroups, outstandingSummary } from "./reimburseLogic";
+import { DEFAULT_SUBSCRIPTION_TARGET } from "./subscriptionLogic";
+import { txTagIds } from "./tagLogic";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { TagListView } from "./TagListView";
 import { AiExportCard } from "./AiExportCard";
@@ -31,7 +34,7 @@ import { exportBackup, getAll, getAllData, requestPersistentStorage, writeImport
 import type { PersistenceState } from "./storage";
 import { DATA_STORE_NAMES } from "./types";
 import { useToast } from "./Toast";
-import type { BackupFile, BackupSource, BudgetMonthBoundary, HolidayShift, HomeMainFigure, Payroll, Settings, WeekStart } from "./types";
+import type { BackupFile, BackupSource, BudgetMonthBoundary, HolidayShift, HomeMainFigure, Payroll, RecordingField, Settings, WeekStart } from "./types";
 
 interface Props {
   settings: Settings;
@@ -173,6 +176,35 @@ export function SettingsView({ settings, initialTarget = null, notify, persisten
     }
   };
 
+  const changeRecordingField = async (field: RecordingField, enabled: boolean) => {
+    const patch: Partial<Settings> = { recordingFields: { ...settings.recordingFields, [field]: enabled } };
+    if (field === "tags" && !enabled && settings.subscriptionTarget?.kind === "tag") {
+      patch.subscriptionTarget = DEFAULT_SUBSCRIPTION_TARGET;
+      patch.subscriptionTargetReset = true;
+    }
+    if (enabled) {
+      await change(patch);
+      return;
+    }
+    try {
+      const transactions = (await getAll("transactions")).filter((tx) => tx.deletedAt === null);
+      const counts = {
+        tags: () => transactions.filter((tx) => txTagIds(tx).length > 0).length,
+        memo: () => transactions.filter((tx) => tx.memo.trim()).length,
+        reimbursement: () => transactions.filter((tx) => tx.reimbursement || tx.settles).length,
+      };
+      const count = counts[field]();
+      const outstanding = field === "reimbursement" ? outstandingSummary(outstandingGroups(transactions)).count : 0;
+      const notices = [
+        ...(count ? [`入っている${count}件は残ります。オンに戻すとまた出ます`] : []),
+        ...(outstanding ? [`未回収の立替が${outstanding}件あります。回収するまでホームに出ます`] : []),
+      ];
+      await change(patch, notices.join("。") || "保存しました");
+    } catch (error) {
+      setMessage({ kind: "error", text: `保存できませんでした：${error instanceof Error ? error.message : "不明なエラー"}` });
+    }
+  };
+
   const handleExport = async () => {
     setBusy(true);
     setMessage(null);
@@ -271,7 +303,7 @@ export function SettingsView({ settings, initialTarget = null, notify, persisten
   }
   const today = todayKey();
   const budgetRule = isManualBudget(settings) ? ruleAt(resolvePlans(settings), today) : null;
-  const budgetRuleLabel = !isManualBudget(settings)
+  const budgetRuleLabel = settings.budgetMode === "none" ? "使わない" : !isManualBudget(settings)
     ? "自動"
     : budgetRule?.kind === "perDay"
       ? "1日の額"
@@ -389,7 +421,7 @@ export function SettingsView({ settings, initialTarget = null, notify, persisten
           <h2>表示</h2>
           <div className="setting-list">
             <SwitchRow label="かんたん表示" checked={settings.simpleMode === true} onChange={(v) => void change({ simpleMode: v })} />
-            <SettingRow label="ホームの主な数字" value={settings.homeMainFigure === "remaining" ? "今週あと◯円" : "今週使った額"} onClick={() => setSheet("figure")} />
+            {settings.budgetMode !== "none" && <SettingRow label="ホームの主な数字" value={settings.homeMainFigure === "remaining" ? "今週あと◯円" : "今週使った額"} onClick={() => setSheet("figure")} />}
             <SettingRow label="週の始まり" value={settings.weekStart === "sunday" ? "日曜" : "月曜"} onClick={() => setSheet("weekStart")} />
           </div>
         </section>
@@ -402,6 +434,16 @@ export function SettingsView({ settings, initialTarget = null, notify, persisten
             <SettingRow label="収入の分類" value="" onClick={() => setPage("income")} />
             <SettingRow label="分類の目安" value="" onClick={() => setBudgetPage("targets")} />
             <SettingRow label="タグ" value="" onClick={() => setInputPage({ page: "tags" })} />
+          </div>
+        </section>
+
+        <section className="card settings-group" aria-label="記録する項目">
+          <h2>記録する項目</h2>
+          <div className="setting-list">
+            {([["tags", "タグ"], ["memo", "メモ"], ["reimbursement", "立替"]] as const).map(([field, label]) => (
+              <SwitchRow key={field} label={label} checked={settings.recordingFields?.[field] !== false}
+                onChange={(enabled) => void changeRecordingField(field, enabled)} />
+            ))}
           </div>
         </section>
 

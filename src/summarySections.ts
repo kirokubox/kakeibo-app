@@ -30,7 +30,8 @@ const SIMPLE_VISIBLE = new Set(["category", "income", "asset"]);
 export function hiddenSummarySections(settings: Settings): string[] {
   if (settings.hiddenSummarySections !== undefined) return !settings.summaryTagSplit && settings.hiddenSummarySections.includes("tag") && !settings.hiddenSummarySections.includes("moneyType")
     ? [...settings.hiddenSummarySections, "moneyType"] : settings.hiddenSummarySections;
-  return settings.simpleMode ? SUMMARY_SECTIONS.map(([key]) => key).filter((key) => !SIMPLE_VISIBLE.has(key)) : [];
+  if (settings.simpleMode) return SUMMARY_SECTIONS.map(([key]) => key).filter((key) => !SIMPLE_VISIBLE.has(key));
+  return settings.hideSummaryAdjustmentByDefault ? ["adjust"] : [];
 }
 
 export function isSummarySectionVisible(settings: Settings, key: string): boolean {

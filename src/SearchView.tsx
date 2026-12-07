@@ -1,3 +1,4 @@
+import { RecordingFieldsContext } from "./recordingFields";
 import { useContext, useDeferredValue, useMemo, useState } from "react";
 import { TagDefsContext } from "./tagStore";
 import { AdjustSheet } from "./AdjustSheet";
@@ -56,7 +57,9 @@ export function SearchView({ today, version, onBack, onEdit, onChanged }: Props)
   const [toast, showToast] = useToast();
 
   // 打つたびに全件から探す。入力欄の反応を先にして、結果は少し遅れて更新する
-  const deferred = useDeferredValue(filter);
+  const showTags = useContext(RecordingFieldsContext).tags !== false;
+  const visibleFilter = useMemo(() => showTags ? filter : { ...filter, tags: [] }, [filter, showTags]);
+  const deferred = useDeferredValue(visibleFilter);
   const tagDefs = useContext(TagDefsContext);
   const activeTagIds = useMemo(() => new Set(tagDefs.map((d) => d.id)), [tagDefs]);
   const index = useMemo(() => (data ? buildSearchIndex(data.transactions) : []), [data]);
@@ -65,7 +68,7 @@ export function SearchView({ today, version, onBack, onEdit, onChanged }: Props)
   const totals = useMemo(() => searchTotals(results, applied), [results, applied]);
   const groups = useMemo(() => groupByDay(results, undefined, applied), [results, applied]);
   const accountNames = useMemo(() => new Map((data?.accounts ?? []).map((a) => [a.id, a.name])), [data]);
-  const chips = useMemo(() => (data ? filterChips(filter, data.accounts, data.categories, today, data.tags) : []), [data, filter, today]);
+  const chips = useMemo(() => (data ? filterChips(visibleFilter, data.accounts, data.categories, today, data.tags) : []), [data, visibleFilter, today]);
   const any = hasAnyCondition(deferred);
 
   const update = (patch: Partial<SearchFilter>) => {
@@ -149,7 +152,7 @@ export function SearchView({ today, version, onBack, onEdit, onChanged }: Props)
         {any && data && results.length === 0 && <p className="empty-note">見つかりませんでした</p>}
         <div className="fab-space" aria-hidden="true" />
       </main>
-      {sheet && data && <FilterSheet filter={filter} accounts={data.accounts} categories={data.categories} count={results.length} onApply={update} onClose={() => setSheet(false)} />}
+      {sheet && data && <FilterSheet filter={visibleFilter} accounts={data.accounts} categories={data.categories} count={results.length} onApply={update} onClose={() => setSheet(false)} />}
       {adjusting && data?.accounts.find((a) => a.id === adjusting.accountId) && (
         <AdjustSheet account={data.accounts.find((a) => a.id === adjusting.accountId)!} mode={{ kind: "edit", tx: adjusting }} today={today} showToast={showToast} onChanged={onChanged} onClose={() => setAdjusting(null)} />
       )}
@@ -170,6 +173,7 @@ interface FilterSheetProps {
 /** 絞り込みのシート（選ぶとすぐ反映する） */
 function FilterSheet({ filter, accounts, categories, count, onApply, onClose }: FilterSheetProps) {
   const onChange = onApply;
+  const showTags = useContext(RecordingFieldsContext).tags !== false;
   const tagDefs = useContext(TagDefsContext);
   const tagChoices: TagChoice[] = [...tagDefs.map((d) => d.id), NO_TAG_CHOICE];
   const [includeHidden, setIncludeHidden] = useState(false);
@@ -212,6 +216,7 @@ function FilterSheet({ filter, accounts, categories, count, onApply, onClose }: 
           </div>
         </div>
 
+        {showTags && (
         <div className="field">
           <span className="field-label">タグ</span>
           <div className="chips">
@@ -222,6 +227,7 @@ function FilterSheet({ filter, accounts, categories, count, onApply, onClose }: 
             ))}
           </div>
         </div>
+        )}
 
         <div className="field">
           <span className="field-label">金額（円）</span>

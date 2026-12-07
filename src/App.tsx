@@ -1,3 +1,4 @@
+import { RecordingFieldsContext } from "./recordingFields";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { defaultSettings } from "./constants";
 import { AssetsView } from "./AssetsView";
@@ -312,13 +313,15 @@ export default function App() {
   return (
     <RecurringLabelsContext.Provider value={recurringLabels}>
       <TagDefsContext.Provider value={tagDefs}>
-      {loadError && (
-        <p className="notice danger app-error" role="alert">
-          {loadError}
-        </p>
-      )}
-      {body}
-      {toast}
+        <RecordingFieldsContext.Provider value={settings.recordingFields ?? {}}>
+          {loadError && (
+            <p className="notice danger app-error" role="alert">
+              {loadError}
+            </p>
+          )}
+          {body}
+          {toast}
+        </RecordingFieldsContext.Provider>
       </TagDefsContext.Provider>
     </RecurringLabelsContext.Provider>
   );

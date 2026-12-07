@@ -78,6 +78,7 @@ function shortDay(date: string): string {
 }
 
 interface Common {
+  withoutBudget?: boolean;
   /** 予算を再設定(まだ決まっていなければ決める) */
   onRecalc: () => Promise<void>;
   onOpenPayroll?: () => void;
@@ -179,12 +180,18 @@ type BarExtras = Pick<BarProps, "dayAmounts" | "dayTypeIds" | "onPickDay">;
 const CAPPED_NOTE = "予算より使える額が少ないため、使える額で出しています";
 
 /** 一番大きい数字のカード(今週)。設定 homeMainFigure で「あと◯円」か「使った額」を大きく出す */
-export function WeekCard({ week, bars, dayAmounts, dayTypeIds, onPickDay, topCategories, figure, today, hasData, onRecalc, onOpenRule, limitText, manual, switcher, changeNote, simple = false }: Common & BarExtras & { week: BudgetFigure; bars: BarProps["bars"]; topCategories: Array<{ id: string | null; name: string; amount: number }>; figure: HomeMainFigure; today: string; hasData: boolean; /** かんたん表示：予算の決め直しの「…」を出さない */ simple?: boolean }) {
+export function WeekCard({ week, bars, dayAmounts, dayTypeIds, onPickDay, topCategories, figure, today, hasData, onRecalc, onOpenRule, limitText, manual, switcher, changeNote, withoutBudget = false, simple = false }: Common & BarExtras & { week: BudgetFigure; bars: BarProps["bars"]; topCategories: Array<{ id: string | null; name: string; amount: number }>; figure: HomeMainFigure; today: string; hasData: boolean; /** かんたん表示：予算の決め直しの「…」を出さない */ simple?: boolean }) {
   const budget = week.budget;
   return (
     <section className="card home-card main-card" aria-label="今週">
-      <CardHead switcher={switcher} label="今週" period={periodLabel(week.start, week.end)} menu={<RecalcMenu label="今週の予算" onRecalc={!simple && !manual ? onRecalc : undefined} onOpenRule={onOpenRule} />} />
-      {week.remaining === null || budget === null ? (
+      <CardHead switcher={switcher} label="今週" period={periodLabel(week.start, week.end)} menu={<RecalcMenu label="今週の予算" onRecalc={!withoutBudget && !simple && !manual ? onRecalc : undefined} onOpenRule={onOpenRule} />} />
+      {withoutBudget ? (
+        <>
+          <span className="home-big">今週使った額 {formatYen(week.spent)}</span>
+          <DayBars bars={bars} today={today} />
+          <TopCategories label="今週多かったもの" categories={topCategories} />
+        </>
+      ) : week.remaining === null || budget === null ? (
         !hasData ? (
           <span className="home-hint">明細を入れると、今週の予算が決まります</span>
         ) : week.waiting ? (
@@ -233,12 +240,18 @@ export function WeekCard({ week, bars, dayAmounts, dayTypeIds, onPickDay, topCat
 }
 
 /** 今月の予算のカード */
-export function MonthCard({ month, hasData, onRecalc, onOpenRule, onOpenPayroll, onOpenYutori, limitText, manual, switcher, changeNote, today }: Common & { /** ゆとりの詳細を開く（「ゆとりから使った額」の行から） */ onOpenYutori?: () => void; month: BudgetFigure & { weeks?: Array<{ start: string; end: string; amount: number }>; topCategories?: Array<{ id: string | null; name: string; amount: number }>; yutoriSpent?: number }; hasData: boolean; today: string }) {
+export function MonthCard({ month, hasData, onRecalc, onOpenRule, onOpenPayroll, onOpenYutori, limitText, manual, switcher, changeNote, today, withoutBudget = false }: Common & { /** ゆとりの詳細を開く（「ゆとりから使った額」の行から） */ onOpenYutori?: () => void; month: BudgetFigure & { weeks?: Array<{ start: string; end: string; amount: number }>; topCategories?: Array<{ id: string | null; name: string; amount: number }>; yutoriSpent?: number }; hasData: boolean; today: string }) {
   const budget = month.budget;
   return (
-    <section className={`card home-card${switcher ? " main-card" : ""}`} aria-label="今月の予算">
-      <CardHead switcher={switcher} label="今月の予算" period={periodLabel(month.start, month.end)} menu={<RecalcMenu label="今月の予算" onRecalc={!manual ? onRecalc : undefined} onOpenRule={onOpenRule} />} />
-      {month.remaining === null || budget === null ? (
+    <section className={`card home-card${switcher ? " main-card" : ""}`} aria-label={withoutBudget ? "今月" : "今月の予算"}>
+      <CardHead switcher={switcher} label={withoutBudget ? "今月" : "今月の予算"} period={periodLabel(month.start, month.end)} menu={<RecalcMenu label="今月の予算" onRecalc={!withoutBudget && !manual ? onRecalc : undefined} onOpenRule={onOpenRule} />} />
+      {withoutBudget ? (
+        <>
+          <span className="home-big">今月使った額 {formatYen(month.spent)}</span>
+          {month.weeks && month.weeks.length > 0 && <WeekBars weeks={month.weeks} today={today} />}
+          <TopCategories label="今月多かったもの" categories={month.topCategories ?? []} />
+        </>
+      ) : month.remaining === null || budget === null ? (
         !hasData ? (
           <span className="home-hint">明細を入れると、今月の予算が決まります</span>
         ) : month.waiting ? (
@@ -334,7 +347,7 @@ export function BudgetSwitchCard(props: {
   const [which, setWhich] = useState<"week" | "month">("week");
   if (!props.month) return <WeekCard {...props.week} />;
   const switcher = (
-    <div className="segmented budget-switch" role="tablist" aria-label="予算の期間">
+    <div className="segmented budget-switch" role="tablist" aria-label={props.week.withoutBudget ? "支出の期間" : "予算の期間"}>
       {(["week", "month"] as const).map((k) => (
         <button key={k} type="button" role="tab" aria-selected={which === k} className={`seg${which === k ? " on" : ""}`} onClick={() => setWhich(k)}>
           {k === "week" ? "今週" : "今月"}

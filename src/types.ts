@@ -265,7 +265,9 @@ export interface BudgetPlanEntry {
 }
 
 export type BudgetMonthBoundary = "payday" | "calendar";
-export type BudgetMode = "auto" | "manual";
+export type BudgetMode = "auto" | "manual" | "none";
+export type RecordingField = "tags" | "memo" | "reimbursement";
+export type RecordingFields = Partial<Record<RecordingField, boolean>>;
 export type WeekStart = "monday" | "sunday";
 export type HomeMainFigure = "remaining" | "spent";
 /** 設定。1端末に1つだけ持つ（IndexedDB の settings ストア、キー "app"）。バックアップには入るが、追加インポートでは上書きしない */
@@ -278,6 +280,7 @@ export interface Settings {
   budgetMonthBoundary: BudgetMonthBoundary; // 初期値 'payday'
   /** 予算の決め方。auto＝使える額から自動／manual＝月の予算を自分で決める（週はそこから自動で割る）。初期値 'auto' */
   budgetMode: BudgetMode;
+  yutoriResumeFrom?: string;
   /** 自分で決める月の予算（manual のとき。1円以上）。初期値 null */
   monthlyBudget: number | null;
   homeMainFigure: HomeMainFigure; // 初期値 'remaining'
@@ -292,8 +295,11 @@ export interface Settings {
   simpleMode?: boolean;
   /** 集計で隠す項目。無い場合は表示モードごとの既定を使う */
   hiddenSummarySections?: string[];
+  hideSummaryAdjustmentByDefault?: boolean;
   summaryTagSplit?: boolean;
   subscriptionTarget?: SubscriptionTarget;
+  subscriptionTargetReset?: boolean;
+  recordingFields?: RecordingFields;
   /** 集計項目の表示順。古い設定には無い */
   summarySectionOrder?: string[];
 }

@@ -169,3 +169,10 @@ test("何もない期間でも冒頭と注記が出る", () => {
   assert.match(md, /この期間の明細はありません/);
   assert.match(md, /未回収の立替はありません/);
 });
+
+test("タグの記録がオフなら、タグ付きの明細がある期間だけ明細にタグ列を出す", () => {
+  const untagged = sample.map((rec) => ({ ...rec, tag: undefined, tagIds: [] }));
+  const header = (markdown: string) => markdown.split("\n").find((line) => line.startsWith("| 日付 | 種類 |"))!;
+  assert.doesNotMatch(header(buildAiMarkdown(input(untagged, { includeEmptyTagColumn: false }))), /タグ/);
+  assert.match(header(buildAiMarkdown(input(sample, { includeEmptyTagColumn: false }))), /タグ/);
+});

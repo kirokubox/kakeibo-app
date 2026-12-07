@@ -1,4 +1,5 @@
-import { useState } from "react";
+import { RecordingFieldsContext } from "./recordingFields";
+import { useContext, useState } from "react";
 import { aiFileName, buildAiMarkdown } from "./aiMarkdown";
 import { APP_VERSION } from "./constants";
 import { formatDateTimeJa, nowIso, todayKey } from "./dateUtils";
@@ -26,6 +27,7 @@ function shortRange(start: string, end: string): string {
 }
 
 export function AiExportCard({ weekStart }: { weekStart: WeekStart }) {
+  const showTags = useContext(RecordingFieldsContext).tags !== false;
   const [period, setPeriod] = useState<SummaryPeriod>(() => periodAround("month", todayKey(), undefined, weekStart));
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<{ kind: "ok" | "error"; text: string } | null>(null);
@@ -52,6 +54,7 @@ export function AiExportCard({ weekStart }: { weekStart: WeekStart }) {
         plannedExpenses: data.plannedExpenses,
         budgetSnapshots: data.budgetSnapshots,
         tags: data.tags,
+        includeEmptyTagColumn: showTags,
       });
       const name = aiFileName(range);
       downloadTextFile(name, md, "text/markdown");
