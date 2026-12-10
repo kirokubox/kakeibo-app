@@ -5,6 +5,7 @@ import { nowIso } from "./dateUtils.js";
 import { buildSeedCategories } from "./seedCategories.js";
 import { buildInitialTags } from "./tagLogic.js";
 import { DATA_STORE_NAMES } from "./types.js";
+import { migrateSettings } from "./settingsLogic.js";
 import type { BackupFile, Base, DataSet, DataStoreName, DataStoreRecords, Settings, Transaction } from "./types.js";
 
 let dbPromise: Promise<IDBDatabase> | null = null;
@@ -186,8 +187,10 @@ export async function getSettings(): Promise<Settings> {
   const tx = db.transaction(SETTINGS_STORE, "readonly");
   const stored = (await request(tx.objectStore(SETTINGS_STORE).get(SETTINGS_KEY))) as Partial<Settings> | undefined;
   // 足りない項目は初期値で補う（将来、設定の項目を増やしても古い保存データで動くように）
-  return stored ? { ...defaultSettings(), ...stored } : { ...defaultSettings(), hideSummaryAdjustmentByDefault: true, paydayConfigured: false };
+  if (!stored) return { ...defaultSettings(), hideSummaryAdjustmentByDefault: true, paydayConfigured: false };
+  return migrateSettings(stored);
 }
+
 
 export async function saveSettings(settings: Settings): Promise<void> {
   const db = await openDb();

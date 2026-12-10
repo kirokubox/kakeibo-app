@@ -273,7 +273,7 @@ export function HomeView({ tabBar, today, version, settings, onOpenSettings, onO
               }
             />
             <TargetCard targets={summary.targets} start={summary.month.start} end={summary.month.end} onEdit={() => onOpenSettingsTo({ page: "targets" })} />
-            <UsableCard summary={summary} onOpenSettingsTo={onOpenSettingsTo} onAddAccount={() => setAddingAccount(true)} onAdd={() => onAdd(today)} />
+            <UsableCard summary={summary} paydayStart={settings.budgetMonthBoundary === "payday"} onOpenSettingsTo={onOpenSettingsTo} onAddAccount={() => setAddingAccount(true)} onAdd={() => onAdd(today)} />
             {!settings.simpleMode && debits.length > 0 && (
               <section className="card list-card debit-list" aria-label="引き落とし予定">
                 <h2 className="list-head">

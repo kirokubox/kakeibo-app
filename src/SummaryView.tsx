@@ -101,7 +101,8 @@ interface DrillStep {
 export function SummaryView({ tabBar, today, weekStart, settings, version, focus = null, onOpenSettings, onOpenSettingsTo, onEdit, onRecordSubscriptionExpense, onChanged, onSettingsChange }: Props) {
   const { data, error } = useAllData(version);
   const paydayConfigured = settings.paydayConfigured !== false && settings.payday > 0;
-  const paydayBoundary = paydayConfigured && settings.summaryMonthStart === "payday" ? settings : undefined;
+  // 集計の月は設定の「月の始まり」に従う（v4.1.0。集計の画面の切り替えはなくした）
+  const paydayBoundary = paydayConfigured && settings.budgetMonthBoundary === "payday" ? settings : undefined;
   const [period, setPeriod] = useState<SummaryPeriod>(() => ({ ...periodAround("month", today, undefined, weekStart), anchor: today }));
   const [kind, setKind] = useState<CategoryKind>("expense");
   const [path, setPathState] = useState<DrillStep[]>([]);
@@ -268,21 +269,6 @@ export function SummaryView({ tabBar, today, weekStart, settings, version, focus
           <input type="date" className="text-input" aria-label="開始日" value={period.customStart} onChange={(e) => setPeriod((p) => ({ ...p, customStart: e.target.value }))} />
           <span className="unit">〜</span>
           <input type="date" className="text-input" aria-label="終了日" value={period.customEnd} onChange={(e) => setPeriod((p) => ({ ...p, customEnd: e.target.value }))} />
-        </div>
-      )}
-      {period.kind === "month" && paydayConfigured && (
-        <div className="segmented summary-month-start" role="group" aria-label="月の始まり">
-          {(["calendar", "payday"] as const).map((boundary) => (
-            <button type="button" key={boundary} className={`seg${(settings.summaryMonthStart ?? "calendar") === boundary ? " on" : ""}`}
-              aria-pressed={(settings.summaryMonthStart ?? "calendar") === boundary}
-              onClick={() => {
-                if ((settings.summaryMonthStart ?? "calendar") === boundary) return;
-                const day = switchDay(period, today, weekStart, paydayBoundary);
-                void onSettingsChange({ ...settings, summaryMonthStart: boundary }).then(() =>
-                  setPeriod(periodAround("month", day, period, weekStart, boundary === "payday" ? settings : undefined))
-                );
-              }}>{boundary === "calendar" ? "1日から" : "給料日から"}</button>
-          ))}
         </div>
       )}
       {period.kind !== "custom" && !(period.kind === "month" && paydayBoundary) && (

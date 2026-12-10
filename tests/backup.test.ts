@@ -12,12 +12,12 @@ const reason = (v: unknown): string => {
   return r.ok ? "" : r.reason;
 };
 
-test("初期設定の値（一般向け：給料日25・前の平日・生活防衛資金0円・月の区切り＝給料日・今週あと◯円・月曜・お知らせ14日）", () => {
+test("初期設定の値（一般向け：給料日25・前の平日・生活防衛資金0円・月の始まり＝1日・今週あと◯円・月曜・お知らせ14日）", () => {
   const s = defaultSettings();
   assert.equal(s.payday, 25);
   assert.equal(s.paydayHolidayShift, "before");
   assert.equal(s.defenseFund, 0);
-  assert.equal(s.budgetMonthBoundary, "payday");
+  assert.equal(s.budgetMonthBoundary, "calendar"); // v4.1.0 から1日
   assert.equal(s.homeMainFigure, "remaining");
   assert.equal(s.weekStart, "monday");
   assert.equal(s.backupReminderDays, 14);
@@ -306,4 +306,12 @@ test("取り込み元（source）は任意。あれば type・label が文字列
   const bad3: Any = viaJson(sampleBackup());
   bad3.source = { type: "x", label: "y", importFrom: 20240101 };
   assert.match(reason(bad3), /source\.importFrom/);
+});
+
+test("保存してあった設定の移し方（v4.1.0）：月の始まりが無ければ前の初期値の給料日、集計の月の始まりは捨てる", async () => {
+  const { migrateSettings } = await import("../src/settingsLogic.js");
+  const old = migrateSettings({ payday: 25, summaryMonthStart: "calendar" });
+  assert.equal(old.budgetMonthBoundary, "payday");
+  assert.equal(old.summaryMonthStart, undefined);
+  assert.equal(migrateSettings({ budgetMonthBoundary: "calendar" }).budgetMonthBoundary, "calendar");
 });

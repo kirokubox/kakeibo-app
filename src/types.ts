@@ -279,11 +279,15 @@ export type HomeMainFigure = "remaining" | "spent";
 /** 設定。1端末に1つだけ持つ（IndexedDB の settings ストア、キー "app"）。バックアップには入るが、追加インポートでは上書きしない */
 export interface Settings {
   paydayConfigured?: boolean;
+  /** 古い設定（v3.3.0〜v4.0.0 の集計の月の始まり）。v4.1.0 から読まない（月の始まりは budgetMonthBoundary の1つ）。古いバックアップを読めるように型だけ残す */
   summaryMonthStart?: "calendar" | "payday";
+  /** 給料日を入れたときに「月の始まりも給料日にしますか」を聞いたか（1回だけ聞く。v4.1.0） */
+  monthStartAsked?: boolean;
   payday: number; // 初期値 25
   paydayHolidayShift: HolidayShift; // 初期値 'before'
   defenseFund: number; // 初期値 0（一般向け。本人用の値は本人用の初期データで入れる）
-  budgetMonthBoundary: BudgetMonthBoundary; // 初期値 'payday'
+  /** 月の始まり（v4.1.0）：予算の月・集計の月・見通しの区切り・使える額の期限をこれで区切る。payday＝給料日、calendar＝1日。初期値 'calendar'（〜v4.0.0 は 'payday'） */
+  budgetMonthBoundary: BudgetMonthBoundary;
   /** 予算の決め方。auto＝使える額から自動／manual＝月の予算を自分で決める（週はそこから自動で割る）。初期値 'auto' */
   budgetMode: BudgetMode;
   yutoriResumeFrom?: string;

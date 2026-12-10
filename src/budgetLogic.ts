@@ -5,16 +5,21 @@ import { computeBalances, summarizeAccounts } from "./accountLogic.js";
 import { nextPayday, paydayOf } from "./businessDay.js";
 import { fixedCategoryIds } from "./categoryLogic.js";
 import { addDays, addMonths, daysInMonth, formatMonthDayWeekday, isLocalDate, toDateKey } from "./dateUtils.js";
-import { plannedCommitted, plannedStatuses } from "./plannedLogic.js";
+import { openPlannedIncomes, plannedCommitted, plannedStatuses } from "./plannedLogic.js";
 import { budgetForRange, dayAmountOn, dayTypeOf, LEGACY_PLAN_FROM, ruleAt } from "./dayBudgetLogic.js";
 import type { DayBudgetEnv } from "./dayBudgetLogic.js";
 import { formatYen, isYen } from "./money.js";
 import { countedExpense, inRange, monthRange, weekRange, weekStartOf } from "./periodLogic.js";
 import { reserveBalances, reserveSpentIn, spendByTx, totalReserveBalance, YUTORI_ID } from "./reserveLogic.js";
-import { paydaysBetween, recurringOccurrencesBetween } from "./scheduleLogic.js";
-import type { Account, Base, BudgetBasis, BudgetMode, BudgetPlanEntry, BudgetRule, BudgetSnapshot, Category, DataSet, DayType, HolidayShift, Id, Recurring, Settings, Transaction, TransactionTemplate, WeekStart } from "./types.js";
+import { paydaysBetween, payrollIncomeBetween, recurringOccurrencesBetween } from "./scheduleLogic.js";
+import type { Account, Base, Payroll, PlannedIncome, BudgetBasis, BudgetMode, BudgetPlanEntry, BudgetRule, BudgetSnapshot, Category, DataSet, DayType, HolidayShift, Id, Recurring, Settings, Transaction, TransactionTemplate, WeekStart } from "./types.js";
 
-export type BudgetData = Pick<DataSet, "accounts" | "categories" | "transactions" | "recurrings" | "reserves" | "reserveMoves" | "plannedExpenses">;
+export type BudgetData = Pick<DataSet, "accounts" | "categories" | "transactions" | "recurrings" | "reserves" | "reserveMoves" | "plannedExpenses"> & {
+  /** 給料明細のひな形（月の始まりが1日のとき、月の中の給料の見込みに使う。v4.1.0。省略は無し） */
+  payrolls?: Payroll[];
+  /** 予定収入（同上。省略は無し） */
+  plannedIncomes?: PlannedIncome[];
+};
 /** weekStart は省略すると月曜始まり */
 export type BudgetSettings = Pick<Settings, "payday" | "paydayHolidayShift" | "defenseFund" | "budgetMonthBoundary"> & {
   weekStart?: WeekStart;
@@ -61,6 +66,23 @@ export function paydayOnOrBefore(date: string, s: PaydaySettings): string {
 /** その日を含む、給料日から次の給料日の前日までの区切り */
 export function paydayPeriodOf(date: string, s: PaydaySettings): DateSpan {
   return { start: paydayOnOrBefore(date, s), end: addDays(nextPaydayAfter(date, s), -1) };
+}
+
+// ---- 月の始まり（v4.1.0：予算・集計・見通し・使える額の区切りを1つの設定にした。budgetMonthBoundary＝「月の始まり」） ----
+
+/** 月の始まりが給料日か（そうでなければ1日） */
+export function startsOnPayday(s: Pick<Settings, "budgetMonthBoundary">): boolean {
+  return s.budgetMonthBoundary === "payday";
+}
+
+/** その日より後（その日を含まない）で最初の月の始まり。給料日なら次の給料日、1日なら次の月の1日 */
+export function nextPeriodStartAfter(date: string, s: Pick<Settings, "budgetMonthBoundary"> & PaydaySettings): string {
+  return startsOnPayday(s) ? nextPaydayAfter(date, s) : `${addMonths(date.slice(0, 7), 1)}-01`;
+}
+
+/** その日以前で最後の月の始まり（給料日、または1日） */
+export function periodStartOnOrBefore(date: string, s: Pick<Settings, "budgetMonthBoundary"> & PaydaySettings): string {
+  return startsOnPayday(s) ? paydayOnOrBefore(date, s) : `${date.slice(0, 7)}-01`;
 }
 
 /** 今日を含めて、次の給料日の前日までの日数（残り日数） */
@@ -262,7 +284,8 @@ export function salaryBatchIn(data: Pick<BudgetData, "categories" | "transaction
 
 /** date が給料日（区切りの始まり）なら、その区切りで入った給料の明細1枚分のid。そうでなければ空 */
 function salaryIdsAt(data: BudgetData, s: BudgetSettings, date: string): Set<Id> {
-  if (paydayOnOrBefore(date, s) !== date) return new Set();
+  // 月の始まりが1日のときは、月の中の給料は「収入の見込み」で数えるので足さない（二重に数えないため。v4.1.0）
+  if (!startsOnPayday(s) || paydayOnOrBefore(date, s) !== date) return new Set();
   return new Set(salaryBatchIn(data, paydayPeriodOf(date, s)).map((t) => t.id));
 }
 
@@ -359,9 +382,14 @@ export interface UsableResult {
   /** 先の日付の明細（使える資産から出るもの。次の給料日の前日まで）の合計 */
   committedFuture: number;
   committed: number;
+  /** 月の始まりが1日のとき：月末までに入る収入の見込み（給料明細のひな形の手取り・予定収入・収入の繰り返し・先の日付の収入）。給料日のときは 0（v4.1.0） */
+  expectedIncome: number;
+  incomeItems: CommittedItem[];
   usable: number;
   /** 1日あたり（円未満は切り捨て。使える額がマイナスなら 0） */
   perDay: number;
+  /** 1日あたりを、月の途中の収入の日までの額で抑えたか（v4.1.0 安全柵） */
+  perDayCapped: boolean;
   items: CommittedItem[];
 }
 
@@ -383,7 +411,8 @@ export function calcUsable(data: BudgetData, s: BudgetSettings, date: string, op
   const totals = summarizeAccounts(accounts, computeBalances(accounts, txs));
   const reserveTotal = totalReserveBalance(data.reserves, moves);
 
-  const deadline = nextPaydayAfter(date, s);
+  // 期限は次の月の始まり（給料日なら次の給料日、1日なら次の月の1日。v4.1.0）
+  const deadline = nextPeriodStartAfter(date, s);
   const through = addDays(deadline, -1);
   const flows = recurringFlows(data.recurrings, accounts, txs, date, through, { ignoreGenerated: asOf });
   const committedRecurring = flows.out.reduce((sum, i) => sum + i.amount, 0);
@@ -410,9 +439,50 @@ export function calcUsable(data: BudgetData, s: BudgetSettings, date: string, op
   }
   items.sort((a, b) => a.date.localeCompare(b.date) || a.label.localeCompare(b.label));
 
+  // 月の始まりが1日のとき：月の中に入る収入の見込みを足す（給料日始まりは区切りの中に給料が入らないので 0。v4.1.0）
+  const incomeItems: CommittedItem[] = [];
+  if (!startsOnPayday(s)) {
+    const usableIds = usableAccountIds(accounts);
+    // 今日が支給日でまだ入れていない給料も、今日入るものとして数える（入れた明細は残高のほうで数える）
+    const from = date;
+    incomeItems.push(...flows.in);
+    incomeItems.push(...payrollIncomeBetween({ payrolls: (data.payrolls ?? []).filter((p) => usableIds.has(p.accountId)), transactions: data.transactions }, from, through));
+    for (const t of data.transactions) {
+      if (t.deletedAt !== null || t.type !== "income" || t.date > through) continue;
+      // 残高に入っていない先の日付の収入（asOf はその日の収入まで残高に入る）
+      if (asOf ? t.date <= date || (include?.has(t.id) ?? false) : t.date <= date) continue;
+      const inflow = inflowOf(t, usableIds);
+      if (inflow > 0) incomeItems.push({ kind: "future", date: t.date, label: t.content || "（内容なし）", amount: inflow });
+    }
+    // 予定収入は日がわからないので、その月の終わり（期限の前日を超えない）に入るとみる（安全柵で先に使いすぎないため）
+    for (const p of openPlannedIncomes(data.plannedIncomes ?? [])) {
+      if (p.month < date.slice(0, 7) || `${p.month}-01` > through) continue;
+      if (p.accountId && !usableIds.has(p.accountId)) continue;
+      const monthEnd = addDays(`${addMonths(p.month, 1)}-01`, -1);
+      incomeItems.push({ kind: "planned", date: monthEnd < through ? monthEnd : through, label: p.name, amount: p.amount });
+    }
+    incomeItems.sort((a, b) => a.date.localeCompare(b.date) || a.label.localeCompare(b.label));
+  }
+  const expectedIncome = incomeItems.reduce((sum, i) => sum + i.amount, 0);
+
   const committed = committedRecurring + committedPlanned + committedFuture;
-  const usable = totals.usable - s.defenseFund - reserveTotal - committed;
+  const base = totals.usable - s.defenseFund - reserveTotal;
+  const usable = base - committed + expectedIncome;
   const days = Math.max(1, daysBetween(date, deadline));
+  let perDay = usable > 0 ? Math.floor(usable / days) : 0;
+  let perDayCapped = false;
+  // 安全柵（v4.1.0）：収入の日までは、その日までのお金で足りる1日あたりにする（月末までの収入を先に使ってしまわないため）
+  for (const d of new Set(incomeItems.map((i) => i.date))) {
+    if (d <= date) continue;
+    const before = (list: readonly CommittedItem[]) => list.filter((i) => i.date < d).reduce((sum, i) => sum + i.amount, 0);
+    const outBefore = before(items);
+    const avail = base - outBefore + before(incomeItems);
+    const cap = avail > 0 ? Math.floor(avail / Math.max(1, daysBetween(date, d))) : 0;
+    if (cap < perDay) {
+      perDay = cap;
+      perDayCapped = true;
+    }
+  }
   return {
     date,
     deadline,
@@ -424,8 +494,11 @@ export function calcUsable(data: BudgetData, s: BudgetSettings, date: string, op
     committedPlanned,
     committedFuture,
     committed,
+    expectedIncome,
+    incomeItems,
     usable,
-    perDay: usable > 0 ? Math.floor(usable / days) : 0,
+    perDay,
+    perDayCapped,
     items,
   };
 }
@@ -516,7 +589,8 @@ export function monthBudgetPlanCalendar(data: BudgetData, s: BudgetSettings, mon
   const r = calcUsable(data, s, range.start, { asOf: true });
   const [y, m] = month.split("-").map(Number);
   const monthDays = daysInMonth(y, m);
-  return { amount: Math.max(0, Math.min(r.usable, r.perDay * monthDays)), end: range.end, basis: { ...basisOf(r), monthDays } };
+  // 月の始まりが1日なら、使える額の期限も月末（v4.1.0）。月の予算は1日の時点の月末までに使える額（月の中の収入の見込み込み）
+  return { amount: Math.max(0, r.usable), end: range.end, basis: { ...basisOf(r), monthDays } };
 }
 
 /** 今の月の区切り（設定による） */
@@ -599,7 +673,16 @@ export function findSnapshot(snapshots: readonly BudgetSnapshot[], period: "week
 
 /** 週の初日が給料日（区切りの始まり）で、まだ給料が入っていないか。入っていない間は週の予算を決めない */
 export function weekWaitingForSalary(data: BudgetData, s: BudgetSettings, first: string): boolean {
-  return paydayOnOrBefore(first, s) === first && !salaryEntered(data, paydayPeriodOf(first, s));
+  // 月の始まりが1日のときは待たない（月の中の給料は収入の見込みで数えるため。v4.1.0）
+  return startsOnPayday(s) && paydayOnOrBefore(first, s) === first && !salaryEntered(data, paydayPeriodOf(first, s));
+}
+
+/** 期間の中の月の始まりの日（給料日、または1日） */
+export function periodStartsBetween(s: BudgetSettings, from: string, to: string): string[] {
+  if (startsOnPayday(s)) return paydaysBetween(s, from, to);
+  const out: string[] = [];
+  for (let ym = from.slice(0, 7); `${ym}-01` <= to; ym = addMonths(ym, 1)) if (`${ym}-01` >= from) out.push(`${ym}-01`);
+  return out;
 }
 
 /** 月の予算（区切りが給料日）が、給料の入るのを待っているか */
@@ -632,11 +715,12 @@ export function weekWithTail(week: BudgetSnapshot, ctx: BudgetContext, force = f
   const last = week.end;
   // 自分で決める予算は、週の予算がその週の日の額の合計なので、給料日からの分を足す必要がない
   if (isManualBudget(ctx.settings)) return null;
-  const payday = paydaysBetween(ctx.settings, addDays(week.start, 1), last)[0];
+  // 週の途中の月の始まり（給料日、または1日。v4.1.0）
+  const payday = periodStartsBetween(ctx.settings, addDays(week.start, 1), last)[0];
   if (!payday || payday > ctx.today) return null;
   if (!force) {
     if (week.basis.tail !== undefined) return null;
-    if (!salaryEntered(ctx.data, paydayPeriodOf(payday, ctx.settings))) return null;
+    if (startsOnPayday(ctx.settings) && !salaryEntered(ctx.data, paydayPeriodOf(payday, ctx.settings))) return null;
   }
   const t = weekTailPlan(ctx.data, ctx.settings, payday, last);
   const head = basisNum(week.basis, "head") ?? week.amount - (basisNum(week.basis, "tail") ?? 0);
@@ -758,7 +842,7 @@ export function planRecalcMonth(ctx: BudgetContext): BudgetSnapshot[] {
   }
   const plan = s.budgetMonthBoundary === "calendar" ? monthBudgetPlanCalendar(data, s, today.slice(0, 7)) : monthBudgetPlanPayday(data, s, span.start);
   const out: BudgetSnapshot[] = [stamp(ctx.makeBase(), "month", span.start, plan, existing, existing ? ctx.nowMs : undefined)];
-  if (s.budgetMonthBoundary === "payday") {
+  {
     const week = findWeekContaining(ctx.snapshots, span.start);
     const withTail = week ? weekWithTail(week, ctx, true) : null;
     if (withTail) out.push(withTail);
@@ -841,8 +925,8 @@ function autoLimits(data: BudgetData, s: BudgetSettings, today: string, usable: 
   const week = left > 0 ? Math.floor((left * 7) / usable.days) : 0;
   let month: number | null = null;
   if (s.budgetMonthBoundary === "calendar") {
-    const daysLeft = daysBetween(today, monthSpan.end) + 1;
-    month = Math.min(left, usable.perDay * daysLeft) + monthSpent;
+    // 期限が月末なので、今日の使える額がそのまま月の残り（v4.1.0）
+    month = left + monthSpent;
   } else if (salaryEntered(data, monthSpan)) {
     month = left + monthSpent;
   }
@@ -955,8 +1039,27 @@ export function withoutUpcomingPlans(s: BudgetSettings, today: string): BudgetPl
 }
 
 /** 帯の文：「12/25(木)から、1日 1,500円 に変わります」 */
-export function upcomingBudgetText(entry: BudgetPlanEntry): string {
-  return `${formatMonthDayWeekday(entry.from)}から、${budgetRuleText(entry.rule)} に変わります`;
+export function upcomingBudgetText(entry: BudgetPlanEntry, s?: BudgetSettings, today?: string): string {
+  return `${changeStartText(entry.from, s, today)}から、${budgetRuleText(entry.rule)} に変わります`;
+}
+
+/** 予算の変え始め（v4.1.0）：今日から・来週から・来月から（来月＝月の始まりの設定での次の月） */
+export type BudgetChangeStart = "today" | "week" | "month";
+
+/** 変え始めの日 */
+export function changeStartDate(when: BudgetChangeStart, s: BudgetSettings, today: string): string {
+  if (when === "today") return today;
+  if (when === "week") return addDays(weekStartOf(today, s.weekStart ?? "monday"), 7);
+  return nextPeriodStart(s, today);
+}
+
+/** 変え始めの日の呼び方：「来週（12/14）」「来月（12/25）」。どちらでもなければ日付だけ */
+export function changeStartText(from: string, s?: BudgetSettings, today?: string): string {
+  if (s && today) {
+    if (from === changeStartDate("week", s, today)) return `来週（${formatMonthDayWeekday(from)}）`;
+    if (from === changeStartDate("month", s, today)) return `来月（${formatMonthDayWeekday(from)}）`;
+  }
+  return formatMonthDayWeekday(from);
 }
 
 /**

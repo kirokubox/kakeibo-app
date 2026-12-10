@@ -7,7 +7,7 @@ import { AiExportCard } from "./AiExportCard";
 import { backupFileName, parseBackup } from "./backup";
 import { SHIFT_LABELS } from "./accountLogic";
 import { BudgetRuleView } from "./BudgetRuleView";
-import { ChoiceSheet } from "./BottomSheet";
+import { ChoiceSheet, ConfirmSheet } from "./BottomSheet";
 import { isManualBudget, resolvePlans } from "./budgetLogic";
 import { DayTypeCalendarView } from "./DayTypeCalendarView";
 import { ruleAt } from "./dayBudgetLogic";
@@ -61,8 +61,8 @@ type SettingSheet = "payday" | "shift" | "fund" | "boundary" | "figure" | "remin
 
 const SHIFT_OPTIONS: Array<{ value: HolidayShift; label: string }> = (["before", "after", "none"] as const).map((value) => ({ value, label: SHIFT_LABELS[value] }));
 const BOUNDARY_OPTIONS: Array<{ value: BudgetMonthBoundary; label: string; description: string }> = [
-  { value: "payday", label: "給料日から次の給料日の前日まで", description: "給料日で区切って予算を決めます" },
-  { value: "calendar", label: "暦月（1日〜末日）", description: "毎月1日から末日までで予算を決めます" },
+  { value: "calendar", label: "1日", description: "毎月1日から末日まで" },
+  { value: "payday", label: "給料日", description: "給料日から次の給料日の前日まで" },
 ];
 const WEEK_START_OPTIONS: Array<{ value: WeekStart; label: string }> = [
   { value: "monday", label: "月曜" },
@@ -130,6 +130,7 @@ export function SettingsView({ settings, initialTarget = null, notify, persisten
   /** 入力の設定の下の画面：繰り返し・よく使う入力・給料明細のひな形・給料明細を入れる */
   const [inputPage, setInputPage] = useState<null | { page: "recurring"; recurringId?: string } | { page: "favorites" } | { page: "tags" } | { page: "payroll"; payrollId?: string; newTemplate?: boolean } | { page: "payrollEntry"; payrollId: string }>(start.inputPage);
   const [sheet, setSheet] = useState<SettingSheet | null>(start.sheet);
+  const [askMonthStart, setAskMonthStart] = useState(false);
   /** 外から直接開いた数字のシート。閉じたら設定の一番上ではなく開いた元の画面へ戻る */
   const directSheet = useRef(start.sheet !== null);
   const closeSheet = () => {
@@ -412,10 +413,10 @@ export function SettingsView({ settings, initialTarget = null, notify, persisten
             <SettingRow label="生活防衛資金" value={formatYen(settings.defenseFund)} onClick={() => setSheet("fund")} />
             <SettingRow label="予算の決め方" value={budgetRuleLabel} onClick={() => setBudgetPage("rule")} />
             {budgetRule?.kind === "dayTypes" && <SettingRow label="日の種類のカレンダー" value="" onClick={() => setBudgetPage("calendar")} />}
-            <SettingRow label="月の予算の区切り" value={settings.budgetMonthBoundary === "payday" ? "給料日から" : "暦月"} onClick={() => setSheet("boundary")} />
+            <SettingRow label="月の始まり" value={settings.budgetMonthBoundary === "payday" ? "給料日" : "1日"} onClick={() => setSheet("boundary")} />
           </div>
         </section>
-        <p className="settings-foot">生活防衛資金は、使える額から先に外しておくお金です。</p>
+        <p className="settings-foot">生活防衛資金は、使える額から先に外しておくお金です。月の始まりで、予算の月・集計の月・見通し・使える額の期限を区切ります。</p>
 
         <section className="card settings-group">
           <h2>表示</h2>
@@ -547,7 +548,28 @@ export function SettingsView({ settings, initialTarget = null, notify, persisten
       </main>
 
       {sheet === "payday" && (
-        <NumberSheet title="給料日" description="1〜31日。その月にない日は月末になります" kind="days" value={settings.payday} validate={(n) => validatePayday(n)} onSave={(n) => change({ payday: n, paydayConfigured: true })} onClose={closeSheet} />
+        <NumberSheet title="給料日" description="1〜31日。その月にない日は月末になります" kind="days" value={settings.payday} validate={(n) => validatePayday(n)} onSave={async (n) => {
+          // 月の始まりが1日のまま給料日を入れたら、1回だけ「月の始まりも給料日にしますか」を聞く（v4.1.0）
+          const ask = settings.budgetMonthBoundary === "calendar" && !settings.monthStartAsked;
+          if (ask) {
+            // 問いのシートに「保存しました」が重ならないよう、ここではお知らせを出さない
+            await onSettingsChange({ ...settings, payday: n, paydayConfigured: true, monthStartAsked: true });
+            setAskMonthStart(true);
+          } else await change({ payday: n, paydayConfigured: true });
+        }} onClose={closeSheet} />
+      )}
+      {askMonthStart && (
+        <ConfirmSheet
+          title="月の始まりも給料日にしますか"
+          message="給料日にすると、予算の月・集計の月・見通し・使える額の期限を、給料日から次の給料日の前日までで区切ります。あとから設定の「月の始まり」で変えられます。"
+          confirmLabel="給料日にする"
+          cancelLabel="1日のまま"
+          onConfirm={() => {
+            setAskMonthStart(false);
+            void change({ budgetMonthBoundary: "payday" }, "月の始まりを給料日にしました");
+          }}
+          onClose={() => setAskMonthStart(false)}
+        />
       )}
       {sheet === "fund" && (
         <NumberSheet title="生活防衛資金" description="使える額から先に外しておくお金です" kind="yen" value={settings.defenseFund} validate={(n) => validateDefenseFund(n)} onSave={(n) => change({ defenseFund: n })} onClose={closeSheet} />
@@ -560,11 +582,11 @@ export function SettingsView({ settings, initialTarget = null, notify, persisten
       )}
       {sheet === "boundary" && (
         <ChoiceSheet
-          title="月の予算の区切り"
+          title="月の始まり"
           options={BOUNDARY_OPTIONS}
           value={settings.budgetMonthBoundary}
           onSelect={(v) => {
-            if (v !== settings.budgetMonthBoundary) void change({ budgetMonthBoundary: v }, "次の区切りから新しい区切りで予算を決めます。これまでの予算の記録は変わりません");
+            if (v !== settings.budgetMonthBoundary) void change({ budgetMonthBoundary: v, monthStartAsked: true }, "次の月から新しい区切りで予算を決めます。集計・見通し・使える額はすぐ変わります。これまでの予算の記録は変わりません");
           }}
           onClose={closeSheet}
         />

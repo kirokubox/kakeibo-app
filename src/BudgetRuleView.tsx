@@ -1,5 +1,6 @@
 import { useMemo, useState } from "react";
-import { budgetOverspend, currentMonthSpan, isManualBudget, nextPeriodStart, resolvePlans, upcomingBudgetPlan, upcomingBudgetText, withoutUpcomingPlans } from "./budgetLogic";
+import { budgetOverspend, changeStartDate, changeStartText, currentMonthSpan, isManualBudget, resolvePlans, upcomingBudgetPlan, upcomingBudgetText, withoutUpcomingPlans } from "./budgetLogic";
+import type { BudgetChangeStart } from "./budgetLogic";
 import { useBudgetBundle } from "./budgetStore";
 import { cycleSequence, defaultByWeekday, defaultDayTypes, OFF_TYPE_ID, ruleAt, WORK_TYPE_ID, withPlan } from "./dayBudgetLogic";
 import { addDays, isLocalDate } from "./dateUtils";
@@ -13,7 +14,7 @@ type Method = "none" | "auto" | "monthTotal" | "perDay" | "dayTypes";
 type PatternKind = "weekday" | "cycle";
 
 const METHODS: Array<{ value: Method; label: string; description: string }> = [
-  { value: "auto", label: "自動（使える額から）", description: "給料日までに使える額から、週と月の予算を自動で決めます" },
+  { value: "auto", label: "自動（使える額から）", description: "使える額から、週と月の予算を自動で決めます" },
   { value: "monthTotal", label: "区切りの合計", description: "区切り（月）の合計を決めます。日の額は合計を日数で割って決まります" },
   { value: "perDay", label: "1日の額", description: "毎日同じ額です。週の予算は、その額×日数になります" },
   { value: "dayTypes", label: "日の種類ごと", description: "仕事日・休日など、日の種類ごとに額を決めます" },
@@ -79,7 +80,7 @@ export function BudgetRuleView({ settings, today, onSave, onBack, showToast, onO
   const [workDays, setWorkDays] = useState(init.workDays);
   const [offDays, setOffDays] = useState(init.offDays);
   const [cycleStart, setCycleStart] = useState(init.cycleStart);
-  const [when, setWhen] = useState<"next" | "today">("next");
+  const [when, setWhen] = useState<BudgetChangeStart>("month");
   const [busy, setBusy] = useState(false);
   const { bundle } = useBudgetBundle(0);
 
@@ -105,7 +106,7 @@ export function BudgetRuleView({ settings, today, onSave, onBack, showToast, onO
   /** 保存したときに足す項目（いつから効くか） */
   const entry: BudgetPlanEntry | null = useMemo(() => {
     if (!rule) return null;
-    const from = !already ? currentMonthSpan(settings, today).start : when === "today" ? today : nextPeriodStart(settings, today);
+    const from = !already ? currentMonthSpan(settings, today).start : changeStartDate(when, settings, today);
     return { from, rule };
   }, [rule, already, when, settings, today]);
 
@@ -113,7 +114,7 @@ export function BudgetRuleView({ settings, today, onSave, onBack, showToast, onO
   const basePlans = already ? resolvePlans(settings) : (settings.budgetPlans ?? []);
   const overspend = useMemo(() => {
     if (!entry || !bundle) return null;
-    if (already && when === "next") return null;
+    if (already && when === "month") return null;
     return budgetOverspend(bundle, settings, withPlan(basePlans, entry), today);
     // basePlans は settings から決まる
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -131,7 +132,7 @@ export function BudgetRuleView({ settings, today, onSave, onBack, showToast, onO
         showToast("今の区切りの予算を、自動の計算に戻します", 5000);
       } else if (entry) {
         await onSave({ ...settings, ...resume, budgetMode: "manual", budgetPlans: withPlan(basePlans, entry) });
-        showToast(!already ? "今の区切りから、この予算で数えます" : when === "today" ? "今日から、この予算で数えます" : "次の区切りから、この予算で数えます", 5000);
+        showToast(!already ? "今の区切りから、この予算で数えます" : when === "today" ? "今日から、この予算で数えます" : `${changeStartText(entry.from, settings, today)}から、この予算で数えます`, 5000);
       }
       onBack();
     } catch (e) {
@@ -169,7 +170,7 @@ export function BudgetRuleView({ settings, today, onSave, onBack, showToast, onO
       <main className="content">
         {upcoming && (
           <div className="payroll-note upcoming-plan" role="status">
-            <span>{upcomingBudgetText(upcoming)}。下は今の決め方です。</span>
+            <span>{upcomingBudgetText(upcoming, settings, today)}。下は今の決め方です。</span>
             <button type="button" className="text-btn" disabled={busy} onClick={() => void cancelUpcoming()}>
               取り消す
             </button>
@@ -277,19 +278,19 @@ export function BudgetRuleView({ settings, today, onSave, onBack, showToast, onO
           <section className="card">
             <h2>いつから変えますか</h2>
             <div className="segmented" role="tablist" aria-label="いつから">
-              {(["next", "today"] as const).map((k) => (
+              {(["today", "week", "month"] as const).map((k) => (
                 <button key={k} type="button" role="tab" aria-selected={when === k} className={`seg${when === k ? " on" : ""}`} onClick={() => setWhen(k)}>
-                  {k === "next" ? "次の区切りから" : "今日から"}
+                  {k === "today" ? "今日から" : k === "week" ? "来週から" : "来月から"}
                 </button>
               ))}
             </div>
-            <p className="field-hint">変える日より前の予算の記録は変わりません。{when === "next" ? "おすすめは次の区切りからです。" : ""}{upcoming ? "予約している変更は、保存するとこの内容に置き換わります。" : ""}</p>
+            <p className="field-hint">{when === "today" ? "今日" : changeStartText(changeStartDate(when, settings, today), settings, today)}から変えます。変える日より前の予算の記録は変わりません。{upcoming ? "予約している変更は、保存するとこの内容に置き換わります。" : ""}</p>
           </section>
         )}
         {!already && method !== "auto" && <p className="settings-foot">今の区切りの始まりから、この予算で数えます。</p>}
         {overspend && (
           <p className="notice warning" role="status">
-            この予算は、給料日までに使える額を{formatYen(overspend.total - overspend.usable)}こえています。今の使える額で収まる1日の額は{formatYen(overspend.fitPerDay)}です。（保存はできます）
+            この予算は、今の使える額を{formatYen(overspend.total - overspend.usable)}こえています。今の使える額で収まる1日の額は{formatYen(overspend.fitPerDay)}です。（保存はできます）
           </p>
         )}
         {method === "auto" && !unchangedAuto && <p className="settings-foot">自動に戻すと、今の区切りの予算を自動の計算に入れ替えます。これまでの日の額の記録は残ります。</p>}

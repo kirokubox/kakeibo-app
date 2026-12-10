@@ -524,6 +524,7 @@ function checkSettings(s: unknown): string | null {
       ? first(...(["tags", "memo", "reimbursement"] as const).map((key) => opt(s.recordingFields as Record<string, unknown>, key, at, isBool, "true/false")))
       : "settings.recordingFields が不正です",
     opt(s, "paydayConfigured", at, isBool, "true/false"),
+    opt(s, "monthStartAsked", at, isBool, "true/false"),
     s.summaryMonthStart === undefined ? null : reqEnum(s, "summaryMonthStart", ["calendar", "payday"], at),
     opt(s, "hideSummaryAdjustmentByDefault", at, isBool, "true/false"),
     opt(s, "summaryTagSplit", at, isBool, "true/false"),

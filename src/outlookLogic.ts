@@ -5,13 +5,11 @@ import { outstandingGroups, outstandingSummary } from "./reimburseLogic.js";
 import { computeBalancesUntil, summarizeAccounts } from "./accountLogic.js";
 import { upcomingCardDebits } from "./cardDebitLogic.js";
 import { addDays, addMonths } from "./dateUtils.js";
-import { inflowOf, nextPaydayAfter, outflowOf, paydayOnOrBefore, recurringFlows, usableAccountIds, variableSpent } from "./budgetLogic.js";
+import { inflowOf, nextPeriodStartAfter, outflowOf, periodStartOnOrBefore, recurringFlows, usableAccountIds, variableSpent } from "./budgetLogic.js";
 import { fixedCategoryIds } from "./categoryLogic.js";
 import type { BudgetSettings, CommittedItem, DateSpan } from "./budgetLogic.js";
 import { futureOccurrences, openPlannedIncomes, plannedStatuses, sortPlanned } from "./plannedLogic.js";
 import { reserveBalances, spendByTx, totalReserveBalance } from "./reserveLogic.js";
-import { isPayMonth } from "./payrollLogic.js";
-import { payrollForecast } from "./scheduleLogic.js";
 import type { CardStatement, DataSet, PlannedExpense, PlannedIncome, ReserveMove, Transaction } from "./types.js";
 import { inRange } from "./periodLogic.js";
 
@@ -82,12 +80,12 @@ export function periodLabel(start: string, end: string): string {
   return `${md(start)}〜${md(end)}`;
 }
 
-/** 今の区切りから count 個の区切り */
+/** 今の区切りから count 個の区切り（月の始まりの設定で。v4.1.0） */
 export function futurePeriods(today: string, s: BudgetSettings, count: number): DateSpan[] {
   const out: DateSpan[] = [];
-  let start = paydayOnOrBefore(today, s);
+  let start = periodStartOnOrBefore(today, s);
   for (let i = 0; i < count; i++) {
-    const next = nextPaydayAfter(start, s);
+    const next = nextPeriodStartAfter(start, s);
     out.push({ start, end: addDays(next, -1) });
     start = next;
   }
@@ -97,9 +95,9 @@ export function futurePeriods(today: string, s: BudgetSettings, count: number): 
 /** 終わった区切りを新しいほうから count 個（今の区切りの前から） */
 export function pastPeriods(today: string, s: BudgetSettings, count: number): DateSpan[] {
   const out: DateSpan[] = [];
-  let end = addDays(paydayOnOrBefore(today, s), -1);
+  let end = addDays(periodStartOnOrBefore(today, s), -1);
   for (let i = 0; i < count; i++) {
-    const start = paydayOnOrBefore(end, s);
+    const start = periodStartOnOrBefore(end, s);
     out.push({ start, end });
     end = addDays(start, -1);
   }
@@ -146,26 +144,8 @@ export function averageReserveIn(data: Pick<OutlookData, "transactions" | "reser
   return values.length === 0 ? 0 : Math.round(values.reduce((a, b) => a + b, 0) / values.length);
 }
 
-/** 給料明細のひな形から、期間の手取りの見込み（すでにその日の給料明細を入れていれば数えない。毎年のひな形＝賞与は支給する月だけ） */
-export function payrollIncomeBetween(data: Pick<OutlookData, "payrolls" | "transactions">, from: string, to: string): CommittedItem[] {
-  const out: CommittedItem[] = [];
-  const dates = new Set<string>();
-  for (const p of data.payrolls) {
-    if (p.deletedAt !== null) continue;
-    for (let ym = addMonths(from.slice(0, 7), -1); ym <= addMonths(to.slice(0, 7), 1); ym = addMonths(ym, 1)) {
-      if (!isPayMonth(p, ym)) continue;
-      const f = payrollForecast(p, ym);
-      if (f.date < from || f.date > to || f.takeHome <= 0) continue;
-      const key = `${p.id}:${f.date}`;
-      if (dates.has(key)) continue;
-      dates.add(key);
-      // その日の給料明細がすでに入っているなら、資産に入っているので数えない
-      if (data.transactions.some((t) => t.deletedAt === null && t.payrollId === p.id && t.date === f.date)) continue;
-      out.push({ kind: "recurring", date: f.date, label: p.name || "給料", amount: f.takeHome });
-    }
-  }
-  return out.sort((a, b) => a.date.localeCompare(b.date));
-}
+import { payrollIncomeBetween } from "./scheduleLogic.js";
+export { payrollIncomeBetween };
 
 /** 今日から見通しの最後の区切りの終わりまでの日数（カードの引き落とし予定を探す範囲） */
 function daysUntil(today: string, months: OutlookMonths, s: BudgetSettings): number {

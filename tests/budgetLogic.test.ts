@@ -338,9 +338,9 @@ test("予算を決める：区切りが暦月なら1日の時点で自動で決�
   assert.ok(month);
   assert.equal(month.start, "2026-10-01");
   assert.equal(month.end, "2026-10-31");
-  // 10/01 の時点：使える額 300,000、次の給料日 10/23 まで22日 → 13,636/日。×31日 = 422,716 → 使える額 300,000 まで
+  // 10/01 の時点：使える額 300,000。月の始まりが1日なら期限も月末（v4.1.0）→ 31日で 9,677/日。月の予算は使える額
   assert.equal(month.amount, 300000);
-  assert.equal(month.basis.perDay, 13636);
+  assert.equal(month.basis.perDay, 9677);
   assert.equal(month.basis.monthDays, 31);
 });
 
@@ -463,4 +463,43 @@ test("自分で決める予算は、使い切れる上限より大きければ�
   assert.deepEqual(cappedBudget(60000, 80000), { budget: 60000, capped: false });
   assert.deepEqual(cappedBudget(60000, null), { budget: 60000, capped: false });
   assert.deepEqual(cappedBudget(60000, -100), { budget: 0, capped: true });
+});
+
+test("月の始まりが1日：月の中の給料の見込みを足し、給料の日までは安全柵で1日あたりを抑える（v4.1.0）", () => {
+  const cal: BudgetSettings = { ...S, budgetMonthBoundary: "calendar" };
+  const payroll = { id: "p1", createdAt: "2026-01-01T00:00:00.000Z", updatedAt: "2026-01-01T00:00:00.000Z", deletedAt: null, name: "テスト商事", accountId: "a1", day: 25, holidayShift: "before" as const,
+    lines: [{ lineId: "l1", kind: "pay" as const, categoryId: "salary", label: "基本給", amount: 200000 }] };
+  const d = { ...data({ accounts: [account("a1", { openingBalance: 400000 })] }), payrolls: [payroll] };
+  // 12/1 の時点：使える資産 400,000 − 生活防衛資金 100,000 ＝ 300,000。12/25 の給料 200,000 を足して 500,000（期限 1/1 まで31日）
+  const r = calcUsable(d, cal, "2026-12-01");
+  assert.equal(r.deadline, "2027-01-01");
+  assert.equal(r.expectedIncome, 200000);
+  assert.equal(r.usable, 500000);
+  // 500,000 ÷ 31 = 16,129 だが、12/25 まで24日は 300,000 ÷ 24 = 12,500 まで
+  assert.equal(r.perDay, 12500);
+  assert.equal(r.perDayCapped, true);
+  // 給料を入れたら見込みは数えない（入れた明細のほうで数える）
+  const entered = { ...d, transactions: [tx("s", { type: "income", amount: 200000, accountId: "a1", date: "2026-12-25", payrollId: "p1" })] };
+  const r2 = calcUsable(entered, cal, "2026-12-26");
+  assert.equal(r2.expectedIncome, 0);
+  assert.equal(r2.usable, 500000);
+  // 給料日始まりの人は今までどおり（収入の見込みを足さない）
+  const r3 = calcUsable(d, S, "2026-12-01");
+  assert.equal(r3.expectedIncome, 0);
+  assert.equal(r3.perDayCapped, false);
+});
+
+test("予算の変え始め：今日から・来週から・来月から（来月＝月の始まりの設定での次の月。v4.1.0）", async () => {
+  const { changeStartDate, changeStartText, periodStartsBetween } = await import("../src/budgetLogic.js");
+  const cal: BudgetSettings = { ...S, budgetMonthBoundary: "calendar" };
+  // 2026-12-10 は木曜。来週は 12/14（月曜）
+  assert.equal(changeStartDate("today", S, "2026-12-10"), "2026-12-10");
+  assert.equal(changeStartDate("week", S, "2026-12-10"), "2026-12-14");
+  assert.equal(changeStartDate("month", S, "2026-12-10"), "2026-12-25");
+  assert.equal(changeStartDate("month", cal, "2026-12-10"), "2027-01-01");
+  assert.equal(changeStartText("2026-12-14", S, "2026-12-10").startsWith("来週（12/14"), true);
+  assert.equal(changeStartText("2026-12-25", S, "2026-12-10").startsWith("来月（12/25"), true);
+  // 週の途中の月の始まり：1日始まりなら1日
+  assert.deepEqual(periodStartsBetween(cal, "2026-12-29", "2027-01-04"), ["2027-01-01"]);
+  assert.deepEqual(periodStartsBetween(S, "2026-12-22", "2026-12-28"), ["2026-12-25"]);
 });
