@@ -156,7 +156,7 @@ export function OutlookView({ tabBar, today, version, settings, onOpenSettings, 
                 <li>取り置きへ入れる見込み＝直近の終わった区切りで、取り置き（ゆとりの週の余りを含む）へ入れた額の平均{formatYen(outlook.reserveInAverage)}。今の区切りは、もう入れた{formatYen(outlook.currentReserveIn)}を引いた残り。取り置きから払う分は、取り置きの中のお金なので引きません。</li>
                 <li>予定出費は、取り置きで足りない分だけ引きます。</li>
                 <li>日々の支出の見込み＝直近の終わった{outlook.averagedPeriods > 0 ? `${outlook.averagedPeriods}区切り` : "区切り"}の平均{outlook.averagedPeriods === 0 ? "（まだ無いので0円で計算）" : ""}。今の区切りは、もう使った{formatYen(outlook.currentSpent)}を引いた残り。日々の支出は、取り置き（ゆとりを含む）から払った分と立替分を除いた変動費です。</li>
-                <li>収入＝給料明細のひな形の手取り（前回の金額）。賞与は支給する月だけ。「毎月変わる」の行は入れていません。</li>
+                <li>収入＝給料明細のひな形の手取り（前回の金額）。賞与は支給する月だけ。「毎回変わる」の行は入れていません。</li>
                 <li>予定収入は期末に足しますが、使える額・予算には入れません。</li>
                 <li>立替の戻り＝まだ返ってきていない立替。今の区切りの期末に足します（予定収入に同じ額を入れなくて大丈夫です）。</li>
                 <li>カード引き落としは参考です。使った時点で引いているので、期末には入れていません。</li>

@@ -159,7 +159,7 @@ button { cursor: pointer; }
 .data-table td:not(:first-child), .data-table th:not(:first-child) { text-align: right; font-variant-numeric: tabular-nums; }
 .data-table tr.total td { font-weight: 700; border-bottom: 0; }
 .check { display: flex; align-items: center; gap: var(--kb-space-2); min-height: var(--kb-tap); font-size: var(--kb-fs-m); }
-.check input { width: 20px; height: 20px; accent-color: var(--kb-accent); }
+.check input { width: 22px; height: 22px; accent-color: var(--kb-accent); }
 
 /* ---- 段階2：資産・分類・設定 ---- */
 .neg { color: var(--kb-danger); }
@@ -403,8 +403,9 @@ button.entry-row:active { background: var(--kb-surface-2); }
 .tag-row { padding-top: var(--kb-space-2); padding-bottom: var(--kb-space-2); }
 /* v3.0.0：自分で作るタグ。数が増えても折り返す（1つの明細に複数） */
 .tag-buttons { flex: 1; display: flex; flex-wrap: wrap; gap: var(--kb-space-2); }
+.tag-row { flex-wrap: wrap; }
+.tag-actions { flex-basis: 100%; display: flex; justify-content: flex-end; gap: var(--kb-space-2); }
 .tag-chip { flex: 0 0 auto; min-height: 44px; padding: 0 var(--kb-space-4); }
-.tag-chip.tag-add { background: transparent; color: var(--kb-accent-strong); font-size: var(--kb-fs-s); font-weight: 600; padding: 0 var(--kb-space-2); }
 .tag-row.invalid .chip { background: var(--kb-surface); box-shadow: inset 0 0 0 1px var(--kb-danger); color: var(--kb-danger); }
 .tag-row.invalid .chip.on { background: var(--kb-accent-soft); color: var(--kb-accent-strong); box-shadow: none; }
 .shake { animation: shake 0.4s var(--kb-ease); }
@@ -417,6 +418,8 @@ button.entry-row:active { background: var(--kb-surface-2); }
 .entry-footer .save-btn { flex: 2; min-height: 48px; }
 .entry-footer .danger-text, .save-band .danger-text, .sheet-actions .danger-text { color: var(--kb-danger); background: var(--kb-surface-2); border-radius: var(--kb-radius-m); }
 .actions.save-band { position: sticky; bottom: 0; z-index: 2; flex-wrap: nowrap; margin: var(--kb-space-4) calc(-1 * var(--kb-space-4)) 0; padding: var(--kb-space-3) var(--kb-space-4) calc(var(--kb-space-3) + env(safe-area-inset-bottom)); background: var(--kb-surface); border-top: 1px solid var(--kb-line); }
+/* v4.0.0：内容が短くても保存の帯は画面の下端に置く */
+.content > .actions.save-band { margin-top: auto; margin-bottom: calc(-1 * var(--kb-space-4)); }
 .actions.save-band .primary-btn { flex: 1; min-width: 0; min-height: 48px; border-radius: var(--kb-radius-m); }
 .actions.save-band.split .secondary-btn { flex: 1; min-width: 0; padding: 0 8px; }
 .actions.save-band.split .primary-btn { flex: 2; }
@@ -588,6 +591,8 @@ button.entry-row:active { background: var(--kb-surface-2); }
 /* 返金した支出（v3.9.0）：内容が長くても切らずに2行まで（画面の作りの共通ルール3） */
 .entry-value.refund-value { flex-direction: column; align-items: flex-start; white-space: normal; gap: 0; }
 .entry-value.refund-value .settle-rest { margin-left: 0; }
+/* v4.0.0：長い値は2行まで折り返す（入力点検 5-4） */
+.entry-value.wrap2 { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; white-space: normal; line-height: 1.4; }
 .settle-over { color: var(--kb-warning); background: var(--kb-warning-soft); margin: 0; padding-top: var(--kb-space-2); }
 .sheet-actions.between { justify-content: space-between; }
 .chip-item { list-style: none; }
@@ -800,6 +805,8 @@ button.home-card:active { background: var(--kb-surface-2); }
 .cat-list .has-comparison > .list-amount { grid-column: 4; grid-row: 1; }
 .cat-list .has-comparison > svg { grid-column: 5; grid-row: 1; }
 .cat-list .cat-comparison { grid-column: 2 / -1; grid-row: 2; line-height: 1.4; }
+.cat-list .cat-comparison > span { display: block; }
+.cat-list .cat-target.over { color: var(--kb-warning); }
 .cat-ratio { color: var(--kb-text-2); font-size: var(--kb-fs-s); font-variant-numeric: tabular-nums; min-width: 3.2em; text-align: right; }
 .tag-bars { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--kb-space-3); }
 .tag-bar-button { display: grid; gap: var(--kb-space-1); width: 100%; padding: var(--kb-space-2) var(--kb-space-4); border: 0; background: transparent; color: inherit; text-align: left; }
@@ -969,6 +976,9 @@ button.home-card:active { background: var(--kb-surface-2); }
 .target-edit-row .yen-input { flex: none; width: 150px; }
 .target-edit-note { margin: 0; padding: var(--kb-space-2) var(--kb-space-4) 0; }
 .target-edit-note.dim { opacity: 0.6; }
+.target-edit-toggle { display: flex; align-items: center; justify-content: space-between; width: 100%; min-height: 44px; padding: var(--kb-space-2) var(--kb-space-4); border: 0; border-top: 1px solid var(--kb-line); background: transparent; color: var(--kb-text-2); font-size: var(--kb-fs-s); text-align: left; cursor: pointer; }
+.target-edit-toggle svg { transition: transform 0.15s; }
+.target-edit-toggle[aria-expanded="true"] svg { transform: rotate(90deg); }
 .setting-sub-note { margin: 0; padding: 0 var(--kb-space-4) var(--kb-space-2); display: flex; flex-direction: column; font-size: var(--kb-fs-xs); color: var(--kb-text-3); }
 .link-btn { border: 0; background: transparent; color: var(--kb-accent-strong); font: inherit; padding: 0; text-align: left; cursor: pointer; }
 .target-head-actions { display: inline-flex; align-items: center; gap: var(--kb-space-1); }
@@ -987,3 +997,7 @@ button.home-card:active { background: var(--kb-surface-2); }
 
 .summary-month-start { align-self: center; width: fit-content; }
 .summary-month-start .seg { min-height: 44px; padding-inline: var(--kb-space-3); font-size: var(--kb-fs-sm); }
+
+/* v4.0.0：チェックボックスは22pxにそろえ、長いラベルでも縮ませない（入力点検 6-3） */
+input[type="checkbox"]:not(.switch) { flex: none; width: 22px; height: 22px; margin: 0; accent-color: var(--kb-accent); }
+.cat-group-open { min-height: 36px; padding: 0 var(--kb-space-2); font-size: var(--kb-fs-s); font-weight: 600; }

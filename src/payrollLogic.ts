@@ -2,7 +2,7 @@
 // ひな形（Payroll）の行を、毎月の明細（収入・支出・振替）にまとめて変換する。
 import { MAX_AMOUNT } from "./calculator.js";
 import { shiftedDateInMonth } from "./businessDay.js";
-import { addMonths } from "./dateUtils.js";
+import { addDays, addMonths } from "./dateUtils.js";
 import { isYen } from "./money.js";
 import type { Base, Category, HolidayShift, Id, Payroll, PayrollLine, Tag, Transaction } from "./types.js";
 
@@ -381,4 +381,37 @@ export function settingsFollowingPayroll<T extends PaydaySettings>(settings: T, 
 /** 「このままにする」：このひな形には、次から聞かない印を付ける */
 export function withPaydayDiffOk(p: Payroll): Payroll {
   return { ...p, paydayDiffOk: true };
+}
+
+// ---- 入れていない給料明細のお知らせ（v4.0.0。賞与のように支給日が別のひな形も、ひな形ごとに見る） ----
+
+export interface PendingPayroll {
+  payrollId: Id;
+  name: string;
+  /** 直近の支給日（休日の移動後） */
+  date: string;
+}
+
+/**
+ * ひな形ごとに、直近の支給日（今日以前・支給する月だけ）を過ぎても、その回の給料明細が入っていなければ返す。
+ *  ・その回が入っている＝そのひな形から入れた明細（payrollId）が、支給日の15日前〜今日にある
+ *  ・ひな形を作った日より前の支給日は見ない（使い始めの人に昔の回を並べないため。作った日の当日は見る）
+ */
+export function pendingPayrolls(payrolls: readonly Payroll[], transactions: readonly Transaction[], today: string): PendingPayroll[] {
+  const out: PendingPayroll[] = [];
+  for (const p of payrolls) {
+    if (p.deletedAt !== null) continue;
+    let date: string | null = null;
+    for (let k = 0; k <= 12 && date === null; k++) {
+      const ym = addMonths(today.slice(0, 7), -k);
+      if (!isPayMonth(p, ym)) continue;
+      const d = payrollDateOf(p, ym);
+      if (d <= today) date = d;
+    }
+    if (date === null || date < p.createdAt.slice(0, 10)) continue;
+    const from = addDays(date, -15);
+    const entered = transactions.some((t) => t.deletedAt === null && t.payrollId === p.id && t.date >= from && t.date <= today);
+    if (!entered) out.push({ payrollId: p.id, name: p.name, date });
+  }
+  return out.sort((a, b) => a.date.localeCompare(b.date));
 }

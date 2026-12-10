@@ -13,12 +13,13 @@ import {
   newEntryDraft,
   nextLastAmounts,
   payrollTotals,
+  pendingPayrolls,
   planPayrollSave,
   validateEntryDraft,
   validatePayroll,
 } from "../src/payrollLogic.js";
 import type { Base, Payroll } from "../src/types.js";
-import { category, T0 } from "./fixtures.js";
+import { category, T0, tx } from "./fixtures.js";
 
 const payroll: Payroll = {
   id: "p1", createdAt: T0, updatedAt: T0, deletedAt: null, name: "テスト商事", accountId: "bank", day: 25, holidayShift: "before",
@@ -232,4 +233,19 @@ test("画面の言葉：精算の行は「天引きの後払い」。内部の�
   // 入力チェックの文章にも新しい言葉が出る
   const p = blankPayroll({ id: "p", createdAt: T0, updatedAt: T0, deletedAt: null }, 25, "before");
   assert.equal(validatePayroll({ ...p, name: "テスト", accountId: "a", lines: [line] }), "天引きの後払いの資産を選んでください");
+});
+
+test("入れていない給料明細のお知らせ：ひな形ごと（賞与も）、作った日より前は見ない（v4.0.0）", () => {
+  const bonus: Payroll = { ...payroll, id: "p2", name: "テスト賞与", day: 10, months: [6, 12] };
+  const today = "2026-12-10";
+  // どちらもまだ：月給は11/25、賞与は12/10
+  assert.deepEqual(pendingPayrolls([payroll, bonus], [], today).map((p) => [p.payrollId, p.date]), [["p1", "2026-11-25"], ["p2", "2026-12-10"]]);
+  // 月給を入れた（支給日の数日前に入れても、その回に数える）
+  const entered = [tx("s", { type: "income", amount: 1, date: "2026-11-24", payrollId: "p1" })];
+  assert.deepEqual(pendingPayrolls([payroll, bonus], entered, today).map((p) => p.payrollId), ["p2"]);
+  // 支給日より前の今日は、前の回（6月）を見る。6月はひな形を作る前なので出さない
+  assert.deepEqual(pendingPayrolls([bonus], [], "2026-12-09"), []);
+  // 作った日より前の支給日は出さない・消したひな形は見ない
+  assert.deepEqual(pendingPayrolls([{ ...payroll, createdAt: "2026-11-30T00:00:00.000Z" }], [], today), []);
+  assert.deepEqual(pendingPayrolls([{ ...payroll, deletedAt: T0 }], [], today), []);
 });

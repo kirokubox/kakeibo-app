@@ -176,6 +176,7 @@ function FilterSheet({ filter, accounts, categories, count, onApply, onClose }: 
   const showTags = useContext(RecordingFieldsContext).tags !== false;
   const tagDefs = useContext(TagDefsContext);
   const tagChoices: TagChoice[] = [...tagDefs.map((d) => d.id), NO_TAG_CHOICE];
+  const [openGroups, setOpenGroups] = useState<string[]>([]);
   const [includeHidden, setIncludeHidden] = useState(false);
   const liveAccounts = accounts.filter((a) => a.deletedAt === null && (!a.hidden || includeHidden || filter.accountIds.includes(a.id)));
   const cats = categories.filter((c) => c.deletedAt === null && (!c.hidden || includeHidden || filter.categoryIds.includes(c.id)));
@@ -254,20 +255,29 @@ function FilterSheet({ filter, accounts, categories, count, onApply, onClose }: 
         {(["expense", "income"] as const).map((kind) => (
           <div className="field" key={kind}>
             <span className="field-label">{kind === "expense" ? "支出の分類" : "収入の分類"}（大分類を選ぶと下の小分類すべて）</span>
-            {groupsFor(kind).map(({ parent, children }) => (
+            {groupsFor(kind).map(({ parent, children }) => {
+              // 小分類はたたんでおき、押した組だけ開く（v4.0.0・入力点検 8-2）。選んだ小分類がある組は開いたまま
+              const opened = openGroups.includes(parent.id) || children.some((c) => filter.categoryIds.includes(c.id));
+              return (
               <div key={parent.id} className="cat-group">
                 <div className="chips">
                   <button type="button" className={`chip strong${filter.categoryIds.includes(parent.id) ? " on" : ""}`} aria-pressed={filter.categoryIds.includes(parent.id)} onClick={() => onChange({ categoryIds: toggle(filter.categoryIds, parent.id) })}>
                     {parent.name}
                   </button>
-                  {children.map((c) => (
+                  {children.length > 0 && !opened && (
+                    <button type="button" className="text-btn cat-group-open" aria-expanded={false} onClick={() => setOpenGroups((v) => [...v, parent.id])}>
+                      小分類 {children.length} ›
+                    </button>
+                  )}
+                  {opened && children.map((c) => (
                     <button key={c.id} type="button" className={`chip${filter.categoryIds.includes(c.id) ? " on" : ""}`} aria-pressed={filter.categoryIds.includes(c.id)} onClick={() => onChange({ categoryIds: toggle(filter.categoryIds, c.id) })}>
                       {c.name}
                     </button>
                   ))}
                 </div>
               </div>
-            ))}
+              );
+            })}
           </div>
         ))}
         <button type="button" className="text-btn" aria-pressed={includeHidden} onClick={() => setIncludeHidden((v) => !v)}>

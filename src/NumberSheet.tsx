@@ -26,19 +26,24 @@ export function NumberSheet({ title, description, value, kind, validate, onSave,
   const [pad, setPad] = useState<PadState>(() => (value >= 0 ? { expr: String(value), fresh: true } : startPad(null)));
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState("");
+  // 開いた直後はエラーを出さない。打つか保存を押してから（v4.0.0・入力点検 4-2）
+  const [touched, setTouched] = useState(false);
   const digits = kind === "days";
   const calc = !digits && hasOperator(pad.expr);
   // 金額は式を計算した値（計算できない途中の式は undefined）。日数は数字のまま
   const n = digits ? (pad.expr === "" ? null : Number(pad.expr)) : padValue(pad.expr);
   const error = n === undefined ? "式を最後まで入れてください" : validate(n);
 
-  const key = (k: PadKey) =>
+  const key = (k: PadKey) => {
+    setTouched(true);
     setPad((p) => {
       const next = pressKey(p, k);
       return digits && next.expr.length > MAX_DAY_DIGITS ? p : next;
     });
+  };
 
   const save = async () => {
+    setTouched(true);
     if (error || n === null || n === undefined || busy) return;
     setBusy(true);
     try {
@@ -60,13 +65,13 @@ export function NumberSheet({ title, description, value, kind, validate, onSave,
         <span className="unit">{digits ? "日" : "円"}</span>
       </div>
       {calc && typeof n === "number" && <p className="pad-preview">＝ {n.toLocaleString("ja-JP")}円</p>}
-      {(error || failure) && pad.expr !== "" && (
+      {(failure || (error && touched)) && (
         <p className="field-error" role="alert">
           {failure || error}
         </p>
       )}
       <div className="sheet-pad">
-        <PadKeys onKey={key} onFinish={() => void save()} finishable={!busy && error === null} calc={false} finishLabel="保存" variant={digits ? "digits" : "amount"} />
+        <PadKeys onKey={key} onFinish={() => void save()} finishable={!busy} calc={false} finishLabel="保存" variant={digits ? "digits" : "amount"} />
       </div>
     </BottomSheet>
   );

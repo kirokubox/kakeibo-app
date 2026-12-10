@@ -98,6 +98,8 @@ export interface Transaction extends Base {
   refunds?: { txId: Id };
   /** 返金で返ってきた額の合計（支出だけ。返金の収入の refunds から作る。アプリを開いたとき・保存したときにそろえる。v3.9.0） */
   refunded?: number;
+  /** 返金の収入のうち、元の支出を超えた額（ふつうの収入として数える。refunds から作る。v4.0.0） */
+  refundOver?: number;
   reserveId?: Id; // 取り置きから払った支出
   estimated?: boolean; // 見込み額
   reconciledStatementId?: Id; // カード照合済み
@@ -135,7 +137,7 @@ export interface Favorite extends Base {
 /** lineId は行ごとの固定のid（前回の金額を行の順番ではなく行に結びつけるため） */
 export type PayrollLine =
   | { lineId: Id; kind: "pay" | "deduction"; categoryId: Id; label: string; amount: number; variable?: boolean; months?: number[] }
-  | { lineId: Id; kind: "settlement"; accountId: Id; label: string; amount: number; variable?: boolean; months?: number[] }; // months＝入る月（1〜12、小さい順。無い＝毎月。v1.7.0）。 社員証などの精算（支出にしない）。variable＝毎月変わる行（残業代など。見通しの手取りから除く）
+  | { lineId: Id; kind: "settlement"; accountId: Id; label: string; amount: number; variable?: boolean; months?: number[] }; // months＝入る月（1〜12、小さい順。無い＝毎月。v1.7.0）。 社員証などの精算（支出にしない）。variable＝毎回変わる行（残業代など。見通しの手取りから除く）
 export interface Payroll extends Base {
   name: string;
   accountId: Id;

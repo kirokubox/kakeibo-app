@@ -139,6 +139,7 @@ function checkTemplate(t: unknown, at: string): string | null {
     opt(t, "payrollId", at, isNonEmptyStr, "文字列"),
     opt(t, "payrollBatchId", at, isNonEmptyStr, "文字列"),
     opt(t, "refunded", at, isYen, "整数の金額"),
+    opt(t, "refundOver", at, isYen, "整数の金額"),
     checkRefunds(t, at),
   );
 }

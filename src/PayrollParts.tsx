@@ -71,7 +71,7 @@ interface RowProps {
   trailing?: ReactNode;
   dim?: boolean;
   disabled?: boolean;
-  /** 行の下に足すもの（「毎月変わる」のチェックなど） */
+  /** 行の下に足すもの（「毎回変わる」のチェックなど） */
   extra?: ReactNode;
   onPickTarget: () => void;
   onLabel: (label: string) => void;

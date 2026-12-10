@@ -74,7 +74,9 @@ function notesOf(t: Transaction, byId: ReadonlyMap<Id, Transaction>, reserveName
   if (t.type === "expense" && refundedOf(t) > 0) notes.push(`返品・キャンセルで ${yen(refundedOf(t))} 返ってきた（この支出から引いて数える）`);
   if (t.type === "income" && t.refunds) {
     const target = byId.get(t.refunds.txId);
-    notes.push(target ? `返品・キャンセルの返金（${formatMonthDayWeekday(target.date)} ${target.content || "内容なし"}。収入に数えない）` : "返品・キャンセルの返金（元の明細は見つからない）");
+    const over = t.refundOver ?? 0;
+    const counted = over > 0 ? `支出を超えた ${yen(over)} だけ収入に数える` : "収入に数えない";
+    notes.push(target ? `返品・キャンセルの返金（${formatMonthDayWeekday(target.date)} ${target.content || "内容なし"}。${counted}）` : "返品・キャンセルの返金（元の明細は見つからない）");
   }
   if (t.reserveId) {
     const name = reserveNames.get(t.reserveId) ?? "不明な取り置き";

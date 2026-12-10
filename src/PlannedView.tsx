@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { BottomSheet, ConfirmSheet } from "./BottomSheet";
+import { BottomSheet, ChoiceSheet, ConfirmSheet } from "./BottomSheet";
 import type { BudgetBundle } from "./budgetStore";
 import { formatMonthJa, nowIso } from "./dateUtils";
 import { formatYen } from "./money";
@@ -308,6 +308,7 @@ function PlannedEditor({
   const [repeatKind, setRepeatKind] = useState<"none" | "months" | "yearly">(!planned?.repeatMonths ? "none" : planned.repeatMonths === 12 ? "yearly" : "months");
   const [repeatN, setRepeatN] = useState(planned?.repeatMonths && planned.repeatMonths !== 12 ? planned.repeatMonths : 6);
   const [nSheet, setNSheet] = useState(false);
+  const [reserveSheet, setReserveSheet] = useState(false);
   const repeatMonths = repeatKind === "none" ? undefined : repeatKind === "yearly" ? 12 : repeatN;
   const [busy, setBusy] = useState(false);
   const [touched, setTouched] = useState(false);
@@ -361,7 +362,7 @@ function PlannedEditor({
           <label className="field-label" htmlFor="planned-name">
             名前
           </label>
-          <input maxLength={TEXT_MAX.name} id="planned-name" className="text-input" type="text" value={name} placeholder="例：車検" autoFocus onChange={(e) => setName(e.target.value)} />
+          <input maxLength={TEXT_MAX.name} id="planned-name" className="text-input" type="text" autoComplete="off" value={name} placeholder="例：車検" autoFocus onChange={(e) => setName(e.target.value)} />
         </div>
         <div className="field">
           <label className="field-label" htmlFor="planned-month">
@@ -392,15 +393,22 @@ function PlannedEditor({
           <label className="field-label" htmlFor="planned-reserve">
             取り置き（なくてもよい）
           </label>
-          <select id="planned-reserve" className="text-input" value={reserveId} onChange={(e) => setReserveId(e.target.value)}>
-            <option value="">なし</option>
-            {!planned?.reserveId && <option value={NEW_RESERVE}>新しく作る（同じ名前・金額で取り置く）</option>}
-            {choices.map((r) => (
-              <option key={r.id} value={r.id}>
-                {r.name}
-              </option>
-            ))}
-          </select>
+          <button type="button" id="planned-reserve" className="select-btn" onClick={() => setReserveSheet(true)}>
+            <span>{reserveId === "" ? "なし" : reserveId === NEW_RESERVE ? "新しく作る（同じ名前・金額で取り置く）" : choices.find((r) => r.id === reserveId)?.name ?? "なし"}</span>
+          </button>
+          {reserveSheet && (
+            <ChoiceSheet
+              title="取り置き"
+              value={reserveId}
+              options={[
+                { value: "", label: "なし" },
+                ...(!planned?.reserveId ? [{ value: NEW_RESERVE, label: "新しく作る", description: "同じ名前・金額で取り置く" }] : []),
+                ...choices.map((r) => ({ value: r.id, label: r.name })),
+              ]}
+              onSelect={setReserveId}
+              onClose={() => setReserveSheet(false)}
+            />
+          )}
           <p className="field-hint">
             {reserveId === NEW_RESERVE
               ? "保存すると、同じ名前・金額・月の取り置きを作って結び、入れる額を聞きます。「払った」で使い切ると、予定出費は済み・取り置きは閉じます。"

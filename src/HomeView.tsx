@@ -34,6 +34,7 @@ import { TxRow } from "./TxRow";
 import { UsableCard } from "./UsableCard";
 import { WelcomeCard } from "./WelcomeCard";
 import type { Id, Reserve, Settings, Transaction } from "./types";
+import { pendingPayrolls } from "./payrollLogic";
 
 interface Props {
   tabBar: ReactNode;
@@ -51,7 +52,8 @@ interface Props {
   /** 入力画面を開く（カードの引き落としの記録） */
   onOpenEntry: (mode: EntryMode) => void;
   /** 給料明細の入力を開く */
-  onOpenPayroll: () => void;
+  /** 給料明細の入力。payrollId があればそのひな形で開く（v4.0.0） */
+  onOpenPayroll: (payrollId?: Id) => void;
   /** 明細タブへ */
   onGoEntries: () => void;
   /** 資産タブへ（はじめに） */
@@ -201,8 +203,13 @@ export function HomeView({ tabBar, today, version, settings, onOpenSettings, onO
         }
       }
     }
-    if (summary.salaryPending) {
-      notices.push({ key: "salary", text: `${formatMonthDayWeekday(summary.salaryPending)}の給料明細がまだです`, action: { label: "入力", run: onOpenPayroll } });
+    // 給料明細のお知らせ：ひな形ごと（賞与のように支給日が別のものも。v4.0.0）。ひな形のお知らせと同じ日なら、区切りの給料の1行は出さない
+    const pendingPays = bundle ? pendingPayrolls(bundle.payrolls, bundle.transactions, today) : [];
+    for (const p of pendingPays) {
+      notices.push({ key: `salary-${p.payrollId}`, text: `${formatMonthDayWeekday(p.date)}の${p.name}の給料明細がまだです`, action: { label: "入力", run: () => onOpenPayroll(p.payrollId) } });
+    }
+    if (summary.salaryPending && !pendingPays.some((p) => p.date === summary.salaryPending)) {
+      notices.push({ key: "salary", text: `${formatMonthDayWeekday(summary.salaryPending)}の給料明細がまだです`, action: { label: "入力", run: () => onOpenPayroll() } });
     }
   }
 
@@ -255,7 +262,7 @@ export function HomeView({ tabBar, today, version, settings, onOpenSettings, onO
                       withoutBudget: settings.budgetMode === "none",
                       hasData: summary.hasTransactions,
                       onRecalc: recalc("month"),
-                      onOpenPayroll,
+                      onOpenPayroll: () => onOpenPayroll(),
                       manual: summary.manual,
                       today,
                       onOpenRule: () => onOpenSettingsTo({ page: "budgetRule" }),

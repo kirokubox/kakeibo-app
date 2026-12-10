@@ -21,6 +21,14 @@ export function TargetListView({ onBack, onOpenCategories }: Props) {
   const [categories, setCategories] = useState<Category[] | null>(null);
   const [loadError, setLoadError] = useState("");
   const [toast, showToast] = useToast();
+  // 大分類はたたんでおき、押すと小分類が開く（v4.0.0。ホームの目安カードと同じ動き。分類が多いと縦に長かったため）
+  const [open, setOpen] = useState<ReadonlySet<string>>(new Set());
+  const toggle = (id: string) => setOpen((cur) => {
+    const next = new Set(cur);
+    if (next.has(id)) next.delete(id);
+    else next.add(id);
+    return next;
+  });
 
   const load = useCallback(async () => {
     try {
@@ -85,6 +93,18 @@ export function TargetListView({ onBack, onOpenCategories }: Props) {
               <p className="field-hint target-edit-note dim">小分類の合計 {formatYen(g.total)}</p>
             ) : null}
             {g.children.length > 0 && (
+              <button type="button" className="target-edit-toggle" aria-expanded={open.has(g.parent.id)} onClick={() => toggle(g.parent.id)}>
+                <span>
+                  小分類 {g.children.length}
+                  {(() => {
+                    const n = g.children.filter((c) => c.monthlyTarget).length;
+                    return n > 0 ? `（目安あり ${n}）` : "";
+                  })()}
+                </span>
+                <Icon name="chevron-right" size={16} />
+              </button>
+            )}
+            {g.children.length > 0 && open.has(g.parent.id) && (
               <ul className="list">
                 {g.children.map((c) => (
                   <li key={c.id} className="target-edit-row child">

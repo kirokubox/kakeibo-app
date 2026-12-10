@@ -42,6 +42,37 @@ export function refundableOf(expense: Transaction, txs: readonly Transaction[], 
 }
 
 /**
+ * 返金のうち、元の支出（支出 − 立替）を超えた額（v4.0.0。返金のid → 超えた額）。
+ * 同じ支出への返金は、日付・作った順に充てていき、充てきれなかった分をその返金の「超えた分」にする。
+ * 超えた分は、ふつうの収入として数える（送料・お詫びの分が上乗せされて返ってくることがあるため）。
+ */
+export function refundOvers(txs: readonly Transaction[]): Map<Id, number> {
+  const byExpense = new Map<Id, Transaction>();
+  for (const t of txs) if (t.deletedAt === null && t.type === "expense") byExpense.set(t.id, t);
+  const groups = new Map<Id, Transaction[]>();
+  for (const t of txs) {
+    if (t.deletedAt !== null || t.type !== "income" || !t.refunds || !isRefundCategory(t.categoryId)) continue;
+    if (!byExpense.has(t.refunds.txId)) continue;
+    const list = groups.get(t.refunds.txId) ?? [];
+    list.push(t);
+    groups.set(t.refunds.txId, list);
+  }
+  const out = new Map<Id, number>();
+  for (const [expenseId, list] of groups) {
+    const expense = byExpense.get(expenseId)!;
+    let room = Math.max(0, expense.amount - reimbAmountOf(expense));
+    list.sort((a, b) => a.date.localeCompare(b.date) || a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id));
+    for (const r of list) {
+      const amount = Math.max(0, r.amount);
+      const used = Math.min(room, amount);
+      room -= used;
+      if (amount - used > 0) out.set(r.id, amount - used);
+    }
+  }
+  return out;
+}
+
+/**
  * 返金の結びを保存したデータにそろえる。直す明細だけを返す（updatedAt は now）。
  *  - 支出の refunded ＝ その支出を指す返金の合計（無ければ消す）
  *  - 指す支出が無い・削除済み・支出でない返金は、結びを外す（ふつうの収入に戻る）
@@ -50,6 +81,7 @@ export function refundableOf(expense: Transaction, txs: readonly Transaction[], 
 export function syncRefunds(txs: readonly Transaction[], now: string): Transaction[] {
   const totals = refundTotals(txs);
   const expenses = new Set(txs.filter((t) => t.deletedAt === null && t.type === "expense").map((t) => t.id));
+  const overs = refundOvers(txs);
   const out: Transaction[] = [];
   for (const t of txs) {
     if (t.deletedAt !== null) continue;
@@ -63,10 +95,13 @@ export function syncRefunds(txs: readonly Transaction[], now: string): Transacti
       }
     } else {
       const badLink = t.refunds !== undefined && (t.type !== "income" || !isRefundCategory(t.categoryId) || !expenses.has(t.refunds.txId));
-      if (badLink || t.refunded !== undefined) {
+      const wantOver = badLink ? 0 : overs.get(t.id) ?? 0;
+      if (badLink || t.refunded !== undefined || (t.refundOver ?? 0) !== wantOver) {
         const next: Transaction = { ...t, updatedAt: now };
         if (badLink) delete next.refunds;
         delete next.refunded;
+        if (wantOver > 0) next.refundOver = wantOver;
+        else delete next.refundOver;
         out.push(next);
       }
     }
@@ -74,14 +109,11 @@ export function syncRefunds(txs: readonly Transaction[], now: string): Transacti
   return out;
 }
 
-/** 返金した支出を選ぶ候補：返金の日より前（同じ日を含む）で、まだ返せる額がある支出。新しい順。直近 days 日 */
-export function refundCandidates(txs: readonly Transaction[], refundDate: string, excludeId?: Id, days = 120): Array<{ tx: Transaction; refundable: number }> {
-  const from = new Date(`${refundDate}T00:00:00Z`);
-  from.setUTCDate(from.getUTCDate() - days);
-  const start = from.toISOString().slice(0, 10);
+/** 返金した支出を選ぶ候補：返金の日より前（同じ日を含む）で、まだ返せる額がある支出。新しい順。件数・日数で切らない（v4.0.0。画面の検索欄で絞る） */
+export function refundCandidates(txs: readonly Transaction[], refundDate: string, excludeId?: Id): Array<{ tx: Transaction; refundable: number }> {
   const totals = refundTotals(txs, excludeId);
   return txs
-    .filter((t) => t.deletedAt === null && t.type === "expense" && t.date <= refundDate && t.date >= start)
+    .filter((t) => t.deletedAt === null && t.type === "expense" && t.date <= refundDate)
     .map((tx) => ({ tx, refundable: Math.max(0, tx.amount - reimbAmountOf(tx) - (totals.get(tx.id) ?? 0)) }))
     .filter((x) => x.refundable > 0)
     .sort((a, b) => b.tx.date.localeCompare(a.tx.date) || b.tx.createdAt.localeCompare(a.tx.createdAt));

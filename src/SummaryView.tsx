@@ -652,7 +652,12 @@ export function SummaryView({ tabBar, today, weekStart, settings, version, focus
           const rows = activeTags(tagDefs).flatMap((tag) => rowsById.get(tag.id) ?? []);
           const untagged = rowsById.get(null);
           return <section className="card summary-section" aria-label="タグ" style={{ order: sectionOrder.indexOf("tag") + 1 }}>
-            <h2>タグ</h2>
+            <div className="section-head-row">
+              <h2>タグ</h2>
+              <button type="button" className="text-btn" onClick={() => onOpenSettingsTo({ page: "tags" })}>
+                編集
+              </button>
+            </div>
             <TagBars breakdown={tagSpend} rows={rows} onPick={(id) => setSelectedTag({ kind: "tag", id })} />
             {untagged && <ul className="tag-bars untagged-summary">
               <SpendBar label={untagged.name} color={tagRowColor(untagged)} amount={untagged.amount} ratio={untagged.ratio}
@@ -828,22 +833,37 @@ function categoryAmount(rows: readonly CategoryRow[], id: Id | null): number {
 function CategoryList({ rows, onPick, comparisons, periodKind, targets, paydayMonth }: { paydayMonth?: boolean; targets?: ReadonlyMap<Id, number>; rows: readonly CategoryRow[]; onPick: (r: CategoryRow) => void; comparisons?: { previous: CategoryBreakdown } | null; periodKind?: SummaryPeriodKind }) {
   // 差は「前月差（前年差）」の1つだけ（v1.3.0で前年同月差をなくした）
   const differences = (r: CategoryRow) => comparisons && categoryAmount(comparisons.previous.rows, r.id) !== 0 ? `${paydayMonth ? "前の区切りとの差" : periodKind === "month" ? "前月差" : "前年差"} ${formatYen(categoryDifference(r.amount, categoryAmount(comparisons.previous.rows, r.id)))}` : "";
+  // 目安は行の下の小さい字（v4.0.0。割合・金額と並べると何の数字か読めなかったため）。目安は月の額なので、月を見ているときだけ
+  const targetNote = (r: CategoryRow) => {
+    if (!r.id || !targets?.has(r.id) || (periodKind !== undefined && periodKind !== "month")) return "";
+    const t = targets.get(r.id)!;
+    return r.amount <= t ? `目安 ${formatYen(t)}まで あと${formatYen(t - r.amount)}` : `目安 ${formatYen(t)}を ${formatYen(r.amount - t)} 超えています`;
+  };
   return (
     <ul className="list cat-list">
-      {rows.map((r) => (
+      {rows.map((r) => {
+        const diff = differences(r);
+        const note = targetNote(r);
+        return (
         <li key={r.id ?? r.name}>
-          <button type="button" className={`list-row${comparisons ? " has-comparison" : ""}`} onClick={() => onPick(r)}>
+          <button type="button" className={`list-row${comparisons || note ? " has-comparison" : ""}`} onClick={() => onPick(r)}>
             <span className="legend-dot" style={{ background: r.color }} />
             <span className="list-main">
               <span className="list-name">{r.name}</span>
             </span>
             <span className="cat-ratio">{percent(r.ratio)}</span>
-            <span className="list-amount">{formatYen(r.amount)}{r.id && targets?.has(r.id) ? ` / ${formatYen(targets.get(r.id)!)}` : ""}</span>
-            {differences(r) && <span className="list-sub cat-comparison">{differences(r)}</span>}
+            <span className="list-amount">{formatYen(r.amount)}</span>
+            {(diff || note) && (
+              <span className="list-sub cat-comparison">
+                {note && <span className={`cat-target${r.amount > targets!.get(r.id!)! ? " over" : ""}`}>{note}</span>}
+                {diff && <span>{diff}</span>}
+              </span>
+            )}
             <Icon name="chevron-right" size={16} />
           </button>
         </li>
-      ))}
+        );
+      })}
     </ul>
   );
 }

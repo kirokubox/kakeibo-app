@@ -91,7 +91,7 @@ export function ReserveEditor({ reserve, reserves, showToast, onDone, onClose }:
           <label className="field-label" htmlFor="reserve-name">
             名前
           </label>
-          <input maxLength={TEXT_MAX.name} id="reserve-name" className="text-input" type="text" value={name} placeholder={repeat ? "例：美容院" : "例：旅行"} autoFocus onChange={(e) => setName(e.target.value)} />
+          <input maxLength={TEXT_MAX.name} id="reserve-name" className="text-input" type="text" autoComplete="off" value={name} placeholder={repeat ? "例：美容院" : "例：旅行"} autoFocus onChange={(e) => setName(e.target.value)} />
         </div>
         {!isYutori && (
         <div className="field">

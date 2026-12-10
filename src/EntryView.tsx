@@ -259,6 +259,7 @@ export function EntryView({ mode, today, simpleMode = false, showToast, onChange
   const [contentFocused, setContentFocused] = useState(false);
   const [memoFocused, setMemoFocused] = useState(false);
   const [sheet, setSheet] = useState<Sheet>(null);
+  const [refundQuery, setRefundQuery] = useState("");
   const [saving, setSaving] = useState(false);
   const [lastAccountId, setLastAccountId] = useState<Id | null>(() => readPref(PREF_LAST_ACCOUNT));
   const [loadError, setLoadError] = useState("");
@@ -756,12 +757,8 @@ export function EntryView({ mode, today, simpleMode = false, showToast, onChange
         return;
       }
       record = applyReimbFields(draftToTransaction(d, categories, newBase(), existing), reimb, settlesTxId);
-      // 返品・キャンセルの返金（v3.9.0）：元の支出のうち、まだ返っていない額より多い返金は止める
+      // 返品・キャンセルの返金（v3.9.0）。まだ返っていない額より多い返金も保存できる（超えた分はふつうの収入。v4.0.0）
       if (refundRow && refundsTxId) {
-        if (refundable !== null && d.amount !== null && d.amount > refundable) {
-          showToast(`元の支出のうち、まだ返っていない${formatYen(refundable)}より多い返金です。金額か、返金した支出を直してください`);
-          return;
-        }
         record.refunds = { txId: refundsTxId };
       } else delete record.refunds;
       delete record.refunded; // 支出の返ってきた額は、保存のあとにそろえる
@@ -1345,7 +1342,7 @@ export function EntryView({ mode, today, simpleMode = false, showToast, onChange
                   className="entry-input"
                   type="text"
                   autoComplete="off"
-                  placeholder={isTransfer ? "カード引き落としなど（空でも保存できます）" : "店名など（空でも保存できます）"}
+                  placeholder={isTransfer ? "例：カード引き落とし" : "店名など（空でも保存できます）"}
                   value={curContent}
                   onFocus={() => {
                     setContentFocused(true);
@@ -1391,11 +1388,14 @@ export function EntryView({ mode, today, simpleMode = false, showToast, onChange
                         </button>
                       );
                     })}
-                    <button type="button" className="chip tag-chip tag-add" onClick={() => setSheet("addTag")}>
-                      ＋ タグを追加
+                  </div>
+                  {/* 操作はチップの形にしない（00_共通/25「チップの使い分け」。v4.0.0） */}
+                  <div className="tag-actions">
+                    <button type="button" className="text-btn" onClick={() => setSheet("addTag")}>
+                      タグを追加
                     </button>
                     {onOpenSettings && tagList.length > 0 && (
-                      <button type="button" className="chip tag-chip tag-add" onClick={() => onOpenSettings({ page: "tags" })}>
+                      <button type="button" className="text-btn" onClick={() => onOpenSettings({ page: "tags" })}>
                         編集
                       </button>
                     )}
@@ -1483,7 +1483,7 @@ export function EntryView({ mode, today, simpleMode = false, showToast, onChange
                 <>
                   <button type="button" ref={setRowRef("settle")} className="entry-row tap settle-row" onClick={() => setSheet("settle")}>
                     <span className="entry-label settle-label">返金した立替</span>
-                    <span className="entry-value">
+                    <span className="entry-value wrap2">
                       {settlesTxId ? (
                         <>
                           {settleLabel}
@@ -1502,7 +1502,7 @@ export function EntryView({ mode, today, simpleMode = false, showToast, onChange
                 </>
               )}
               {refundRow && (
-                <button type="button" ref={setRowRef("refund")} className="entry-row tap settle-row" onClick={() => setSheet("refund")}>
+                <button type="button" ref={setRowRef("refund")} className="entry-row tap settle-row" onClick={() => { setRefundQuery(""); setSheet("refund"); }}>
                   <span className="entry-label settle-label">返金した支出</span>
                   <span className="entry-value refund-value">
                     {refundsTxId ? (
@@ -1510,6 +1510,9 @@ export function EntryView({ mode, today, simpleMode = false, showToast, onChange
                         <>
                           <span>{shortDate(refundTarget.date)}{refundTarget.content ? `・${refundTarget.content}` : ""}・{formatYen(refundTarget.amount)}</span>
                           {refundable !== null && refundable !== refundTarget.amount && <span className="settle-rest">ほかの返金のあと まだ返っていない {formatYen(refundable)}</span>}
+                          {refundable !== null && draft.amount !== null && draft.amount > refundable && (
+                            <span className="settle-rest">{formatYen(draft.amount - refundable)}は支出を超えた分として収入に数えます</span>
+                          )}
                         </>
                       ) : allTxs === null ? "" : "削除された支出"
                     ) : (
@@ -1634,10 +1637,26 @@ export function EntryView({ mode, today, simpleMode = false, showToast, onChange
       {sheet === "addTag" && <TagNameSheet tags={tagDefs} onSave={addTag} onClose={() => setSheet(null)} />}
       {sheet === "refund" && allTxs && (
         <BottomSheet title="返金した支出" onClose={() => setSheet(null)}>
-          <p className="sheet-message">返品・キャンセルした支出を選ぶと、その支出は返ってきた分を引いた額で、買った日に数えます。この返金は収入に入りません。</p>
+          <p className="sheet-message">返品・キャンセルした支出を選ぶと、その支出は返ってきた分を引いた額で、買った日に数えます。この返金は収入に入りません（支出を超えた分だけ収入）。</p>
+          <input
+            type="search"
+            className="text-input search-input"
+            placeholder="内容・金額・分類で探す"
+            aria-label="返金した支出を探す"
+            maxLength={50}
+            enterKeyHint="search"
+            value={refundQuery}
+            onChange={(e) => setRefundQuery(e.target.value)}
+          />
           {(() => {
-            const items = refundCandidates(allTxs, curDate, existing?.id).slice(0, 60);
-            return items.length === 0 ? <p className="empty-note">選べる支出がありません（返金の日までの120日）</p> : (
+            const words = refundQuery.trim().toLowerCase().replace(/[,，円]/g, "").split(/\s+/).filter(Boolean);
+            const catById = new Map(categories.map((c) => [c.id, c.name]));
+            const all = refundCandidates(allTxs, curDate, existing?.id);
+            const items = words.length === 0 ? all : all.filter(({ tx }) => {
+              const hay = [tx.content, tx.memo, String(tx.amount), tx.categoryId ? catById.get(tx.categoryId) ?? "" : ""].join(" ").toLowerCase();
+              return words.every((w) => hay.includes(w));
+            });
+            return items.length === 0 ? <p className="empty-note">{words.length > 0 ? "見つかりませんでした" : "選べる支出がありません（返金の日までの支出）"}</p> : (
               <ul className="choice-list">
                 {refundsTxId && (
                   <li><button type="button" className="choice" onClick={() => { setRefundsTxId(null); setSheet(null); }}><span className="choice-label">選ばない</span></button></li>

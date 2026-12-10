@@ -15,8 +15,8 @@ export type AppliedReturns = ReadonlyMap<Id, number>;
 
 /** 期間の合計に数える収入の額：返金は、立替に充てた額を除く（多い分だけ収入） */
 export function countedIncome(t: Transaction, applied?: AppliedReturns): number {
-  // 返品・キャンセルの返金は、元の支出から引くので収入には数えない（v3.9.0）
-  if (t.type === "income" && t.refunds && isRefundCategory(t.categoryId)) return 0;
+  // 返品・キャンセルの返金は、元の支出から引くので収入には数えない（v3.9.0）。元の支出を超えた分だけ収入（v4.0.0）
+  if (t.type === "income" && t.refunds && isRefundCategory(t.categoryId)) return Math.max(0, t.refundOver ?? 0);
   return t.amount - (t.settles ? (applied?.get(t.id) ?? 0) : 0);
 }
 

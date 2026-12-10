@@ -274,7 +274,7 @@ export default function App() {
             onAdd={openNew}
             onEdit={openEdit}
             onOpenEntry={openEntry}
-            onOpenPayroll={() => openPayroll({})}
+            onOpenPayroll={(payrollId) => openPayroll({ payrollId })}
             onGoEntries={() => setTab("entries")}
             onGoAssets={() => setTab("assets")}
             onGoCategories={() => openSettings({ page: "categories", kind: "expense" })}

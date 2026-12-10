@@ -432,7 +432,7 @@ function PayrollEditor({ payroll: initial, isNew, accounts, categories, settings
                           {l.kind !== "settlement" && (
                             <label className="check-row small">
                               <input type="checkbox" checked={l.variable === true} onChange={(e) => patchLine(l.lineId, { variable: e.target.checked ? true : undefined })} />
-                              <span>毎月変わる（残業代・休日出勤など。見通しの手取りから除く）</span>
+                              <span>毎回変わる（残業代・休日出勤など。見通しの手取りから除く）</span>
                             </label>
                           )}
                         </>

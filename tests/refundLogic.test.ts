@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { countedExpense, countedIncome, summarize } from "../src/periodLogic.js";
-import { REFUND_CATEGORY_ID, refundCandidates, refundableOf, syncRefunds } from "../src/refundLogic.js";
+import { REFUND_CATEGORY_ID, refundCandidates, refundOvers, refundableOf, syncRefunds } from "../src/refundLogic.js";
 import { T0, tx } from "./fixtures.js";
 
 const NOW = "2026-12-08T00:00:00.000Z";
@@ -53,8 +53,36 @@ test("返金した支出の候補と、まだ返せる額", () => {
     refund("r", "b", 2000),
     refund("ra", "a", 1500),
   ];
-  assert.deepEqual(refundCandidates(txs, "2026-10-20").map((c) => [c.tx.id, c.refundable]), [["a", 3500]]);
+  // 日数で切らない（v4.0.0）：古い支出も出る。返金の日より後の支出は出ない
+  assert.deepEqual(refundCandidates(txs, "2026-10-20").map((c) => [c.tx.id, c.refundable]), [["a", 3500], ["old", 1000]]);
   // 編集中の返金は数えない
-  assert.deepEqual(refundCandidates(txs, "2026-10-20", "r").map((c) => [c.tx.id, c.refundable]), [["b", 2000], ["a", 3500]]);
+  assert.deepEqual(refundCandidates(txs, "2026-10-20", "r").map((c) => [c.tx.id, c.refundable]), [["b", 2000], ["a", 3500], ["old", 1000]]);
   assert.equal(refundableOf(txs[0], txs, "ra"), 5000);
+});
+
+test("支出を超えた返金：超えた分だけふつうの収入に数える（v4.0.0）", () => {
+  const txs = [
+    tx("buy", { amount: 3000, date: "2026-10-01" }),
+    refund("r1", "buy", 2000, "2026-10-05"),
+    refund("r2", "buy", 1500, "2026-10-06"), // 残り1000に充て、500が超えた分
+    tx("half", { amount: 4000, reimbursement: { counterparty: "テスト友人", amount: 3000 } }),
+    refund("r3", "half", 1200), // 自分の分1000を超えた200
+  ];
+  const overs = refundOvers(txs);
+  assert.equal(overs.get("r1"), undefined);
+  assert.equal(overs.get("r2"), 500);
+  assert.equal(overs.get("r3"), 200);
+  const out = syncRefunds(txs, NOW);
+  const byId = new Map(out.map((t) => [t.id, t]));
+  assert.equal(byId.get("r2")?.refundOver, 500);
+  assert.equal(countedIncome(byId.get("r2")!), 500);
+  assert.equal(countedExpense(byId.get("buy")!), 0);
+  // そろえたあとは変わらない
+  const synced = txs.map((t) => byId.get(t.id) ?? t);
+  assert.equal(syncRefunds(synced, NOW).length, 0);
+  // 返金を直して超えなくなったら、超えた分を消す
+  const fixed = synced.map((t) => (t.id === "r2" ? { ...t, amount: 1000 } : t));
+  const again = new Map(syncRefunds(fixed, NOW).map((t) => [t.id, t]));
+  assert.equal(again.has("r2"), true);
+  assert.equal(again.get("r2")?.refundOver, undefined);
 });

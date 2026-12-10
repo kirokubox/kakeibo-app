@@ -1,5 +1,7 @@
 import { useMemo, useState } from "react";
-import { BottomSheet, ConfirmSheet } from "./BottomSheet";
+import { BottomSheet, ChoiceSheet, ConfirmSheet } from "./BottomSheet";
+import { GROUP_ORDER } from "./accountLogic";
+import { byOrder } from "./orderUtils";
 import type { BudgetBundle } from "./budgetStore";
 import { formatMonthJa, nowIso } from "./dateUtils";
 import { formatYen } from "./money";
@@ -180,10 +182,14 @@ function PlannedIncomeEditor({
   const [month, setMonth] = useState(planned?.month ?? today.slice(0, 7));
   const [amount, setAmount] = useState<number | null>(planned?.amount ?? null);
   const [accountId, setAccountId] = useState(planned?.accountId ?? "");
+  const [accountSheet, setAccountSheet] = useState(false);
   const [busy, setBusy] = useState(false);
   const [touched, setTouched] = useState(false);
   const error = validatePlannedIncomeDraft({ name, month, amount });
-  const choices = bundle.accounts.filter((a) => a.deletedAt === null && (!a.hidden || a.id === planned?.accountId));
+  // 資産タブと同じ並び（v4.0.0）。収入が入らないカードは出さない（前に選んであれば残す）
+  const choices = bundle.accounts
+    .filter((a) => a.deletedAt === null && (!a.hidden || a.id === planned?.accountId) && (a.group !== "card" || a.id === planned?.accountId))
+    .sort((a, b) => GROUP_ORDER.indexOf(a.group) - GROUP_ORDER.indexOf(b.group) || byOrder(a, b));
 
   const save = async () => {
     setTouched(true);
@@ -209,7 +215,7 @@ function PlannedIncomeEditor({
           <label className="field-label" htmlFor="pincome-name">
             名前
           </label>
-          <input maxLength={TEXT_MAX.name} id="pincome-name" className="text-input" type="text" value={name} placeholder="例：賞与（見込み）" autoFocus onChange={(e) => setName(e.target.value)} />
+          <input maxLength={TEXT_MAX.name} id="pincome-name" className="text-input" type="text" autoComplete="off" value={name} placeholder="例：賞与（見込み）" autoFocus onChange={(e) => setName(e.target.value)} />
         </div>
         <div className="field">
           <label className="field-label" htmlFor="pincome-month">
@@ -225,14 +231,18 @@ function PlannedIncomeEditor({
           <label className="field-label" htmlFor="pincome-account">
             入る資産（なくてもよい）
           </label>
-          <select id="pincome-account" className="text-input" value={accountId} onChange={(e) => setAccountId(e.target.value)}>
-            <option value="">選ばない</option>
-            {choices.map((a) => (
-              <option key={a.id} value={a.id}>
-                {a.name}
-              </option>
-            ))}
-          </select>
+          <button type="button" id="pincome-account" className="select-btn" onClick={() => setAccountSheet(true)}>
+            <span>{choices.find((a) => a.id === accountId)?.name ?? "選ばない"}</span>
+          </button>
+          {accountSheet && (
+            <ChoiceSheet
+              title="入る資産"
+              value={accountId}
+              options={[{ value: "", label: "選ばない" }, ...choices.map((a) => ({ value: a.id, label: a.name }))]}
+              onSelect={setAccountId}
+              onClose={() => setAccountSheet(false)}
+            />
+          )}
         </div>
         {touched && error && (
           <p className="field-error" role="alert">
