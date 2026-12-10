@@ -1,7 +1,6 @@
 import { useMemo, useState } from "react";
 import { AccountEditHost } from "./AccountEditHost";
 import type { EntryMode } from "./EntryView";
-import { InfoNote } from "./InfoNote";
 import type { ReactNode } from "react";
 import { calcUsable, isFirstUse, isManualBudget } from "./budgetLogic";
 import { useBudgetBundle } from "./budgetStore";
@@ -11,8 +10,10 @@ import { BottomSheet } from "./BottomSheet";
 import { formatYen } from "./money";
 import { outlookRow } from "./outlookRows";
 import { Yen } from "./Yen";
-import { OUTLOOK_LENGTHS, buildOutlook, periodLabel, summarizeOutlook } from "./outlookLogic";
-import type { OutlookColumn, OutlookMonths } from "./outlookLogic";
+import { OUTLOOK_LENGTHS, buildOutlook, periodLabel, scaleWeekly, summarizeOutlook } from "./outlookLogic";
+import type { Outlook, OutlookColumn, OutlookMonths } from "./outlookLogic";
+import type { CommittedItem } from "./budgetLogic";
+import { formatMonthDayWeekday, formatMonthJa } from "./dateUtils";
 import { PlannedIncomeView } from "./PlannedIncomeView";
 import { PlannedView } from "./PlannedView";
 import { PREF_OUTLOOK_MONTHS, readPref, writePref } from "./localPrefs";
@@ -45,7 +46,7 @@ function signed(n: number): string {
   return `${n > 0 ? "＋" : ""}${formatYen(n)}`;
 }
 
-/** 見通しタブ：給料日ごとの3〜6か月の表、予定出費、取り置き */
+/** 見通しタブ：月の始まりごとの3か月〜1年の表（期首・収入・出費・期末）、予定出費、取り置き */
 export function OutlookView({ tabBar, today, version, settings, onOpenSettings, onAdd, onOpenEntry, onChanged }: Props) {
   const [months, setMonths] = useState<OutlookMonths>(readMonths);
   const [page, setPage] = useState<{ openId: Id | null; adding: boolean } | null>(null);
@@ -136,7 +137,7 @@ export function OutlookView({ tabBar, today, version, settings, onOpenSettings, 
               {summary.lowest && (
                 <div className="row">
                   <dt>{periodLabel(summary.lowest.start, summary.lowest.end)} が一番低い</dt>
-                  <dd className={summary.lowest.closing < 0 ? "caution" : undefined}><Yen value={summary.lowest.closing} /></dd>
+                  <dd className={summary.lowest.closing < settings.defenseFund ? "caution" : undefined}><Yen value={summary.lowest.closing} /></dd>
                 </div>
               )}
               <div className="row">
@@ -149,20 +150,12 @@ export function OutlookView({ tabBar, today, version, settings, onOpenSettings, 
 
         {outlook && (
           <section className="card outlook-card" aria-label="給料日ごとの見通し">
-            <OutlookTable columns={outlook.columns} />
-            <InfoNote label="見通しの見方">
-              <ul className="info-list">
-                <li>期首＝使える資産−生活防衛資金−取り置き（ホームの使える額と同じ出発点）。期末＝期首＋収入−出費の見込み。期末が0円より下になると、生活防衛資金に手をつける見込みです。</li>
-                <li>取り置きへ入れる見込み＝直近の終わった区切りで、取り置き（ゆとりの週の余りを含む）へ入れた額の平均{formatYen(outlook.reserveInAverage)}。今の区切りは、もう入れた{formatYen(outlook.currentReserveIn)}を引いた残り。取り置きから払う分は、取り置きの中のお金なので引きません。</li>
-                <li>予定出費は、取り置きで足りない分だけ引きます。</li>
-                <li>日々の支出の見込み＝直近の終わった{outlook.averagedPeriods > 0 ? `${outlook.averagedPeriods}区切り` : "区切り"}の平均{outlook.averagedPeriods === 0 ? "（まだ無いので0円で計算）" : ""}。今の区切りは、もう使った{formatYen(outlook.currentSpent)}を引いた残り。日々の支出は、取り置き（ゆとりを含む）から払った分と立替分を除いた変動費です。</li>
-                <li>収入＝給料明細のひな形の手取り（前回の金額）。賞与は支給する月だけ。「毎回変わる」の行は入れていません。</li>
-                <li>予定収入は期末に足しますが、使える額・予算には入れません。</li>
-                <li>立替の戻り＝まだ返ってきていない立替。今の区切りの期末に足します（予定収入に同じ額を入れなくて大丈夫です）。</li>
-                <li>カード引き落としは参考です。使った時点で引いているので、期末には入れていません。</li>
-                <li>先の日付の明細・予定は、その日が入る区切りに入ります。3か月より先は、予定出費・年1回の繰り返し・賞与で変わります。</li>
-              </ul>
-            </InfoNote>
+            {usableNow !== null && outlook.columns.length > 0 && (
+              <p className="field-hint outlook-open-note">
+                今の期首 {formatYen(outlook.columns[0].openAssets)} のうち、取り置き {formatYen(outlook.reserveTotal)}・生活防衛資金 {formatYen(outlook.defenseFund)} → ホームの使える額 {formatYen(usableNow)}
+              </p>
+            )}
+            <OutlookTable outlook={outlook} />
           </section>
         )}
 
@@ -223,8 +216,48 @@ export function OutlookView({ tabBar, today, version, settings, onOpenSettings, 
   );
 }
 
-function OutlookTable({ columns }: { columns: OutlookColumn[] }) {
+/** 内訳のシートの1行：名前・金額・出どころの1行。中身があれば押すと一覧が開く */
+function SourceRow({ label, value, source, items, sign = "" }: { label: string; value: number | null; source: string; items?: Array<{ key: string; label: string; sub: string; amount: number }>; sign?: string }) {
+  const [open, setOpen] = useState(false);
+  const has = !!items && items.length > 0;
+  const head = (
+    <>
+      <span className="outlook-src-head">
+        <span>{sign}{label}</span>
+        <span>{value === null ? "—" : <Yen value={value} />}</span>
+      </span>
+      <span className="outlook-src-note">{source}{has ? (open ? "　たたむ" : "　中身 ›") : ""}</span>
+    </>
+  );
+  return (
+    <li className="outlook-src">
+      {has ? <button type="button" className="outlook-src-btn" aria-expanded={open} onClick={() => setOpen((v) => !v)}>{head}</button> : <div className="outlook-src-btn static">{head}</div>}
+      {has && open && (
+        <ul className="list breakdown-list">
+          {items!.map((it) => (
+            <li key={it.key} className="list-row static">
+              <span className="list-main">
+                <span className="list-name">{it.label}</span>
+                <span className="list-sub">{it.sub}</span>
+              </span>
+              <span className="list-amount">{formatYen(it.amount)}</span>
+            </li>
+          ))}
+        </ul>
+      )}
+    </li>
+  );
+}
+
+const ITEM_KIND: Record<string, string> = { recurring: "繰り返し", future: "先の日付の明細", planned: "予定" };
+
+function OutlookTable({ outlook }: { outlook: Outlook }) {
+  const { columns } = outlook;
   const [selected, setSelected] = useState<OutlookColumn | null>(null);
+  const items = (list: readonly CommittedItem[], prefix: string) => list.map((it, n) => ({ key: `${prefix}${n}`, label: it.label, sub: `${ITEM_KIND[it.kind] ?? ""}・${formatMonthDayWeekday(it.date)}`, amount: it.amount }));
+  const count = (list: readonly CommittedItem[], kind: string) => list.filter((it) => it.kind === kind).length;
+  const v = outlook.variable;
+  const f = outlook.fixed;
   return (
     <>
       <table className="outlook-table">
@@ -232,25 +265,55 @@ function OutlookTable({ columns }: { columns: OutlookColumn[] }) {
           {columns.map((c, i) => {
             const row = outlookRow(c);
             return <tbody key={c.start} className="outlook-clickable">
-              <tr><th colSpan={4} scope="rowgroup"><button type="button" className="outlook-period" onClick={() => setSelected(c)}>{periodLabel(c.start, c.end)}{i === 0 && <span>　今の区切り</span>}{c.belowFund && <span className="caution">　防衛資金より下</span>}　›</button></th></tr>
+              <tr><th colSpan={4} scope="rowgroup"><button type="button" className="outlook-period" onClick={() => setSelected(c)}>{periodLabel(c.start, c.end)}{i === 0 && <span>　今の区切り</span>}{c.belowFund && <span className="caution">　生活防衛資金より下</span>}　›</button></th></tr>
               <tr onClick={() => setSelected(c)}><td><Yen value={row.open} /></td><td><Yen value={row.income} /></td><td><Yen value={row.expense} /></td><td className={c.belowFund ? "caution" : undefined}><Yen value={row.close} /></td></tr>
             </tbody>;
           })}
       </table>
-      {selected && <BottomSheet title={periodLabel(selected.start, selected.end)} onClose={() => setSelected(null)}>
-        <dl className="rows">
-          {([
-            ["期首", selected.openAssets], ["収入", selected.income], ["予定収入", selected.plannedIncome],
-            ["立替の戻り", selected.reimbIncome], ["繰り返し・先の日付の支出", selected.fixed],
-            ["予定出費（取り置きで足りない分）", selected.planned - selected.plannedReserved],
-            ["取り置きへ入れる見込み", selected.reserveIn],
-            ["日々の支出の見込み", selected.variable], ["カード引き落とし（参考）", selected.cardDebit],
-            ["収支", selected.net], ["期末", selected.closing],
-          ] as const).map(([label, value]) => <div className="row" key={label}><dt>{label}</dt><dd>{value === null ? "—" : <Yen value={value} />}</dd></div>)}
-        </dl>
-        {selected.belowFund && <p className="field-hint caution">防衛資金より下</p>}
-        <div className="sheet-actions"><button type="button" className="primary-btn" onClick={() => setSelected(null)}>閉じる</button></div>
-      </BottomSheet>}
+      {selected && (() => {
+        const c = selected;
+        const first = c === columns[0];
+        const payrollNames = [...new Set(c.payrollItems.map((it) => it.label))];
+        const incomeParts = [
+          payrollNames.length > 0 ? `給料明細「${payrollNames.join("」「")}」の手取り` : "",
+          c.plannedIncomeItems.length > 0 ? `予定収入${c.plannedIncomeItems.length}件` : "",
+          count(c.otherIncomeItems, "recurring") > 0 ? `収入の繰り返し${count(c.otherIncomeItems, "recurring")}件` : "",
+          count(c.otherIncomeItems, "future") > 0 ? `先の日付の収入${count(c.otherIncomeItems, "future")}件` : "",
+          c.reimbIncome > 0 ? "まだ返ってこない立替" : "",
+        ].filter(Boolean);
+        const incomeItems = [
+          ...items(c.payrollItems, "p").map((it) => ({ ...it, sub: it.sub.replace("繰り返し", "給料明細") })),
+          ...items(c.otherIncomeItems, "o"),
+          ...c.plannedIncomeItems.map((p) => ({ key: `i${p.id}`, label: p.name, sub: `予定収入（${formatMonthJa(p.month)}）`, amount: p.amount })),
+          ...(c.reimbIncome > 0 ? [{ key: "reimb", label: "まだ返ってこない立替", sub: "今の区切りだけ", amount: c.reimbIncome }] : []),
+        ];
+        const fixedRec = count(c.fixedItems, "recurring");
+        const fixedFut = count(c.fixedItems, "future");
+        const varRec = count(c.variableItems, "recurring");
+        const varFut = count(c.variableItems, "future");
+        return (
+          <BottomSheet title={periodLabel(c.start, c.end)} onClose={() => setSelected(null)}>
+            <ul className="outlook-src-list">
+              <SourceRow label="期首" value={c.openAssets} source={first ? "今日の使える資産（資産タブの一番上と同じ。取り置きの分も含む）" : "前の区切りの期末"} />
+              <SourceRow sign="＋" label="収入" value={c.income} source={incomeParts.length > 0 ? incomeParts.join("・") : "この区切りに入る見込みの収入はありません"} items={incomeItems} />
+              <SourceRow sign="−" label="固定費" value={c.fixed} source={[fixedRec > 0 ? `繰り返し${fixedRec}件` : "", fixedFut > 0 ? `先の日付の明細${fixedFut}件` : "", `見込み ${formatYen(c.fixedEstimate)}`].filter(Boolean).join("・")} items={[
+                ...items(c.fixedItems, "f"),
+                { key: "fest", label: "固定費の見込み", sub: f.weeks > 0 ? `繰り返しにしていない固定費の直近${f.weeks}週の中央値 ${formatYen(f.perWeek)}/週 ÷7 × ${c.days}日` : "1週たつと出ます", amount: c.fixedEstimate },
+              ]} />
+              <SourceRow sign="−" label="変動費" value={c.variable} source={c.variableEstimate === null ? `見込みは1週たつと出ます${varRec + varFut > 0 ? `・繰り返しと先の日付の明細${varRec + varFut}件` : ""}` : `直近${v.weeks}週の中央値 ${formatYen(v.perWeek)}/週 ÷7 × ${c.days}日${varRec + varFut > 0 ? `・繰り返しと先の日付の明細${varRec + varFut}件` : ""}`} items={[
+                ...(c.variableEstimate === null ? [] : [
+                  { key: "vd", label: "見込み：日々の支出", sub: `直近${v.weeks}週の中央値 ${formatYen(v.daily)}/週`, amount: scaleWeekly(v.daily, c.days) },
+                  { key: "vr", label: "見込み：取り置きから払った分", sub: `直近${v.weeks}週の中央値 ${formatYen(v.fromReserve)}/週`, amount: scaleWeekly(v.fromReserve, c.days) },
+                ]),
+                ...items(c.variableItems, "v"),
+              ]} />
+              <SourceRow sign="−" label="特別費" value={c.special} source={c.specialItems.length > 0 ? `予定出費${c.specialItems.length}件（取り置きと結んでいても全額）` : "この区切りの予定出費はありません"} items={c.specialItems.map((p, n) => ({ key: `s${n}`, label: p.planned.name, sub: `予定出費（${formatMonthJa(p.planned.month)}）`, amount: p.planned.amount }))} />
+              <SourceRow sign="＝" label="期末" value={c.closing} source={c.belowFund ? `生活防衛資金 ${formatYen(outlook.defenseFund)} を下回る見込みです` : "期首＋収入−固定費−変動費−特別費"} />
+            </ul>
+            <div className="sheet-actions"><button type="button" className="primary-btn" onClick={() => setSelected(null)}>閉じる</button></div>
+          </BottomSheet>
+        );
+      })()}
     </>
   );
 }

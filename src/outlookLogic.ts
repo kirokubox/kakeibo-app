@@ -1,78 +1,32 @@
 // 見通しの表のロジック（画面から切り離した純粋なロジック）。
+// v4.2.0 で作り直し：見通しは「この先、使える資産は足りるか」だけを見る。
+// 区切り（設定の月の始まり）ごとに、期首（使える資産）＋収入 − 固定費 − 変動費 − 特別費 ＝ 期末。期末が生活防衛資金を下回る区切りに注意の印。
+// 正本：05_開発・Webアプリ/60_改善の回/2026-12-10_おかね感覚とキロクカレンダーの改善/01_依頼書_おかね感覚.md「v4.2.0」
 import { outstandingGroups, outstandingSummary } from "./reimburseLogic.js";
-// 給料日ごとの区切りで、3か月・6か月・1年（12列）先までの「期のはじめの使える資産 → 期末の見込み」を出す。
-// 正本：172_家計簿_実装指示_段階6 §8、初期仕様 §6（その区切りの給料でその区切りをまかなえるか。前借りの見え方にしない）
 import { computeBalancesUntil, summarizeAccounts } from "./accountLogic.js";
-import { upcomingCardDebits } from "./cardDebitLogic.js";
-import { addDays, addMonths } from "./dateUtils.js";
-import { inflowOf, nextPeriodStartAfter, outflowOf, periodStartOnOrBefore, recurringFlows, usableAccountIds, variableSpent } from "./budgetLogic.js";
-import { fixedCategoryIds } from "./categoryLogic.js";
+import { addDays } from "./dateUtils.js";
+import { daysBetween, expectedTemplate, inflowOf, lastRecurringAmounts, nextPeriodStartAfter, outflowOf, periodStartOnOrBefore, recurringFlows, usableAccountIds } from "./budgetLogic.js";
+import { fixedCategoryIds, isPayrollDeduction } from "./categoryLogic.js";
 import type { BudgetSettings, CommittedItem, DateSpan } from "./budgetLogic.js";
-import { futureOccurrences, openPlannedIncomes, plannedStatuses, sortPlanned } from "./plannedLogic.js";
-import { reserveBalances, spendByTx, totalReserveBalance } from "./reserveLogic.js";
-import type { CardStatement, DataSet, PlannedExpense, PlannedIncome, ReserveMove, Transaction } from "./types.js";
-import { inRange } from "./periodLogic.js";
+import { futureOccurrences, openPlannedIncomes, sortPlanned } from "./plannedLogic.js";
+import { spendByTx, totalReserveBalance } from "./reserveLogic.js";
+import { countedExpense } from "./periodLogic.js";
+import { weekStartOf } from "./periodLogic.js";
+import { recurringOccurrencesBetween } from "./scheduleLogic.js";
+import type { CardStatement, DataSet, Id, PlannedExpense, PlannedIncome, Transaction, WeekStart } from "./types.js";
+import { payrollIncomeBetween } from "./scheduleLogic.js";
+export { payrollIncomeBetween };
 
 export type OutlookData = Pick<DataSet, "accounts" | "categories" | "transactions" | "recurrings" | "reserves" | "reserveMoves" | "plannedExpenses" | "payrolls"> & {
   /** 予定収入（省略は無し） */
   plannedIncomes?: PlannedIncome[];
-  /** カードの請求（引き落とし予定の参考行に使う。省略は無し） */
+  /** カードの請求（v4.2.0 から見通しでは使わない。型の互換のために残す） */
   cardStatements?: CardStatement[];
 };
 
 /** 見通しの長さ（給料日ごとの区切りの数）。3か月・6か月・1年 */
 export type OutlookMonths = 3 | 6 | 12;
 export const OUTLOOK_LENGTHS: readonly OutlookMonths[] = [3, 6, 12];
-
-export interface OutlookPlanned {
-  planned: PlannedExpense;
-  /** 取り置き済み（結んだ取り置きの残高から充てた額） */
-  covered: number;
-}
-
-export interface OutlookColumn {
-  /** 見出しに使う区切り（今の区切りは給料日から） */
-  start: string;
-  end: string;
-  /** 期のはじめ（今の区切りは 今日の使える資産 − 生活防衛資金 − 取り置きの残高。ホームの使える額と同じ出発点。次からは前の列の期末の見込み。v3.7.0） */
-  openAssets: number;
-  income: number;
-  fixed: number;
-  planned: number;
-  /** 予定出費のうち取り置き済みの額。取り置きの中のお金で払うので、期末からは引かない（v3.7.0） */
-  plannedReserved: number;
-  /** 取り置きへ入れる見込み（直近の終わった区切りで取り置きへ入れた額の平均。ゆとりの週の余りを含む。今の区切りは、もう入れた分を引いた残り。v3.7.0） */
-  reserveIn: number;
-  /** 変動費の見込み（直近の終わった区切りの平均。1区切りもなければ null） */
-  variable: number | null;
-  /** 期末の見込み = はじめ + 収入 + 予定収入（見込み） + 立替の戻り − 繰り返し・先の日付の支出 − 予定出費（取り置きで足りない分） − 取り置きへ入れる見込み − 日々の支出の見込み */
-  closing: number;
-  /** 収入（予定収入を含む） − 出費（上の引く行の合計） */
-  net: number;
-  /** 生活防衛資金を下回る見込み（はじめから生活防衛資金を引いているので、期末が0円未満） */
-  belowFund: boolean;
-  fixedItems: CommittedItem[];
-  plannedItems: OutlookPlanned[];
-  /** 予定収入（見込み）。期末の見込みに足す（使える額・予算には入れない） */
-  plannedIncome: number;
-  plannedIncomeItems: PlannedIncome[];
-  /** 未回収の立替（返ってくる予定のお金。v1.2.0）。今の区切りにだけ入れ、期末の見込みに足す。予定収入に同じ額を入れなくてよい */
-  reimbIncome: number;
-  /** カードの引き落とし（参考。使える額・期末の見込みには影響しない。カードで使った時点で引いているため） */
-  cardDebit: number;
-}
-
-export interface Outlook {
-  columns: OutlookColumn[];
-  /** 変動費の見込みに使った終わった区切りの数（0〜3） */
-  averagedPeriods: number;
-  /** 今の区切りで、もう使った変動費（今の列の変動費の見込みから引いている） */
-  currentSpent: number;
-  /** 取り置きへ入れる見込みに使った、直近の終わった区切りの平均（区切りが無ければ 0） */
-  reserveInAverage: number;
-  /** 今の区切りで、もう取り置きへ入れた額（戻した分を引く。0未満は0） */
-  currentReserveIn: number;
-}
 
 /** 見出し：10/23〜11/24 */
 export function periodLabel(start: string, end: string): string {
@@ -104,58 +58,6 @@ export function pastPeriods(today: string, s: BudgetSettings, count: number): Da
   return out;
 }
 
-/** 直近の終わった3区切りの変動費の平均（3つなければある分で）。データが区切りの始まりより前から無い区切りは数えない */
-export function averageVariable(data: Pick<OutlookData, "transactions" | "reserveMoves" | "categories">, today: string, s: BudgetSettings): { average: number | null; periods: number } {
-  const txs = data.transactions.filter((t) => t.deletedAt === null);
-  if (txs.length === 0) return { average: null, periods: 0 };
-  const first = txs.reduce((min, t) => (t.date < min ? t.date : min), txs[0].date);
-  const spent = spendByTx(data.reserveMoves);
-  const fixed = fixedCategoryIds(data.categories);
-  const values: number[] = [];
-  for (const p of pastPeriods(today, s, 3)) {
-    if (first > p.start) break;
-    values.push(variableSpent(txs, p, spent, fixed));
-  }
-  if (values.length === 0) return { average: null, periods: 0 };
-  return { average: Math.round(values.reduce((a, b) => a + b, 0) / values.length), periods: values.length };
-}
-
-/** 区切りの中で取り置きへ入れた額（入れた − 戻した。取り置き間の移動は打ち消し合う。払った分は数えない） */
-export function reserveInBetween(moves: readonly ReserveMove[], span: DateSpan): number {
-  let sum = 0;
-  for (const m of moves) {
-    if (m.deletedAt !== null || !inRange(m.date, span)) continue;
-    if (m.kind === "assign") sum += m.amount;
-    else if (m.kind === "release") sum -= m.amount;
-  }
-  return sum;
-}
-
-/** 直近の終わった3区切りで取り置きへ入れた額の平均（変動費の見込みと同じ区切り。無ければ 0。v3.7.0） */
-export function averageReserveIn(data: Pick<OutlookData, "transactions" | "reserveMoves">, today: string, s: BudgetSettings): number {
-  const dates = [...data.transactions.filter((t) => t.deletedAt === null).map((t) => t.date), ...data.reserveMoves.filter((m) => m.deletedAt === null).map((m) => m.date)];
-  if (dates.length === 0) return 0;
-  const first = dates.reduce((min, d) => (d < min ? d : min), dates[0]);
-  const values: number[] = [];
-  for (const p of pastPeriods(today, s, 3)) {
-    if (first > p.start) break;
-    values.push(Math.max(0, reserveInBetween(data.reserveMoves, p)));
-  }
-  return values.length === 0 ? 0 : Math.round(values.reduce((a, b) => a + b, 0) / values.length);
-}
-
-import { payrollIncomeBetween } from "./scheduleLogic.js";
-export { payrollIncomeBetween };
-
-/** 今日から見通しの最後の区切りの終わりまでの日数（カードの引き落とし予定を探す範囲） */
-function daysUntil(today: string, months: OutlookMonths, s: BudgetSettings): number {
-  const last = futurePeriods(today, s, months).pop();
-  if (!last) return 0;
-  const [ay, am, ad] = today.split("-").map(Number);
-  const [by, bm, bd] = last.end.split("-").map(Number);
-  return Math.round((Date.UTC(by, bm - 1, bd) - Date.UTC(ay, am - 1, ad)) / 86_400_000);
-}
-
 /** 先の日付の明細（今日より後）のうち、from〜to の使える資産から出る額・入る額 */
 export function futureTxFlows(
   futureTxs: readonly Transaction[],
@@ -175,83 +77,246 @@ export function futureTxFlows(
   return result;
 }
 
+
+// ---- 見込み（直近8週の中央値。v4.2.0） ----
+
+/** 見込みに使う週の数 */
+export const ESTIMATE_WEEKS = 8;
+
+/** 数の中央値（空なら 0） */
+export function median(values: readonly number[]): number {
+  if (values.length === 0) return 0;
+  const sorted = [...values].sort((a, b) => a - b);
+  const mid = Math.floor(sorted.length / 2);
+  return sorted.length % 2 === 1 ? sorted[mid] : Math.round((sorted[mid - 1] + sorted[mid]) / 2);
+}
+
+/**
+ * 直近の終わった週（今週より前）を新しいほうから最大8週。明細が始まった日より前の週・途中から始まった週は数えない
+ * （使い始めの週を0円として数えて、見込みが小さく出ないため）。0週もありうる
+ */
+export function completedWeeks(txs: readonly Transaction[], today: string, weekStart: WeekStart): DateSpan[] {
+  const live = txs.filter((t) => t.deletedAt === null);
+  if (live.length === 0) return [];
+  const first = live.reduce((min, t) => (t.date < min ? t.date : min), live[0].date);
+  const out: DateSpan[] = [];
+  let start = addDays(weekStartOf(today, weekStart), -7);
+  while (out.length < ESTIMATE_WEEKS && start >= first) {
+    out.push({ start, end: addDays(start, 6) });
+    start = addDays(start, -7);
+  }
+  return out;
+}
+
+/** 予定出費を「済みにする」で結んだ支出の id（特別費の行で数えたものを、見込みに二重に入れないため） */
+function plannedTxIds(planned: readonly PlannedExpense[]): Set<Id> {
+  return new Set(planned.filter((p) => p.deletedAt === null && p.doneTxId).map((p) => p.doneTxId as Id));
+}
+
+/** 見込みに数える支出か（給料明細の控除・繰り返しから作られた支出・予定出費に結んだ支出は除く） */
+function estimateTarget(t: Transaction, linked: ReadonlySet<Id>): boolean {
+  return t.deletedAt === null && t.type === "expense" && !isPayrollDeduction(t) && !t.recurringId && !linked.has(t.id);
+}
+
+export interface WeeklyEstimate {
+  /** 使った週の数（0〜8） */
+  weeks: number;
+  /** 1週あたり（中央値） */
+  perWeek: number;
+}
+
+export interface VariableEstimate extends WeeklyEstimate {
+  /** うち日々の支出（取り置きから払った分を除く）の中央値 */
+  daily: number;
+  /** うち取り置きから払った分の中央値 */
+  fromReserve: number;
+}
+
+/**
+ * 変動費の見込み（1週あたり）：直近8週の終わった週の変動費の中央値。取り置きから払った分も入れ、立替分・返ってきた分は除く。
+ * 日々の支出と取り置きから払った分をそれぞれ中央値にして足す（内訳の2行が合計と合うように）
+ */
+export function variableEstimate(data: Pick<OutlookData, "transactions" | "reserveMoves" | "categories" | "plannedExpenses">, today: string, weekStart: WeekStart): VariableEstimate {
+  const weeks = completedWeeks(data.transactions, today, weekStart);
+  const fixed = fixedCategoryIds(data.categories);
+  const linked = plannedTxIds(data.plannedExpenses);
+  const spent = spendByTx(data.reserveMoves);
+  const daily: number[] = [];
+  const reserve: number[] = [];
+  for (const w of weeks) {
+    let d = 0;
+    let r = 0;
+    for (const t of data.transactions) {
+      if (t.date < w.start || t.date > w.end || !estimateTarget(t, linked) || (t.categoryId && fixed.has(t.categoryId))) continue;
+      const amount = countedExpense(t);
+      const fromReserve = Math.min(amount, spent.get(t.id) ?? 0);
+      d += amount - fromReserve;
+      r += fromReserve;
+    }
+    daily.push(d);
+    reserve.push(r);
+  }
+  const dm = median(daily);
+  const rm = median(reserve);
+  return { weeks: weeks.length, perWeek: dm + rm, daily: dm, fromReserve: rm };
+}
+
+/** 固定費の見込み（1週あたり）：繰り返しにしていない固定費の支出の、直近8週の中央値 */
+export function fixedEstimate(data: Pick<OutlookData, "transactions" | "categories" | "plannedExpenses">, today: string, weekStart: WeekStart): WeeklyEstimate {
+  const weeks = completedWeeks(data.transactions, today, weekStart);
+  const fixed = fixedCategoryIds(data.categories);
+  const linked = plannedTxIds(data.plannedExpenses);
+  const values = weeks.map((w) => data.transactions
+    .filter((t) => t.date >= w.start && t.date <= w.end && estimateTarget(t, linked) && !!t.categoryId && fixed.has(t.categoryId))
+    .reduce((sum, t) => sum + countedExpense(t), 0));
+  return { weeks: weeks.length, perWeek: median(values) };
+}
+
+/** 1週あたり → 日数ぶん（÷7 × 日数。円未満は四捨五入） */
+export function scaleWeekly(perWeek: number, days: number): number {
+  return Math.round((perWeek / 7) * days);
+}
+
+// ---- 表 ----
+
+export interface OutlookPlanned {
+  planned: PlannedExpense;
+}
+
+export interface OutlookColumn {
+  start: string;
+  end: string;
+  /** 見込みを数えた日数（今の区切りは今日から終わりまで。次からは区切りの日数） */
+  days: number;
+  /** 期首：今の区切りは今日の使える資産（取り置きの分も含む。カードの未払いはマイナス）。次の区切りからは前の期末 */
+  openAssets: number;
+  /** ＋収入（下の4つの合計） */
+  income: number;
+  /** 給料明細のひな形の手取りの見込み（毎回変わる行は除く。支給する月だけ） */
+  payrollItems: CommittedItem[];
+  /** 収入の繰り返し・先の日付の収入 */
+  otherIncomeItems: CommittedItem[];
+  plannedIncome: number;
+  plannedIncomeItems: PlannedIncome[];
+  /** 未回収の立替の戻り（今の区切りだけ） */
+  reimbIncome: number;
+  /** −固定費（繰り返し・先の日付の明細・固定費の見込み） */
+  fixed: number;
+  fixedItems: CommittedItem[];
+  fixedEstimate: number;
+  /** −変動費（見込み・変動費の分類の繰り返し・先の日付の明細）。見込みが出せない（0週）ときも繰り返し・先の日付は数える */
+  variable: number;
+  /** 変動費の見込み（0週なら null） */
+  variableEstimate: number | null;
+  variableItems: CommittedItem[];
+  /** −特別費：済みでない予定出費（取り置きと結んでいても全額） */
+  special: number;
+  specialItems: OutlookPlanned[];
+  closing: number;
+  /** 収入 − 出費 */
+  net: number;
+  /** 期末が生活防衛資金を下回る */
+  belowFund: boolean;
+}
+
+export interface Outlook {
+  columns: OutlookColumn[];
+  variable: VariableEstimate;
+  fixed: WeeklyEstimate;
+  /** 今の区切りの期首のうち、取り置きの残高と生活防衛資金（期首の下の1行。ホームの使える額は画面で出す） */
+  reserveTotal: number;
+  defenseFund: number;
+}
+
+/** 先の日付の明細・繰り返しが、固定費か変動費か（支出は分類のお金の種類。使える資産の外への振替は固定費） */
+function isFixedOut(t: { type: string; categoryId?: Id }, fixed: ReadonlySet<Id>): boolean {
+  return t.type !== "expense" || (!!t.categoryId && fixed.has(t.categoryId));
+}
+
 /** 見通しの表をつくる */
 export function buildOutlook(data: OutlookData, s: BudgetSettings, today: string, months: OutlookMonths): Outlook {
   const accounts = data.accounts.filter((a) => a.deletedAt === null);
   const txs = data.transactions.filter((t) => t.deletedAt === null);
-  // 今日までの明細で残高を出す。先の日付の明細は、その日の区切りの収入・決まった出費として数える
+  // 今日までの明細で残高を出す。先の日付の明細は、その日の区切りの収入・出費として数える
   const totals = summarizeAccounts(accounts, computeBalancesUntil(accounts, txs, today));
   const usableIds = usableAccountIds(accounts);
+  const fixedIds = fixedCategoryIds(data.categories);
   const futureTxs = txs.filter((t) => t.date > today);
   const incomes = openPlannedIncomes(data.plannedIncomes ?? []);
-  const debits = upcomingCardDebits({ accounts, transactions: txs, cardStatements: data.cardStatements ?? [] }, today, daysUntil(today, months, s));
   const openPlanned = sortPlanned(data.plannedExpenses.filter((p) => p.deletedAt === null && p.doneAt === undefined));
-  const statuses = plannedStatuses(openPlanned, reserveBalances(data.reserveMoves.filter((m) => m.deletedAt === null)));
-  const { average, periods } = averageVariable(data, today, s);
-  const spentMap = spendByTx(data.reserveMoves);
+  const weekStart = s.weekStart ?? "monday";
+  const variable = variableEstimate(data, today, weekStart);
+  const fixed = fixedEstimate(data, today, weekStart);
   const reimbOutstanding = outstandingSummary(outstandingGroups(txs)).total;
-  const reserveInAverage = averageReserveIn(data, today, s);
+  const lastAmounts = lastRecurringAmounts(txs);
 
   const spans = futurePeriods(today, s, months);
-  // 繰り返しのある予定出費は、先の分も見込みとして入れる（取り置きは結ばない。v1.7.0）
+  // 繰り返しのある予定出費は、先の分も見込みとして入れる（v1.7.0）
   const planned = sortPlanned([...openPlanned, ...futureOccurrences(openPlanned, today.slice(0, 7), spans[spans.length - 1].end.slice(0, 7))]);
-  const currentSpent = variableSpent(txs, spans[0], spentMap, fixedCategoryIds(data.categories));
-  const currentReserveIn = Math.max(0, reserveInBetween(data.reserveMoves, { start: spans[0].start, end: today }));
   const columns: OutlookColumn[] = [];
-  // 出発点はホームの使える額と同じ：使える資産 − 生活防衛資金 − 取り置きの残高（v3.7.0）
-  let open = totals.usable - s.defenseFund - totalReserveBalance(data.reserves, data.reserveMoves);
+  let open = totals.usable;
   spans.forEach((span, i) => {
     const from = i === 0 ? today : span.start;
+    const days = daysBetween(from, span.end) + 1;
+    // 繰り返し：まだ明細になっていない分（作り済みの回は明細のほうで数える）。支出は分類のお金の種類で固定費か変動費へ
+    const fixedItems: CommittedItem[] = [];
+    const variableItems: CommittedItem[] = [];
     const flows = recurringFlows(data.recurrings, accounts, txs, from, span.end);
-    const payroll = payrollIncomeBetween(data, from, span.end);
-    const future = futureTxFlows(futureTxs, usableIds, from, span.end);
-    const income = flows.in.reduce((a, b) => a + b.amount, 0) + payroll.reduce((a, b) => a + b.amount, 0) + future.in.reduce((a, b) => a + b.amount, 0);
-    const fixedItems = [...flows.out, ...future.out];
-    const fixed = fixedItems.reduce((a, b) => a + b.amount, 0);
-    // 予定収入：予定出費と同じ区切りの決め方（今の区切りは、過ぎてしまった月のものも入れる）
-    const incomeItems = incomes.filter((p) => {
-      const first = `${p.month}-01`;
-      return first <= span.end && (i === 0 || first >= span.start);
-    });
-    const plannedIncome = incomeItems.reduce((a, p) => a + p.amount, 0);
-    const cardDebit = debits.filter((d) => d.date >= from && d.date <= span.end).reduce((a, d) => a + d.amount, 0);
-    // 予定出費：その区切りに入る月（月の1日が区切りの中）。今の区切りは、過ぎてしまった月のものも入れる
-    const inPeriod = planned.filter((p) => {
-      const first = `${p.month}-01`;
-      return first <= span.end && (i === 0 || first >= span.start);
-    });
-    const plannedItems = inPeriod.map((p) => ({ planned: p, covered: statuses.get(p.id)?.covered ?? 0 }));
-    const plannedSum = inPeriod.reduce((a, p) => a + p.amount, 0);
-    const plannedReserved = plannedItems.reduce((a, p) => a + p.covered, 0);
-    // 今の区切りは、平均から「もう使った分」を引いた残り（使った分はすでに資産から減っているため）
-    const variable = average === null ? null : i === 0 ? Math.max(0, average - currentSpent) : average;
+    for (const o of recurringOccurrencesBetween(data.recurrings, from, span.end)) {
+      const tpl = expectedTemplate(o.recurring, lastAmounts);
+      const out = outflowOf(tpl, usableIds);
+      if (out <= 0) continue;
+      (isFixedOut(tpl, fixedIds) ? fixedItems : variableItems).push({ kind: "recurring", date: o.date, label: tpl.content || "（内容なし）", amount: out });
+    }
+    for (const t of futureTxs) {
+      if (t.date < from || t.date > span.end) continue;
+      const out = outflowOf(t, usableIds);
+      if (out > 0) (isFixedOut(t, fixedIds) ? fixedItems : variableItems).push({ kind: "future", date: t.date, label: t.content || "（内容なし）", amount: out });
+    }
+    const payrollItems = payrollIncomeBetween(data, from, span.end);
+    const otherIncomeItems: CommittedItem[] = [...flows.in, ...futureTxFlows(futureTxs, usableIds, from, span.end).in];
+    // 予定収入・予定出費：その区切りに入る月（月の1日が区切りの中）。今の区切りは、過ぎてしまった月のものも入れる
+    const inSpan = (month: string) => `${month}-01` <= span.end && (i === 0 || `${month}-01` >= span.start);
+    const plannedIncomeItems = incomes.filter((p) => inSpan(p.month));
+    const plannedIncome = plannedIncomeItems.reduce((a, p) => a + p.amount, 0);
     const reimbIncome = i === 0 ? reimbOutstanding : 0;
-    const reserveIn = i === 0 ? Math.max(0, reserveInAverage - currentReserveIn) : reserveInAverage;
-    const net = income + plannedIncome + reimbIncome - fixed - (plannedSum - plannedReserved) - reserveIn - (variable ?? 0);
+    const sum = (list: readonly CommittedItem[]) => list.reduce((a, b) => a + b.amount, 0);
+    const income = sum(payrollItems) + sum(otherIncomeItems) + plannedIncome + reimbIncome;
+
+    const fixedEst = fixed.weeks > 0 ? scaleWeekly(fixed.perWeek, days) : 0;
+    const variableEst = variable.weeks > 0 ? scaleWeekly(variable.perWeek, days) : null;
+    const fixedTotal = sum(fixedItems) + fixedEst;
+    const variableTotal = sum(variableItems) + (variableEst ?? 0);
+    const specialItems = planned.filter((p) => inSpan(p.month)).map((p) => ({ planned: p }));
+    const special = specialItems.reduce((a, p) => a + p.planned.amount, 0);
+    const net = income - fixedTotal - variableTotal - special;
     const closing = open + net;
     columns.push({
       start: span.start,
       end: span.end,
+      days,
       openAssets: open,
       income,
-      fixed,
-      planned: plannedSum,
-      plannedReserved,
-      reserveIn,
-      variable,
+      payrollItems,
+      otherIncomeItems,
+      plannedIncome,
+      plannedIncomeItems,
+      reimbIncome,
+      fixed: fixedTotal,
+      fixedItems,
+      fixedEstimate: fixedEst,
+      variable: variableTotal,
+      variableEstimate: variableEst,
+      variableItems,
+      special,
+      specialItems,
       closing,
       net,
-      belowFund: closing < 0,
-      fixedItems,
-      plannedItems,
-      plannedIncome,
-      plannedIncomeItems: incomeItems,
-      reimbIncome,
-      cardDebit,
+      belowFund: closing < s.defenseFund,
     });
     open = closing;
   });
-  return { columns, averagedPeriods: periods, currentSpent, reserveInAverage, currentReserveIn };
+  return { columns, variable, fixed, reserveTotal: totalReserveBalance(data.reserves, data.reserveMoves), defenseFund: s.defenseFund };
 }
 
 export interface OutlookSummary {

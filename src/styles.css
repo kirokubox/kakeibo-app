@@ -1001,3 +1001,11 @@ button.home-card:active { background: var(--kb-surface-2); }
 /* v4.0.0：チェックボックスは22pxにそろえ、長いラベルでも縮ませない（入力点検 6-3） */
 input[type="checkbox"]:not(.switch) { flex: none; width: 22px; height: 22px; margin: 0; accent-color: var(--kb-accent); }
 .cat-group-open { min-height: 36px; padding: 0 var(--kb-space-2); font-size: var(--kb-fs-s); font-weight: 600; }
+/* v4.2.0 見通しの内訳：行ごとの出どころ */
+.outlook-open-note { margin: 0 0 var(--kb-space-2); }
+.outlook-src-list { list-style: none; margin: 0; padding: 0; }
+.outlook-src { border-bottom: 1px solid var(--kb-line); }
+.outlook-src-btn { display: block; width: 100%; padding: var(--kb-space-3) 0; border: 0; background: transparent; color: inherit; text-align: left; cursor: pointer; }
+.outlook-src-btn.static { cursor: default; }
+.outlook-src-head { display: flex; justify-content: space-between; gap: var(--kb-space-3); font-size: var(--kb-fs-m); font-weight: 600; }
+.outlook-src-note { display: block; margin-top: 2px; color: var(--kb-text-2); font-size: var(--kb-fs-xs); line-height: 1.5; }

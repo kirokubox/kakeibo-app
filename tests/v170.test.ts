@@ -150,14 +150,12 @@ test("見通し：繰り返しのある予定出費は、先の区切りにも�
   const withRepeat = buildOutlook(outlookData([plan("a", "2026-11", 10000, { repeatMonths: 3 })]), S, today, 12).columns;
   assert.equal(withRepeat.length, spans.length);
   // 11月は1回、その3か月ごと（2027-02, 05, 08, 11 …）が先の区切りに入る
-  const sum = (cols: typeof without) => cols.reduce((a, c) => a + c.planned, 0);
+  const sum = (cols: typeof without) => cols.reduce((a, c) => a + c.special, 0);
   const lastMonth = spans[spans.length - 1].end.slice(0, 7);
   let extra = 0;
   for (let m = "2027-02"; m <= lastMonth; m = nextMonths(m, 3)) extra += 10000;
   assert.ok(extra >= 30000);
   assert.equal(sum(withRepeat) - sum(without), extra);
-  // 先の分には取り置きの結びを引き継がない（取り置き済みは増えない）
-  assert.equal(withRepeat.reduce((a, c) => a + c.plannedReserved, 0), 0);
   // 期末の見込みは、先の分だけ低くなる
   assert.ok(withRepeat[withRepeat.length - 1].closing < without[without.length - 1].closing);
 });

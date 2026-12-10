@@ -41,13 +41,13 @@ test("予定収入の入力チェック：名前・月・1円以上の金額", (
   assert.ok(validatePlannedIncomeDraft({ name: "a", month: "2027-06", amount: null }));
 });
 
-test("見通し：予定収入は、入る月の区切りの期末の見込みに足す。使える額・予算には入らない", () => {
+test("見通し：予定収入は、入る月の区切りの収入に足す。月の始まりが給料日なら使える額・予算には入らない", () => {
   const base = buildOutlook(outlookData(), S, "2026-10-26", 12);
   const withIncome = buildOutlook(outlookData({ plannedIncomes: [income("i1", "2027-06", 300000)] }), S, "2026-10-26", 12);
   const idx = withIncome.columns.findIndex((c) => c.plannedIncome > 0);
   assert.ok(idx > 0);
   assert.equal(withIncome.columns[idx].plannedIncome, 300000);
-  assert.equal(withIncome.columns[idx].income, base.columns[idx].income, "収入の行には入れない");
+  assert.equal(withIncome.columns[idx].income, base.columns[idx].income + 300000, "収入の行に入れる（v4.2.0）");
   assert.equal(withIncome.columns[idx].closing, base.columns[idx].closing + 300000);
   assert.equal(withIncome.columns[idx].net, base.columns[idx].net + 300000);
   // それより後の列にも持ち越される。前の列は変わらない
