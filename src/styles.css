@@ -402,7 +402,7 @@ button.entry-row:active { background: var(--kb-surface-2); }
 .hint-btn { min-height: 36px; flex: none; }
 .tag-row { padding-top: var(--kb-space-2); padding-bottom: var(--kb-space-2); }
 /* v3.0.0：自分で作るタグ。数が増えても折り返す（1つの明細に複数） */
-.tag-buttons { flex: 1; display: flex; flex-wrap: wrap; gap: var(--kb-space-2); }
+.tag-buttons { flex: 1 1 0; min-width: 0; display: flex; gap: var(--kb-space-2); overflow-x: auto; scrollbar-width: none; }
 .tag-row { flex-wrap: wrap; }
 .tag-actions { flex-basis: 100%; display: flex; justify-content: flex-end; gap: var(--kb-space-2); }
 .tag-chip { flex: 0 0 auto; min-height: 44px; padding: 0 var(--kb-space-4); }
@@ -733,6 +733,7 @@ button.home-card:active { background: var(--kb-surface-2); }
 .outlook-table td.caution { color: var(--kb-warning); }
 .outlook-table { width: 100%; table-layout: fixed; font-size: clamp(0.6rem, 2.4vw, 0.8rem); }
 .outlook-table th, .outlook-table td { padding: 7px 2px; text-align: center; }
+.outlook-table tbody td { font-size: var(--kb-fs-m); padding-inline: 0; }
 .outlook-table tbody th { padding: var(--kb-space-2) 0 0; text-align: left; }
 .outlook-period { display: block; width: 100%; padding: var(--kb-space-2) 0; border: 0; background: transparent; text-align: left; font-size: var(--kb-fs-s); }
 .outlook-clickable td { cursor: pointer; }

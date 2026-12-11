@@ -710,11 +710,17 @@ export function SummaryView({ tabBar, today, weekStart, settings, version, focus
 
         {visible("asset") && assets && trendLabels.length > 0 && (
           <section className="card summary-section" aria-label="資産の残高の推移" style={{ order: sectionOrder.indexOf("asset") + 1 }}>
-            <h2>資産の残高の推移（{trendUnit}末）</h2>
+            <h2>資産の残高の推移</h2>
             <SelectableChart key={chartKey} labels={trendDetails}
               rows={(i) => assetSeries.map((item) => ({ ...item, value: item.values[i] }))}>
               {(selection) => <LineChart labels={trendLabels} series={assetSeries} ariaLabel="使える資産の合計と、選んだ資産の残高" {...selection} />}
             </SelectableChart>
+            <p className="field-hint">
+              {period.kind === "week" ? "各週の末日の残高"
+                : period.kind === "year" ? "各年の末日の残高"
+                : period.kind === "month" && paydayBoundary ? "各区切りの終わり（次の給料日の前日）の残高"
+                : "各月の末日の残高"}
+            </p>
             <Legend items={assetSeries.map((s) => ({ label: s.label, color: s.color }))} />
             <p className="field-hint">資産を選ぶと、その資産の残高の線を足せます。</p>
             <div className="chips">

@@ -3,6 +3,7 @@ import test from "node:test";
 import {
   adjustmentStats,
   assetTrend,
+  assetTrendAt,
   categoryBreakdown,
   categoryDifference,
   comparableBreakdown,
@@ -389,6 +390,11 @@ test("給料日を基準に選んだ月と直前の区切りを求める", () =>
   const trend = summaryTrendRanges(period, [], "monday", payday);
   assert.equal(trend.length, 12);
   assert.deepEqual(trend[11], { start: "2026-11-25", end: "2026-12-24" });
+  const balances = assetTrendAt([account("a1", { openingBalance: 1000 })], [
+    tx("last-day", { type: "expense", date: "2026-12-24", amount: 100 }),
+    tx("next-payday", { type: "income", date: "2026-12-25", amount: 500 }),
+  ], trend.map(({ end }) => end));
+  assert.equal(balances.usable[11], 900);
   assert.deepEqual(previousComparisonRange(period, "2026-12-07", "monday", payday), {
     range: { start: "2026-10-25", end: "2026-11-24" },
     sameDay: false,
