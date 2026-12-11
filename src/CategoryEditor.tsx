@@ -22,6 +22,7 @@ import { TEXT_MAX } from "./textLimits";
 const COST_TYPES: CostType[] = ["fixed", "variable"];
 
 interface DeleteProps {
+  onMerge?: () => void;
   category: Category;
   categories: Category[];
   onDone: (message: string) => void;
@@ -29,7 +30,8 @@ interface DeleteProps {
 }
 
 /** 削除の確認。使われている・小分類が残っているときは理由を出し、使われているなら非表示を案内する */
-export function CategoryDeleteDialog({ category, categories, onDone, onClose }: DeleteProps) {
+export function CategoryDeleteDialog({ category, categories, onDone, onClose, onMerge }: DeleteProps) {
+  const [transactionCount, setTransactionCount] = useState(0);
   const [check, setCheck] = useState<DeleteCheck | null>(null);
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState("");
@@ -38,7 +40,10 @@ export function CategoryDeleteDialog({ category, categories, onDone, onClose }: 
     let cancelled = false;
     getAllData()
       .then((data) => {
-        if (!cancelled) setCheck(checkCategoryDelete(category, categories, data));
+        if (!cancelled) {
+          setCheck(checkCategoryDelete(category, categories, data));
+          setTransactionCount(data.transactions.filter((tx) => tx.deletedAt === null && tx.categoryId === category.id).length);
+        }
       })
       .catch((e) => {
         if (!cancelled) setFailure(e instanceof Error ? e.message : "確認できませんでした");
@@ -48,7 +53,7 @@ export function CategoryDeleteDialog({ category, categories, onDone, onClose }: 
     };
   }, [category, categories]);
 
-  const act = async (action: () => Promise<void>, message: string) => {
+  const act = async (action: () => Promise<unknown>, message: string) => {
     setBusy(true);
     try {
       await action();
@@ -75,6 +80,7 @@ export function CategoryDeleteDialog({ category, categories, onDone, onClose }: 
   if (check.ok) {
     return (
       <ConfirmSheet
+        centered={onMerge !== undefined}
         title="この分類を削除しますか"
         message={`「${category.name}」を削除します。使っている明細はないので、一覧から消えます。`}
         confirmLabel="削除"
@@ -83,6 +89,19 @@ export function CategoryDeleteDialog({ category, categories, onDone, onClose }: 
         onConfirm={() => void act(() => softDelete("categories", category.id), "削除しました")}
         onClose={onClose}
       />
+    );
+  }
+  if (onMerge && check.suggestHide) {
+    return (
+      <BottomSheet centered title={transactionCount > 0 ? `${transactionCount}件の明細で使っています` : "ほかの設定で使っています"}
+        onClose={() => { if (!busy) onClose(); }}>
+        <div className="choice-list">
+          <button type="button" className="choice" disabled={busy} onClick={onMerge}>ほかの分類にまとめる</button>
+          <button type="button" className="choice" disabled={busy || category.hidden}
+            onClick={() => void act(() => saveRecord("categories", { ...category, hidden: true }), "非表示にしました")}>非表示にする</button>
+          <button type="button" className="choice" disabled={busy} onClick={onClose}>キャンセル</button>
+        </div>
+      </BottomSheet>
     );
   }
   return (
@@ -128,8 +147,9 @@ export function CategoryEditor({ leaf, kind, parentId, categories, onBack, onDon
   const [hidden, setHidden] = useState(leaf?.hidden ?? false);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
-  const [sheet, setSheet] = useState<null | "parent" | "delete" | "merge">(null);
+  const [sheet, setSheet] = useState<null | "parent" | "delete" | "merge" | "duplicate">(null);
 
+  const [mergeTarget, setMergeTarget] = useState<Category | null>(null);
   const parents = categories.filter((c) => c.deletedAt === null && c.kind === kind && c.parentId === null && (!c.hidden || c.id === parent));
   const parentName = categories.find((c) => c.id === parent)?.name ?? "";
 
@@ -142,7 +162,16 @@ export function CategoryEditor({ leaf, kind, parentId, categories, onBack, onDon
   const handleSave = async () => {
     const trimmed = name.trim();
     if (trimmed === "") return setError("名前を入れてください");
-    if (isDuplicateCategoryName(categories, trimmed, kind, parent, leaf?.id)) return setError("同じ大分類の中に同じ名前の小分類があります");
+    if (isDuplicateCategoryName(categories, trimmed, kind, parent, leaf?.id)) {
+      if (!leaf) return setError("同じ大分類の中に同じ名前の小分類があります");
+      const duplicate = categories.find((c) => c.deletedAt === null && c.id !== leaf.id
+        && c.kind === kind && c.parentId === parent && c.name.trim() === trimmed);
+      if (duplicate) {
+        setMergeTarget(duplicate);
+        setSheet("duplicate");
+      }
+      return;
+    }
     setBusy(true);
     setError("");
     try {
@@ -180,7 +209,7 @@ export function CategoryEditor({ leaf, kind, parentId, categories, onBack, onDon
           <Icon name="chevron-left" size={22} />
         </button>
         <h1 className="topbar-title">{isNew ? "小分類を追加" : "小分類を編集"}</h1>
-        {!isNew && <KebabMenu items={[{ label: "ほかの分類にまとめる", onSelect: () => setSheet("merge") }, { label: "削除", danger: true, onSelect: () => setSheet("delete") }]} />}
+        {!isNew && <KebabMenu items={[{ label: "ほかの分類にまとめる", onSelect: () => { setMergeTarget(null); setSheet("merge"); } }, { label: "削除", danger: true, onSelect: () => setSheet("delete") }]} />}
       </header>
       <main className="content">
         {error && (
@@ -255,9 +284,11 @@ export function CategoryEditor({ leaf, kind, parentId, categories, onBack, onDon
         <ChoiceSheet title="大分類" options={parents.map((p) => ({ value: p.id, label: p.name }))} value={parent} onSelect={setParent} onClose={() => setSheet(null)} />
       )}
       {sheet === "delete" && leaf && (
-        <CategoryDeleteDialog category={leaf} categories={categories} onDone={onDone} onClose={() => setSheet(null)} />
+        <CategoryDeleteDialog onMerge={() => { setMergeTarget(null); setSheet("merge"); }} category={leaf} categories={categories} onDone={onDone} onClose={() => setSheet(null)} />
       )}
-      {sheet === "merge" && leaf && <MergeSheet source={leaf} kind="category" onDone={onDone} onClose={() => setSheet(null)} />}
+      {sheet === "duplicate" && mergeTarget && <ConfirmSheet centered title={`「${mergeTarget.name}」はもうあります。まとめますか`}
+        message="" confirmLabel="まとめる" danger onConfirm={() => setSheet("merge")} onClose={() => setSheet(null)} />}
+      {sheet === "merge" && leaf && <MergeSheet initialTargetId={mergeTarget?.id} source={leaf} kind="category" onDone={onDone} onClose={() => setSheet(null)} />}
     </>
   );
 }

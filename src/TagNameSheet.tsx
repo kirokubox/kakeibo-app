@@ -8,22 +8,25 @@ interface Props {
   tags: readonly TagDef[];
   /** 名前を変えるときのタグ（無ければ新しく作る） */
   editing?: TagDef;
+  onDuplicate?: (tag: TagDef) => void;
   onSave: (name: string) => Promise<void>;
   onClose: () => void;
 }
 
 /** タグの名前を入れるシート（v3.0.0。入力のタグの行の「＋ タグを追加」と、設定のタグの一覧から） */
-export function TagNameSheet({ tags, editing, onSave, onClose }: Props) {
+export function TagNameSheet({ tags, editing, onDuplicate, onSave, onClose }: Props) {
   const [name, setName] = useState(editing?.name ?? "");
   const [busy, setBusy] = useState(false);
   const [touched, setTouched] = useState(false);
   const selfId: Id | undefined = editing?.id;
-  const problem = tagNameProblem(name, tags, selfId);
+  const duplicate = onDuplicate && tags.find((t) => t.deletedAt === null && t.id !== selfId && t.name === name.trim());
+  const problem = tagNameProblem(name, duplicate ? [] : tags, selfId);
   const unchanged = editing !== undefined && name.trim() === editing.name;
 
   const save = async () => {
     setTouched(true);
-    if (problem !== null || unchanged) return;
+    if (problem !== null || unchanged || busy) return;
+    if (duplicate) return onDuplicate?.(duplicate);
     setBusy(true);
     try {
       await onSave(name.trim());

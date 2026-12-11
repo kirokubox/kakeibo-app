@@ -8,6 +8,7 @@ import {
   defaultIncludeInUsable,
   nextAccountOrder,
   usageSummary,
+  type AccountUsage,
   validateAccountDraft,
 } from "./accountLogic";
 import { BottomSheet, ChoiceSheet, ConfirmSheet } from "./BottomSheet";
@@ -59,8 +60,9 @@ export function AccountEditor({ account, accounts, balance, onBack, onDone, init
 
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
-  const [sheet, setSheet] = useState<null | "pay" | "day" | "hideConfirm" | "delete" | "merge" | { blocked: string }>(null);
+  const [sheet, setSheet] = useState<null | "pay" | "day" | "hideConfirm" | "delete" | "merge" | "duplicate" | { blocked: AccountUsage }>(null);
 
+  const [mergeTarget, setMergeTarget] = useState<Account | null>(null);
   const isCard = group === "card";
   const banks = accountList.filter((a) => a.deletedAt === null && a.group === "bank" && a.id !== account?.id);
   const payBank = banks.find((b) => b.id === payId);
@@ -128,6 +130,13 @@ export function AccountEditor({ account, accounts, balance, onBack, onDone, init
     });
 
   const handleSave = () => {
+    const duplicate = account && accountList.find((a) => a.deletedAt === null && a.id !== account.id
+      && a.group === account.group && a.name.trim() === name.trim());
+    if (duplicate && name.trim() !== account?.name.trim()) {
+      setMergeTarget(duplicate);
+      setSheet("duplicate");
+      return;
+    }
     const problem = validate();
     if (problem) {
       setError(problem);
@@ -146,7 +155,7 @@ export function AccountEditor({ account, accounts, balance, onBack, onDone, init
     setBusy(true);
     try {
       const usage = accountUsage(account.id, await getAllData());
-      setSheet(usage.total > 0 ? { blocked: `${usageSummary(usage)}で使っているので削除できません。使わなくなったなら非表示にしてください` } : "delete");
+      setSheet(usage.total > 0 ? { blocked: usage } : "delete");
     } catch (e) {
       setError(e instanceof Error ? e.message : "確認できませんでした");
     } finally {
@@ -175,7 +184,7 @@ export function AccountEditor({ account, accounts, balance, onBack, onDone, init
           <Icon name="chevron-left" size={22} />
         </button>
         <h1 className="topbar-title">{isNew ? "資産を追加" : "資産を編集"}</h1>
-        {!isNew && <KebabMenu items={[{ label: "ほかの資産にまとめる", onSelect: () => setSheet("merge") }, { label: "削除", danger: true, onSelect: () => void handleDeleteClick() }]} />}
+        {!isNew && <KebabMenu items={[{ label: "ほかの資産にまとめる", onSelect: () => { setMergeTarget(null); setSheet("merge"); } }, { label: "削除", danger: true, onSelect: () => void handleDeleteClick() }]} />}
       </header>
       <main className="content">
         {error && (
@@ -329,6 +338,7 @@ export function AccountEditor({ account, accounts, balance, onBack, onDone, init
       )}
       {sheet === "delete" && (
         <ConfirmSheet
+          centered
           title="この資産を削除しますか"
           message={`「${account?.name ?? ""}」を削除します。使っている明細はないので、一覧から消えます。`}
           confirmLabel="削除"
@@ -338,19 +348,16 @@ export function AccountEditor({ account, accounts, balance, onBack, onDone, init
           onClose={() => setSheet(null)}
         />
       )}
-      {sheet === "merge" && account && <MergeSheet source={account} kind="account" onDone={onDone} onClose={() => setSheet(null)} />}
+      {sheet === "duplicate" && mergeTarget && <ConfirmSheet centered title={`「${mergeTarget.name}」はもうあります。まとめますか`}
+        message="" confirmLabel="まとめる" danger onConfirm={() => setSheet("merge")} onClose={() => setSheet(null)} />}
+      {sheet === "merge" && account && <MergeSheet source={account} kind="account" initialTargetId={mergeTarget?.id} onDone={onDone} onClose={() => setSheet(null)} />}
       {typeof sheet === "object" && sheet !== null && (
-        <BottomSheet title="削除できません" onClose={() => setSheet(null)}>
-          <p className="sheet-message">{sheet.blocked}</p>
-          <div className="sheet-actions">
-            <button type="button" className="secondary-btn" onClick={() => setSheet(null)}>
-              閉じる
-            </button>
-            {!account?.hidden && (
-              <button type="button" className="primary-btn" disabled={busy} onClick={() => void doHideInstead()}>
-                非表示にする
-              </button>
-            )}
+        <BottomSheet centered title={sheet.blocked.transactions > 0 ? `${sheet.blocked.transactions}件の明細で使っています` : "ほかの設定で使っています"} onClose={() => { if (!busy) setSheet(null); }}>
+          {sheet.blocked.total !== sheet.blocked.transactions && <p className="sheet-message">{usageSummary(sheet.blocked)}</p>}
+          <div className="choice-list">
+            <button type="button" className="choice" disabled={busy} onClick={() => { setMergeTarget(null); setSheet("merge"); }}>ほかの資産にまとめる</button>
+            <button type="button" className="choice" disabled={busy || account?.hidden} onClick={() => void doHideInstead()}>非表示にする</button>
+            <button type="button" className="choice" disabled={busy} onClick={() => setSheet(null)}>キャンセル</button>
           </div>
         </BottomSheet>
       )}

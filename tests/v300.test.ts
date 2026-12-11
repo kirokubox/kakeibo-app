@@ -16,6 +16,7 @@ import {
   buildInitialTags,
   canTag,
   newTagDef,
+  retagExpenses,
   tagColor,
   TAG_COLORS,
   tagNameProblem,
@@ -144,4 +145,19 @@ test("v3.0.1：行の中の短い日付は 12/3(木)。今年以外は年を付�
   const { formatShortDate } = await import("../src/dateUtils.js");
   assert.equal(formatShortDate("2026-12-03", "2026-12-06"), "12/3(木)");
   assert.equal(formatShortDate("2025-12-03", "2026-12-06"), "2025/12/3(水)");
+});
+
+test("タグをまとめると重複せず、外すと旧形式のタグも消える", () => {
+  const rows = [
+    tx("legacy", { tag: "satisfied" }),
+    tx("both", { tagIds: ["target", SATISFIED_TAG_ID, "other"] }),
+    tx("deleted", { tagIds: [SATISFIED_TAG_ID], deletedAt: T1 }),
+    tx("other", { tagIds: ["other"] }),
+  ];
+  const merged = retagExpenses(rows, SATISFIED_TAG_ID, "target");
+  assert.deepEqual(merged.map((row) => [row.id, txTagIds(row)]), [
+    ["legacy", ["target"]], ["both", ["target", "other"]],
+  ]);
+  assert.deepEqual(retagExpenses(rows, SATISFIED_TAG_ID).map(txTagIds), [[], ["target", "other"]]);
+  assert.deepEqual(retagExpenses(merged, SATISFIED_TAG_ID, "target"), []);
 });

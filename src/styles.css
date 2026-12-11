@@ -289,6 +289,7 @@ button.setting-row:active { background: var(--kb-surface-2); }
 .setting-value { color: var(--kb-text-2); text-align: right; }
 .setting-row svg { color: var(--kb-text-3); }
 /* 設定：一般アプリの形（v0.20.0）。見出しは小さく、説明はまとまりの下に小さく、オン・オフはスイッチ */
+.settings-group .settings-subheading { margin: 0; padding: var(--kb-space-2) var(--kb-space-4); color: var(--kb-text-2); font-size: var(--kb-fs-s); }
 .settings-group h2 { color: var(--kb-text-2); font-size: var(--kb-fs-s); font-weight: 600; }
 .settings-foot { margin: calc(-1 * var(--kb-space-2)) var(--kb-space-2) var(--kb-space-2); color: var(--kb-text-2); font-size: var(--kb-fs-xs); line-height: 1.5; }
 .switch-row { cursor: pointer; }
@@ -306,6 +307,9 @@ button.setting-row:active { background: var(--kb-surface-2); }
 .sheet-body { overflow-y: auto; flex: 1; min-height: 0; }
 .sheet-footer { flex: none; margin: 0 calc(-1 * var(--kb-space-4)); display: flex; border-top: 1px solid var(--kb-line); padding: var(--kb-space-3) var(--kb-space-4) calc(var(--kb-space-3) + env(safe-area-inset-bottom)); background: var(--kb-surface); }
 .sheet-footer .save-btn { flex: 1; min-height: 48px; }
+.centered-sheet { align-items: center; padding: var(--kb-space-4); }
+.centered-sheet .sheet { width: min(100%, 420px); border-radius: var(--kb-radius-l); }
+.centered-sheet .choice-list .danger-text { color: var(--kb-danger); }
 @keyframes sheet-in { from { opacity: 0; transform: translateY(24px); } }
 .sheet-head { display: flex; align-items: center; justify-content: space-between; gap: var(--kb-space-2); margin-bottom: var(--kb-space-3); }
 .sheet-head h2 { margin: 0; font-size: var(--kb-fs-l); }

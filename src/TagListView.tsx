@@ -1,24 +1,25 @@
 import { useEffect, useMemo, useState } from "react";
-import { ChoiceSheet, ConfirmSheet } from "./BottomSheet";
+import { BottomSheet, ChoiceSheet, ConfirmSheet } from "./BottomSheet";
 import { Icon } from "./Icon";
-import { getAll, newBase, saveRecord, saveRecords, softDelete } from "./storage";
-import { activeTags, newTagDef, txTagIds } from "./tagLogic";
+import { getAll, newBase, saveRecord, saveRecords, saveStores } from "./storage";
+import { activeTags, newTagDef, retagExpenses, txTagIds } from "./tagLogic";
 import { TagNameSheet } from "./TagNameSheet";
 import { useToast } from "./Toast";
 import type { TagDef, Transaction } from "./types";
 
-type Action = "rename" | "up" | "down" | "hide" | "delete";
+type Action = "rename" | "up" | "down" | "hide" | "delete" | "merge";
 
 /**
  * 設定の「タグ」（v3.0.0）：自分で作るタグの一覧。名前を変える・並べ替える・消す・追加する。
- * 初めの「満足」「見直し」も同じように直せる。消したタグは論理削除（付けていた明細から見えなくなるが、明細は消えない）。
+ * 消す・まとめるときはタグを論理削除し、付けていた明細のタグを更新する。
  */
 export function TagListView({ onBack }: { onBack: () => void }) {
   const [toast, showToast] = useToast();
   const [tags, setTags] = useState<TagDef[] | null>(null);
   const [counts, setCounts] = useState<ReadonlyMap<string, number>>(new Map());
   const [picked, setPicked] = useState<TagDef | null>(null);
-  const [sheet, setSheet] = useState<null | "menu" | "rename" | "delete" | "add">(null);
+  const [sheet, setSheet] = useState<null | "menu" | "rename" | "delete" | "add" | "choose" | "duplicate" | "merge">(null);
+  const [target, setTarget] = useState<TagDef | null>(null);
   const [busy, setBusy] = useState(false);
 
   const reload = async () => {
@@ -43,6 +44,7 @@ export function TagListView({ onBack }: { onBack: () => void }) {
   const close = () => {
     setSheet(null);
     setPicked(null);
+    setTarget(null);
   };
 
   const move = async (t: TagDef, dir: "up" | "down") => {
@@ -60,6 +62,7 @@ export function TagListView({ onBack }: { onBack: () => void }) {
     if (!picked) return;
     if (a === "rename") return setSheet("rename");
     if (a === "hide") return setHidden(picked, true);
+    if (a === "merge") return setSheet("choose");
     if (a === "delete") return setSheet("delete");
     close();
     await move(picked, a);
@@ -80,22 +83,35 @@ export function TagListView({ onBack }: { onBack: () => void }) {
     showToast("タグを追加しました");
   };
 
-  const remove = async () => {
-    if (!picked) return;
+  const remove = async (destination?: TagDef) => {
+    if (!picked || busy) return;
     setBusy(true);
     try {
-      await softDelete("tags", picked.id);
+      const [transactions, tags] = await Promise.all([getAll("transactions"), getAll("tags")]);
+      const source = tags.find((tag) => tag.id === picked.id && tag.deletedAt === null);
+      if (!source || (destination && !tags.some((tag) => tag.id === destination.id && tag.deletedAt === null))) {
+        throw new Error("タグの一覧が変わりました。開き直してください");
+      }
+      await saveStores({
+        tags: [{ ...source, deletedAt: newBase().updatedAt }],
+        transactions: retagExpenses(transactions, source.id, destination?.id),
+      });
       close();
       await reload();
-      showToast("タグを消しました");
+      showToast(destination ? "タグをまとめました" : "タグを消しました");
+    } catch (e) {
+      showToast(e instanceof Error ? e.message : "保存できませんでした");
     } finally {
       setBusy(false);
     }
   };
 
   const index = picked ? list.findIndex((x) => x.id === picked.id) : -1;
+  const destinations = active.filter((t) => t.id !== picked?.id);
+  const used = picked ? counts.get(picked.id) ?? 0 : 0;
   const options: Array<{ value: Action; label: string }> = [
     { value: "rename", label: "名前を変える" },
+    ...(destinations.length ? [{ value: "merge" as const, label: "まとめる" }] : []),
     ...(index > 0 ? [{ value: "up" as const, label: "上へ" }] : []),
     ...(index >= 0 && index < list.length - 1 ? [{ value: "down" as const, label: "下へ" }] : []),
     { value: "hide", label: "非表示" },
@@ -157,19 +173,30 @@ export function TagListView({ onBack }: { onBack: () => void }) {
       </main>
       {/* ChoiceSheet は選んだあとに onClose も呼ぶので、メニューを閉じるだけにする（名前を変える・消すのシートを消さない） */}
       {sheet === "menu" && picked && <ChoiceSheet title={picked.name} options={options} value={null} onSelect={(v) => void onAction(v)} onClose={() => setSheet((s) => (s === "menu" ? null : s))} />}
-      {sheet === "rename" && picked && <TagNameSheet tags={tags ?? []} editing={picked} onSave={rename} onClose={close} />}
+      {sheet === "rename" && picked && <TagNameSheet tags={tags ?? []} editing={picked} onDuplicate={(tag) => { setTarget(tag); setSheet("duplicate"); }} onSave={rename} onClose={close} />}
       {sheet === "add" && <TagNameSheet tags={tags ?? []} onSave={add} onClose={() => setSheet(null)} />}
-      {sheet === "delete" && picked && (
-        <ConfirmSheet
-          title={`「${picked.name}」を消しますか`}
-          message={`付けていた明細（${(counts.get(picked.id) ?? 0).toLocaleString("ja-JP")}件）から、このタグが見えなくなります。明細そのものは消えません。`}
-          confirmLabel="消す"
-          danger
-          busy={busy}
-          onConfirm={() => void remove()}
-          onClose={close}
-        />
-      )}
+      {sheet === "choose" && <ChoiceSheet title="まとめる先のタグ"
+        options={destinations.map((tag) => ({ value: tag.id, label: tag.hidden ? `${tag.name}（非表示）` : tag.name }))}
+        value={null} onSelect={(id) => {
+          setTarget(destinations.find((tag) => tag.id === id) ?? null);
+          setSheet("merge");
+        }} onClose={() => setSheet((s) => s === "choose" ? null : s)} />}
+      {sheet === "duplicate" && target && <ConfirmSheet centered title={`「${target.name}」はもうあります。まとめますか`}
+        message="" confirmLabel="まとめる" danger onConfirm={() => setSheet("merge")} onClose={() => setSheet("rename")} />}
+      {sheet === "merge" && picked && target && <ConfirmSheet centered title="タグをまとめますか"
+        message={`「${picked.name}」の${used}件の明細を「${target.name}」にまとめて、「${picked.name}」を消します。元に戻せません。`}
+        confirmLabel="まとめる" danger busy={busy} onConfirm={() => void remove(target)} onClose={close} />}
+      {sheet === "delete" && picked && (used > 0 ? (
+        <BottomSheet centered title={`${used}件の明細で使っています`} onClose={() => { if (!busy) close(); }}>
+          <p className="sheet-message">「{picked.name}」を明細から外すと元に戻せません。</p>
+          <div className="choice-list">
+            <button type="button" className="choice danger-text" disabled={busy} onClick={() => void remove()}>明細から外す</button>
+            <button type="button" className="choice" disabled={busy || destinations.length === 0} onClick={() => setSheet("choose")}>別のタグにまとめる</button>
+            <button type="button" className="choice" disabled={busy} onClick={close}>キャンセル</button>
+          </div>
+        </BottomSheet>
+      ) : <ConfirmSheet centered title={`「${picked.name}」を消しますか`} message=""
+        confirmLabel="消す" danger busy={busy} onConfirm={() => void remove()} onClose={close} />)}
       {toast}
     </>
   );
@@ -180,7 +207,7 @@ function countByTag(txs: readonly Transaction[]): Map<string, number> {
   const m = new Map<string, number>();
   for (const t of txs) {
     if (t.deletedAt !== null || t.type !== "expense") continue;
-    for (const id of txTagIds(t)) m.set(id, (m.get(id) ?? 0) + 1);
+    for (const id of new Set(txTagIds(t))) m.set(id, (m.get(id) ?? 0) + 1);
   }
   return m;
 }

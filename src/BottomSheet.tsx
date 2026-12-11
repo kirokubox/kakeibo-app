@@ -9,6 +9,7 @@ interface SheetProps {
   children: ReactNode;
   footer?: ReactNode;
   headerAction?: ReactNode;
+  centered?: boolean;
 }
 
 /** シート右上の×（帯に「キャンセル」を置かない代わりの閉じる手段） */
@@ -21,7 +22,7 @@ export function SheetClose({ onClick, label = "閉じる", disabled }: { onClick
 }
 
 /** 下から出るシート。選択肢・確認・短い入力で使う（段階3の入力でも使う形） */
-export function BottomSheet({ title, onClose, children, footer, headerAction }: SheetProps) {
+export function BottomSheet({ title, onClose, children, footer, headerAction, centered }: SheetProps) {
   const backdrop = useBackdropClose(onClose);
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -32,7 +33,7 @@ export function BottomSheet({ title, onClose, children, footer, headerAction }: 
   }, [onClose]);
 
   return (
-    <div className="sheet-backdrop" {...backdrop}>
+    <div className={centered ? "sheet-backdrop centered-sheet" : "sheet-backdrop"} {...backdrop}>
       <div className={`sheet${footer ? " sheet-with-footer" : ""}`} role="dialog" aria-modal="true" aria-label={title}>
         <div className="sheet-head">
           <h2>{title}</h2>{headerAction}
@@ -87,6 +88,7 @@ export function ChoiceSheet<T extends string>({ title, options, value, onSelect,
 }
 
 interface ConfirmProps {
+  centered?: boolean;
   title: string;
   message: string;
   confirmLabel: string;
@@ -98,10 +100,10 @@ interface ConfirmProps {
 }
 
 /** 確認のシート */
-export function ConfirmSheet({ title, message, confirmLabel, cancelLabel = "キャンセル", danger, busy, onConfirm, onClose }: ConfirmProps) {
+export function ConfirmSheet({ title, message, confirmLabel, cancelLabel = "キャンセル", danger, busy, centered, onConfirm, onClose }: ConfirmProps) {
   return (
-    <BottomSheet title={title} onClose={onClose}>
-      <p className="sheet-message">{message}</p>
+    <BottomSheet title={title} onClose={() => { if (!busy) onClose(); }} centered={centered}>
+      {message && <p className="sheet-message">{message}</p>}
       <div className="sheet-actions">
         <button type="button" className="secondary-btn" disabled={busy} onClick={onClose}>
           {cancelLabel}

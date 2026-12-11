@@ -9,15 +9,16 @@ import { TEXT_MAX } from "./textLimits";
 type Props = {
   source: Account | Category;
   kind: "account" | "category";
+  initialTargetId?: string;
   onDone: (message: string) => void;
   onClose: () => void;
 };
 
-export function MergeSheet({ source, kind, onDone, onClose }: Props) {
+export function MergeSheet({ source, kind, initialTargetId, onDone, onClose }: Props) {
   const [data, setData] = useState<DataSet | null>(null);
-  const [targetId, setTargetId] = useState("");
+  const [targetId, setTargetId] = useState(initialTargetId ?? "");
   const [newName, setNewName] = useState("");
-  const [confirm, setConfirm] = useState(false);
+  const [confirm, setConfirm] = useState(Boolean(initialTargetId));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   useEffect(() => { void getAllData().then(setData).catch((e) => setError(e instanceof Error ? e.message : "読み込めませんでした")); }, []);
@@ -48,7 +49,7 @@ export function MergeSheet({ source, kind, onDone, onClose }: Props) {
       onDone("まとめました");
     } catch (e) { setError(e instanceof Error ? e.message : "まとめられませんでした"); setBusy(false); setConfirm(false); }
   };
-  if (confirm && preview) return <ConfirmSheet title="まとめますか" message={`${mergeCountText(preview.counts)}を「${creating ? newName.trim() : target?.name}」へ移して、「${source.name}」を削除します。元に戻せません。先にバックアップを書き出しておくと安心です。`} confirmLabel="まとめる" danger busy={busy} onConfirm={() => void run()} onClose={() => setConfirm(false)} />;
+  if (confirm && preview) return <ConfirmSheet centered title="まとめますか" message={`${mergeCountText(preview.counts)}を「${creating ? newName.trim() : target?.name}」へ移して、「${source.name}」を削除します。元に戻せません。先にバックアップを書き出しておくと安心です。`} confirmLabel="まとめる" danger busy={busy} onConfirm={() => void run()} onClose={() => setConfirm(false)} />;
   return <BottomSheet title={account ? "ほかの資産にまとめる" : "ほかの分類にまとめる"} onClose={onClose} footer={<button type="button" className="primary-btn save-btn" disabled={!ready || busy} onClick={() => setConfirm(true)}>確認へ</button>}>
     <div className="filter-sheet">
       {error && <p className="notice danger" role="alert">{error}</p>}

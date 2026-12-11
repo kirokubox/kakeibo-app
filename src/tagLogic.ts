@@ -77,3 +77,13 @@ export function applyTagIds<T extends { tag?: Transaction["tag"]; tagIds?: Id[] 
   else delete next.tagIds;
   return next;
 }
+
+/** 元のタグを使う現役の支出だけを更新する。付け替え先が既にあれば1つにする。 */
+export function retagExpenses(transactions: readonly Transaction[], sourceId: Id, targetId?: Id): Transaction[] {
+  return transactions.flatMap((tx) => {
+    if (tx.deletedAt !== null || !canTag(tx.type)) return [];
+    const ids = txTagIds(tx);
+    if (!ids.includes(sourceId)) return [];
+    return [applyTagIds(tx, tx.type, ids.flatMap((id) => id !== sourceId ? [id] : targetId ? [targetId] : []))];
+  });
+}

@@ -399,7 +399,7 @@ export function SettingsView({ settings, initialTarget = null, notify, persisten
         )}
 
         <section className="card settings-group">
-          <h2>給料日と予算</h2>
+          <h2>給料</h2>
           <div className="setting-list">
             <SettingRow label="給料日" value={`毎月${settings.payday}日`} onClick={() => setSheet("payday")} />
             {paydayNotes.length > 0 && (
@@ -410,41 +410,42 @@ export function SettingsView({ settings, initialTarget = null, notify, persisten
               </p>
             )}
             <SettingRow label="給料日が休日なら" value={SHIFT_LABELS[settings.paydayHolidayShift]} onClick={() => setSheet("shift")} />
-            <SettingRow label="生活防衛資金" value={formatYen(settings.defenseFund)} onClick={() => setSheet("fund")} />
-            <SettingRow label="予算の決め方" value={budgetRuleLabel} onClick={() => setBudgetPage("rule")} />
-            {budgetRule?.kind === "dayTypes" && <SettingRow label="日の種類のカレンダー" value="" onClick={() => setBudgetPage("calendar")} />}
-            <SettingRow label="月の始まり" value={settings.budgetMonthBoundary === "payday" ? "給料日" : "1日"} onClick={() => setSheet("boundary")} />
+            <SettingRow label="給料明細" value="" onClick={() => setInputPage({ page: "payroll" })} />
           </div>
         </section>
-        <p className="settings-foot">生活防衛資金は、使える額から先に外しておくお金です。月の始まりで、予算の月・集計の月・見通し・使える額の期限を区切ります。</p>
+        <p className="settings-foot">給料が入る日と、給料明細のひな形です。</p>
 
         <section className="card settings-group">
-          <h2>表示</h2>
+          <h2>期間</h2>
           <div className="setting-list">
-            <SwitchRow label="かんたん表示" checked={settings.simpleMode === true} onChange={(v) => void change({ simpleMode: v })} />
-            {settings.budgetMode !== "none" && <SettingRow label="ホームの主な数字" value={settings.homeMainFigure === "remaining" ? "今週あと◯円" : "今週使った額"} onClick={() => setSheet("figure")} />}
+            <SettingRow label="月の始まり" value={settings.budgetMonthBoundary === "payday" ? "給料日" : "1日"} onClick={() => setSheet("boundary")} />
             <SettingRow label="週の始まり" value={settings.weekStart === "sunday" ? "日曜" : "月曜"} onClick={() => setSheet("weekStart")} />
           </div>
         </section>
-        <p className="settings-foot">かんたん表示は、ホームと見通しの項目を少なくします。計算は変わりません。</p>
+        <p className="settings-foot">1か月と1週間の始まりです。ホーム・予算・見通し・集計の期間がこれで決まります。</p>
 
         <section className="card settings-group">
-          <h2>分類</h2>
+          <h2>予算</h2>
           <div className="setting-list">
-            <SettingRow label="支出の分類" value="" onClick={() => setPage("expense")} />
-            <SettingRow label="収入の分類" value="" onClick={() => setPage("income")} />
-            <SettingRow label="分類の目安" value="" onClick={() => setBudgetPage("targets")} />
-            <SettingRow label="タグ" value="" onClick={() => setInputPage({ page: "tags" })} />
+            <SettingRow label="予算の決め方" value={budgetRuleLabel} onClick={() => setBudgetPage("rule")} />
+            {budgetRule?.kind === "dayTypes" && <SettingRow label="日の種類のカレンダー" value="" onClick={() => setBudgetPage("calendar")} />}
+            <SettingRow label="生活防衛資金" value={formatYen(settings.defenseFund)} onClick={() => setSheet("fund")} />
           </div>
         </section>
+        <p className="settings-foot">生活防衛資金は、使える額から先に外しておくお金です。</p>
 
-        <section className="card settings-group" aria-label="記録する項目">
-          <h2>記録する項目</h2>
+        <section className="card settings-group">
+          <h2>記録</h2>
           <div className="setting-list">
+            <h3 className="settings-subheading">記録する項目</h3>
             {([["tags", "タグ"], ["memo", "メモ"], ["reimbursement", "立替"]] as const).map(([field, label]) => (
               <SwitchRow key={field} label={label} checked={settings.recordingFields?.[field] !== false}
                 onChange={(enabled) => void changeRecordingField(field, enabled)} />
             ))}
+            <SettingRow label="支出の分類" value="" onClick={() => setPage("expense")} />
+            <SettingRow label="収入の分類" value="" onClick={() => setPage("income")} />
+            <SettingRow label="分類の目安" value="" onClick={() => setBudgetPage("targets")} />
+            <SettingRow label="タグ" value="" onClick={() => setInputPage({ page: "tags" })} />
           </div>
         </section>
 
@@ -453,9 +454,17 @@ export function SettingsView({ settings, initialTarget = null, notify, persisten
           <div className="setting-list">
             <SettingRow label="繰り返し" value="" onClick={() => setInputPage({ page: "recurring" })} />
             <SettingRow label="よく使う入力" value="" onClick={() => setInputPage({ page: "favorites" })} />
-            <SettingRow label="給料明細" value="" onClick={() => setInputPage({ page: "payroll" })} />
           </div>
         </section>
+
+        <section className="card settings-group">
+          <h2>表示</h2>
+          <div className="setting-list">
+            <SwitchRow label="かんたん表示" checked={settings.simpleMode === true} onChange={(v) => void change({ simpleMode: v })} />
+            {settings.budgetMode !== "none" && <SettingRow label="ホームの主な数字" value={settings.homeMainFigure === "remaining" ? "今週あと◯円" : "今週使った額"} onClick={() => setSheet("figure")} />}
+          </div>
+        </section>
+        <p className="settings-foot">かんたん表示は、ホームと見通しの項目を少なくします。計算は変わりません。</p>
 
         <section className="card settings-group" id="settings-data">
           <h2>データ</h2>
