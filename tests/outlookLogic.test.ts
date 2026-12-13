@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { BudgetSettings } from "../src/budgetLogic.js";
-import { OUTLOOK_LENGTHS, buildOutlook, completedWeeks, fixedEstimate, futurePeriods, median, pastPeriods, payrollIncomeBetween, periodLabel, scaleWeekly, summarizeOutlook, variableEstimate } from "../src/outlookLogic.js";
+import { OUTLOOK_LENGTHS, buildOutlook, firstOutlookWarning, completedWeeks, fixedEstimate, futurePeriods, median, pastPeriods, payrollIncomeBetween, periodLabel, scaleWeekly, summarizeOutlook, variableEstimate } from "../src/outlookLogic.js";
 import { outlookRow } from "../src/outlookRows.js";
 import type { OutlookData } from "../src/outlookLogic.js";
 import type { Payroll, PlannedExpense, Recurring, ReserveMove } from "../src/types.js";
@@ -46,7 +46,7 @@ function sample(): OutlookData {
       moves.push({ id: `ms${n}`, createdAt: T0, updatedAt: T0, deletedAt: null, reserveId: "rs1", kind: "spend", amount: 2000, date: day(w, 4), txId: `r${n}` });
     }
   });
-  // 見込みに入れないもの：繰り返しから作られた支出・予定出費に結んだ支出・給料明細の控除・立替（自分の分0円）
+  // 変動費の見込みに入れないもの：繰り返しから作られた支出・予定出費に結んだ支出・給料明細の控除・立替（自分の分0円）
   txs.push(tx("gen", { date: day(WEEKS[7], 1), amount: 50000, categoryId: "var", recurringId: "r-old" }));
   txs.push(tx("gen-f", { date: day(WEEKS[7], 1), amount: 60000, categoryId: "fix", recurringId: "r-old2" }));
   txs.push(tx("lnk", { date: day(WEEKS[6], 1), amount: 90000, categoryId: "var" }));
@@ -109,6 +109,7 @@ test("見通しの長さ：3か月・6か月・1年(12列)", () => {
   assert.equal(futurePeriods("2026-10-26", S, 12).length, 12);
   const o = buildOutlook(sample(), S, "2026-10-26", 12);
   assert.equal(o.columns.length, 12);
+  for (const c of o.columns) assert.equal(c.closing, c.openAssets + c.income - c.fixed - c.variable - c.special);
   // 区切りは給料日ごとに途切れず続き、期末の見込みは次の列の期のはじめになる
   for (let i = 1; i < 12; i++) {
     assert.equal(o.columns[i].openAssets, o.columns[i - 1].closing);
@@ -152,15 +153,16 @@ test("中央値・終わった週（v4.2.0）", () => {
   assert.equal(completedWeeks([tx("a", { date: "2026-10-20" })], "2026-10-26", "monday").length, 0);
 });
 
-test("変動費・固定費の見込み：取り置きから払った分は入れ、繰り返し・予定出費に結んだ支出・控除・立替は入れない（v4.2.0）", () => {
+test("変動費は取り置き払いを含め、繰り返し・予定出費・控除・立替を除く。固定費は月額で推定", () => {
   const d = sample();
   const v = variableEstimate(d, "2026-10-26", "monday");
   assert.equal(v.weeks, 8);
-  assert.equal(v.daily, 7000);
-  assert.equal(v.fromReserve, 2000); // 8週のうち5週が 2,000
+  assert.equal(v.daily, 56000);
+  assert.equal(v.fromReserve, 10000); // 8週のうち5週が 2,000
   assert.equal(v.perWeek, 9000);
-  const f = fixedEstimate(d, "2026-10-26", "monday");
-  assert.deepEqual(f, { weeks: 8, perWeek: 1400 });
+  const f = fixedEstimate(d, "2026-10-26", S);
+  assert.equal(f.periods, 3);
+  assert.equal(f.monthly.get("fix"), 5600);
 });
 
 test("見通しの表：期首・収入・固定費・変動費・特別費・期末を手計算と合わせる（v4.2.0）", () => {
@@ -175,17 +177,17 @@ test("見通しの表：期首・収入・固定費・変動費・特別費・�
   // 今の区切り 10/26〜11/24 は30日
   assert.equal(c0.days, 30);
   assert.equal(c0.income, 10000); // まだ返ってこない立替
-  assert.equal(c0.fixedEstimate, 6000); // 1,400 ÷7 × 30
-  assert.equal(c0.fixed, 80000 + 6000); // 家賃 10/27
+  assert.equal(c0.fixedEstimate, 0); // 同じ分類の登録済み家賃が月額を上回る
+  assert.equal(c0.fixed, 80000); // 家賃 10/27
   assert.equal(c0.variableEstimate, 38571); // 9,000 ÷7 × 30
   assert.equal(c0.variable, 38571 + 3000 + 4000); // 弁当の繰り返し 11/1・先の日付 11/3
   assert.equal(c0.special, 3000);
-  assert.equal(c0.net, 10000 - 86000 - 45571 - 3000);
+  assert.equal(c0.net, 10000 - 80000 - 45571 - 3000);
   assert.equal(c0.closing, c0.openAssets + c0.net);
   // 次の区切り 11/25〜12/24
   assert.equal(c1.openAssets, c0.closing);
   assert.equal(c1.income, 240000); // 手取り 300,000 − 60,000
-  assert.equal(c1.fixed, 80000 + 5000 + 6000);
+  assert.equal(c1.fixed, 80000 + 5000);
   assert.equal(c1.variable, 38571 + 3000);
   assert.equal(c1.special, 20000); // 取り置きと結んでいても全額
   assert.deepEqual(c1.variableItems.map((i) => `${i.kind}:${i.date}:${i.amount}`), ["recurring:2026-12-01:3000"]);
@@ -214,4 +216,160 @@ test("見通しの区切り：月の始まりが1日なら暦の月（v4.1.0・v
   ]);
   const o = buildOutlook(sample(), { ...S, budgetMonthBoundary: "calendar" }, "2026-10-26", 3);
   assert.equal(o.columns[0].days, 6); // 10/26〜10/31
+});
+
+const calendar: BudgetSettings = { ...S, budgetMonthBoundary: "calendar" };
+function history(): OutlookData {
+  return { ...emptyData(), accounts: sample().accounts, categories: sample().categories,
+    transactions: ["09","10","11"].map(m => tx(m, { date: "2026-" + m + "-01", categoryId: "fix", amount: 80000 })) };
+}
+
+test("月払いの固定費は支払い前・一部・全額・先の明細・繰り返し移行で一度だけ", () => {
+  const d = history();
+  const forecast = () => buildOutlook(d, calendar, "2026-12-14", 3).columns;
+  assert.deepEqual(forecast().map(c => c.fixed), [80000,80000,80000]);
+  d.transactions.push(tx("paid", {date:"2026-12-01", categoryId:"fix", amount:30000}));
+  assert.equal(forecast()[0].fixed, 50000);
+  d.transactions.push(tx("rest", {date:"2026-12-02", categoryId:"fix", amount:50000}));
+  assert.deepEqual(forecast().map(c => c.fixed), [0,80000,80000]);
+  d.transactions.push(tx("next", {date:"2027-01-01", categoryId:"fix", amount:80000}));
+  assert.equal(forecast()[1].fixedEstimate, 0);
+  d.recurrings = [{...rent, startDate:"2027-02-27", generatedThrough:undefined}];
+  assert.equal(forecast()[2].fixed, 80000);
+});
+
+test("週の支出合計は取り置き払いに変えても同じ。空白週と記録のある0円週を区別", () => {
+  const d = history();
+  d.transactions = WEEKS.map((date,i) => tx(String(i), {date, categoryId:"var", type:i<6?"expense":"income", amount:10000}));
+  const estimate = () => variableEstimate(d, "2026-10-26", "monday");
+  assert.equal(estimate().perWeek, 10000);
+  d.reserveMoves = d.transactions.slice(3,6).map(t => ({id:"s"+t.id, createdAt:T0, updatedAt:T0, deletedAt:null, kind:"spend", reserveId:"r", amount:10000, txId:t.id, date:t.date}));
+  assert.equal(scaleWeekly(estimate().perWeek,28),40000);
+  d.transactions = d.transactions.slice(0,2);
+  assert.equal(estimate().weeks,2);
+  assert.equal(estimate().perWeek,10000);
+});
+
+test("立替は前期初日から今日まで。同じ相手でも古い分・部分返金・未来の返金を重複させない", () => {
+  const d = history();
+  d.transactions = ["2026-10-31","2026-11-01","2026-12-14","2026-12-15"].map((date,i) =>
+    tx(String(i),{date,amount:10000,reimbursement:{counterparty:"テスト",amount:10000}}));
+  d.transactions.push(tx("a",{type:"income",date:"2026-12-10",amount:3000,settles:{txId:"1"}}),
+    tx("b",{type:"income",date:"2027-01-10",amount:10000,settles:{txId:"2"}}));
+  const [now,next] = buildOutlook(d,calendar,"2026-12-14",3).columns;
+  assert.equal(buildOutlook(d,calendar,"2026-12-14",3).excludedReimb,10000);
+  assert.equal(now.reimbIncome,7000);
+  assert.equal(next.income,10000);
+});
+
+test("固定費は分類ごとに同じ分類の繰り返しを含め、対象外の資産と給与控除を除く", () => {
+  const d = history();
+  for (const t of [...d.transactions]) {
+    d.transactions.push({ ...t, id:"r"+t.id, recurringId:"r", amount:10000 },
+      { ...t, id:"out"+t.id, accountId:"a3" }, { ...t, id:"pay"+t.id, payrollId:"p" });
+  }
+  d.recurrings = [{ ...rent, template:{ ...rent.template, amount:10000 }, startDate:"2026-12-27", generatedThrough:undefined }];
+  const o = buildOutlook(d, calendar, "2026-12-14", 3);
+  assert.deepEqual(o.columns.map(c => c.fixedEstimate), [80000,80000,80000]);
+  assert.equal(o.columns[0].fixed,90000);
+});
+
+test("固定費の履歴は途中の月を除外。解約後は0円の月が過半数になると消える", () => {
+  const d = history();
+  for (const [i,date] of ["2026-09-20","2026-10-20","2026-11-20"].entries()) {
+    assert.equal(fixedEstimate(d,date,calendar).periods,i);
+  }
+  assert.equal(fixedEstimate(d,"2027-01-14",calendar).monthly.get("fix"),80000);
+  assert.equal(fixedEstimate(d,"2027-02-14",calendar).monthly.has("fix"),false);
+  d.transactions[0].date = "2026-09-02";
+  assert.equal(fixedEstimate(d,"2026-12-14",calendar).periods,2);
+});
+
+test("変動費の対象外口座は除外。週ごとの合計から出すと内訳の中央値の和より小さくなる例", () => {
+  const d = history();
+  d.transactions = WEEKS.map((date,i) => tx(String(i),{date,categoryId:"var",amount:i<2?20000:10000}));
+  d.transactions.push(...WEEKS.map(date=>tx(date,{date,categoryId:"var",accountId:"a3",amount:30000})));
+  d.reserveMoves = d.transactions.slice(0,5).map(t=>({id:"s"+t.id,createdAt:T0,updatedAt:T0,deletedAt:null,kind:"spend",reserveId:"r",txId:t.id,date:t.date,amount:10000}));
+  assert.equal(variableEstimate(d,"2026-10-26","monday").perWeek,10000);
+});
+
+test("空白週はさかのぼって穴埋めしない。記録のある0円週は残す", () => {
+  const d = history();
+  d.transactions = [
+    tx("old",{date:"2026-08-01",amount:90000}),
+    tx("v",{date:WEEKS[1],amount:10000,categoryId:"var"}),
+    tx("i",{date:WEEKS[2],type:"income",amount:20000}),
+    tx("gone",{date:WEEKS[3],deletedAt:T0}),
+  ];
+  const v = variableEstimate(d,"2026-10-26","monday");
+  assert.deepEqual([v.weeks,v.skipped,v.perWeek],[2,6,5000]);
+});
+
+test("固定費は他分類の登録額と相殺しない。月額以上の登録は実額を優先", () => {
+  const d = history();
+  d.categories.push(category("other",{costType:"fixed"}));
+  d.transactions.push(tx("future",{date:"2026-12-20",categoryId:"other",amount:120000}));
+  assert.equal(buildOutlook(d,calendar,"2026-12-14",3).columns[0].fixed,200000);
+  d.transactions[3].categoryId="fix";
+  assert.equal(buildOutlook(d,calendar,"2026-12-14",3).columns[0].fixed,120000);
+});
+
+test("月末が翌営業日に動いても支払いは実日だけ。見通しの最終月にも補わない", () => {
+  const d = history();
+  d.recurrings = [{ ...rent, startDate:"2026-12-31", generatedThrough:undefined,
+    rule:{every:"month",day:"last"}, holidayShift:"after" }];
+  const columns = buildOutlook(d,calendar,"2026-12-14",6).columns;
+  assert.deepEqual(columns.slice(0,4).map(c=>c.fixed),[80000,0,80000,160000]);
+  assert.equal(columns[2].fixedItems[0].date,"2027-02-01");
+  assert.equal(buildOutlook(d,calendar,"2026-11-14",3).columns[2].fixed,0);
+});
+
+test("元日分の前倒しは生成の前後とも1月の見込みに足さない", () => {
+  const d = history();
+  d.recurrings = [{ ...rent, startDate:"2026-12-01", generatedThrough:"2026-12-01",
+    rule:{every:"month",day:1}, holidayShift:"before" }];
+  d.transactions.push(tx("dec",{date:"2026-12-01",categoryId:"fix",amount:80000,recurringId:rent.id}));
+  const [dec,jan] = buildOutlook(d,calendar,"2026-12-14",3).columns;
+  assert.equal(dec.fixed,80000);
+  assert.equal(jan.fixed,0);
+  d.recurrings[0].generatedThrough="2027-01-01";
+  d.transactions.push(tx("jan",{date:dec.fixedItems[0].date,categoryId:"fix",amount:80000,recurringId:rent.id}));
+  assert.equal(buildOutlook(d,calendar,"2027-01-06",3).columns[0].fixed,0);
+});
+
+test("自動の繰り返しだけの4週は除く。手入力の収入があれば残す", () => {
+  const d = history();
+  d.transactions = WEEKS.map((date,i)=>tx(String(i),{date,amount:10000,categoryId:"var",recurringId:i<4?undefined:"auto"}));
+  const estimate = () => variableEstimate(d,"2026-10-26","monday");
+  assert.equal(estimate().perWeek,10000);
+  assert.equal(estimate().weeks,4);
+  d.transactions.push(tx("i",{date:WEEKS[7],type:"income"}));
+  assert.equal(estimate().weeks,5);
+});
+
+test("先の防衛資金割れを後の赤字で隠さない。同額は注意なし", () => {
+  const columns = buildOutlook(history(),calendar,"2026-12-14",3).columns;
+  const rows = columns.map((c,i)=>({...c,closing:[100000,80000,-10000][i],belowFund:i>0}));
+  assert.equal(firstOutlookWarning(rows),rows[1]);
+  assert.equal(firstOutlookWarning(rows.slice(0,1)),undefined);
+  assert.equal(firstOutlookWarning(rows.slice(2)),rows[2]);
+});
+
+test("分類別に登録額と不足分を表示。合計は見込みと一致", () => {
+  const d = history();
+  d.transactions.push(tx("part",{date:"2026-12-10",amount:30000,categoryId:"fix"}));
+  const c = buildOutlook(d,calendar,"2026-12-14",3).columns[0];
+  assert.deepEqual(c.fixedBreakdown,[{id:"fix",label:d.categories[0].name,monthly:80000,covered:30000,amount:50000}]);
+  assert.equal(c.fixedEstimate,c.fixedBreakdown.reduce((a,x)=>a+x.amount,0));
+});
+
+test("給料日始まりの25日が日曜。前倒し分は前期に実額、次期に追加なし", () => {
+  const d = history();
+  d.transactions = ["01","02","03"].map(m => tx(m,{date:"2027-"+m+"-01",categoryId:"fix",amount:80000}));
+  d.recurrings = [{ ...rent, startDate:"2027-03-25", generatedThrough:undefined,
+    rule:{every:"month",day:25}, holidayShift:"before" }];
+  const [march,april] = buildOutlook(d,{...S,paydayHolidayShift:"none"},"2027-03-25",3).columns;
+  assert.equal(march.fixed,160000);
+  assert.equal(march.fixedItems[1].date,"2027-04-23");
+  assert.equal(april.fixed,0);
 });

@@ -739,8 +739,13 @@ button.home-card:active { background: var(--kb-surface-2); }
 .outlook-table th, .outlook-table td { padding: 7px 2px; text-align: center; }
 .outlook-table tbody td { font-size: var(--kb-fs-m); padding-inline: 0; }
 .outlook-table tbody th { padding: var(--kb-space-2) 0 0; text-align: left; }
-.outlook-period { display: block; width: 100%; padding: var(--kb-space-2) 0; border: 0; background: transparent; text-align: left; font-size: var(--kb-fs-s); }
-.outlook-clickable td { cursor: pointer; }
+.outlook-period { min-height: 44px; display: block; width: 100%; padding: var(--kb-space-2) 0; border: 0; background: transparent; text-align: left; font-size: var(--kb-fs-s); }
+.outlook-clickable td { cursor: pointer; width: 25%; }
+.outlook-grid-scroll { overflow-x: auto; }
+.outlook-grid-scroll .outlook-table { table-layout: auto; }
+.outlook-table .amount-wide { font-size: clamp(12px, 3.55vw, var(--kb-fs-m)); }
+.outlook-table .amount-long { font-size: clamp(12px, 3.05vw, var(--kb-fs-m)); }
+.outlook-table .outlook-period { white-space: normal; }
 .planned-shortfall { color: var(--kb-warning); font-weight: 600; }
 .outlook-note { padding-right: var(--kb-space-3); margin-top: var(--kb-space-3) !important; line-height: 1.6 !important; }
 .outlook-section .empty-note { margin: var(--kb-space-3) var(--kb-space-4); }
@@ -881,6 +886,7 @@ button.home-card:active { background: var(--kb-surface-2); }
 .welcome-note { padding: var(--kb-space-3) var(--kb-space-4) var(--kb-space-1); line-height: 1.7 !important; }
 .welcome-note .text-btn { display: inline-flex; min-height: 32px; margin-left: var(--kb-space-1); padding: 0 var(--kb-space-2); }
 .outlook-summary { padding: var(--kb-space-3) var(--kb-space-4); }
+.outlook-summary summary { min-height: 44px; padding: 10px 0; font-weight: 600; cursor: pointer; line-height: 1.55; }
 .outlook-summary-title { margin: 0 0 var(--kb-space-2) !important; font-size: var(--kb-fs-s) !important; color: var(--kb-text-2); }
 .outlook-summary .caution { color: var(--kb-warning); }
 .payroll-intro { display: flex; flex-direction: column; gap: var(--kb-space-2); }

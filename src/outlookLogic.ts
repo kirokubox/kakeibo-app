@@ -1,8 +1,10 @@
 // 見通しの表のロジック（画面から切り離した純粋なロジック）。
 // v4.2.0 で作り直し：見通しは「この先、使える資産は足りるか」だけを見る。
 // 区切り（設定の月の始まり）ごとに、期首（使える資産）＋収入 − 固定費 − 変動費 − 特別費 ＝ 期末。期末が生活防衛資金を下回る区切りに注意の印。
-// 正本：05_開発・Webアプリ/60_改善の回/2026-12-10_おかね感覚とキロクカレンダーの改善/01_依頼書_おかね感覚.md「v4.2.0」
-import { outstandingGroups, outstandingSummary } from "./reimburseLogic.js";
+// v4.5.0 の見込み・立替：60_改善の回/2026-12-14_主要5アプリ総合レビューと見通しの改善/03_実装依頼書_おかね感覚の見通し.md
+// 期首・期末の基本式：05_開発・Webアプリ/60_改善の回/2026-12-10_おかね感覚とキロクカレンダーの改善/01_依頼書_おかね感覚.md「v4.2.0」
+import { occurrencesBetween, scheduledDates } from "./recurrence.js";
+import { computeAllocation } from "./reimburseLogic.js";
 import { computeBalancesUntil, summarizeAccounts } from "./accountLogic.js";
 import { addDays } from "./dateUtils.js";
 import { daysBetween, expectedTemplate, inflowOf, lastRecurringAmounts, nextPeriodStartAfter, outflowOf, periodStartOnOrBefore, recurringFlows, usableAccountIds } from "./budgetLogic.js";
@@ -78,7 +80,7 @@ export function futureTxFlows(
 }
 
 
-// ---- 見込み（直近8週の中央値。v4.2.0） ----
+// ---- 変動費は完了週、固定費は完了した月の区切りで見積もる ----
 
 /** 見込みに使う週の数 */
 export const ESTIMATE_WEEKS = 8;
@@ -113,63 +115,84 @@ function plannedTxIds(planned: readonly PlannedExpense[]): Set<Id> {
   return new Set(planned.filter((p) => p.deletedAt === null && p.doneTxId).map((p) => p.doneTxId as Id));
 }
 
-/** 見込みに数える支出か（給料明細の控除・繰り返しから作られた支出・予定出費に結んだ支出は除く） */
-function estimateTarget(t: Transaction, linked: ReadonlySet<Id>): boolean {
-  return t.deletedAt === null && t.type === "expense" && !isPayrollDeduction(t) && !t.recurringId && !linked.has(t.id);
-}
 
-export interface WeeklyEstimate {
-  /** 使った週の数（0〜8） */
+export interface VariableEstimate {
   weeks: number;
-  /** 1週あたり（中央値） */
+  skipped: number;
   perWeek: number;
-}
-
-export interface VariableEstimate extends WeeklyEstimate {
-  /** うち日々の支出（取り置きから払った分を除く）の中央値 */
+  /** 対象週の実績合計。予測額を内訳ごとに推定しない */
   daily: number;
-  /** うち取り置きから払った分の中央値 */
   fromReserve: number;
 }
 
-/**
- * 変動費の見込み（1週あたり）：直近8週の終わった週の変動費の中央値。取り置きから払った分も入れ、立替分・返ってきた分は除く。
- * 日々の支出と取り置きから払った分をそれぞれ中央値にして足す（内訳の2行が合計と合うように）
- */
-export function variableEstimate(data: Pick<OutlookData, "transactions" | "reserveMoves" | "categories" | "plannedExpenses">, today: string, weekStart: WeekStart): VariableEstimate {
-  const weeks = completedWeeks(data.transactions, today, weekStart);
-  const fixed = fixedCategoryIds(data.categories);
+type EstimateData = Pick<OutlookData, "accounts" | "transactions" | "categories" | "plannedExpenses">;
+
+function eligibleExpenses(data: EstimateData) {
+  const usable = usableAccountIds(data.accounts);
   const linked = plannedTxIds(data.plannedExpenses);
-  const spent = spendByTx(data.reserveMoves);
-  const daily: number[] = [];
-  const reserve: number[] = [];
-  for (const w of weeks) {
-    let d = 0;
-    let r = 0;
-    for (const t of data.transactions) {
-      if (t.date < w.start || t.date > w.end || !estimateTarget(t, linked) || (t.categoryId && fixed.has(t.categoryId))) continue;
-      const amount = countedExpense(t);
-      const fromReserve = Math.min(amount, spent.get(t.id) ?? 0);
-      d += amount - fromReserve;
-      r += fromReserve;
-    }
-    daily.push(d);
-    reserve.push(r);
-  }
-  const dm = median(daily);
-  const rm = median(reserve);
-  return { weeks: weeks.length, perWeek: dm + rm, daily: dm, fromReserve: rm };
+  return data.transactions.filter(t => t.deletedAt === null && t.type === "expense" &&
+    usable.has(t.accountId) && !isPayrollDeduction(t) && !linked.has(t.id));
 }
 
-/** 固定費の見込み（1週あたり）：繰り返しにしていない固定費の支出の、直近8週の中央値 */
-export function fixedEstimate(data: Pick<OutlookData, "transactions" | "categories" | "plannedExpenses">, today: string, weekStart: WeekStart): WeeklyEstimate {
-  const weeks = completedWeeks(data.transactions, today, weekStart);
+export function variableEstimate(data: EstimateData & Pick<OutlookData, "reserveMoves">, today: string, weekStart: WeekStart): VariableEstimate {
+  const spans = completedWeeks(data.transactions, today, weekStart);
   const fixed = fixedCategoryIds(data.categories);
-  const linked = plannedTxIds(data.plannedExpenses);
-  const values = weeks.map((w) => data.transactions
-    .filter((t) => t.date >= w.start && t.date <= w.end && estimateTarget(t, linked) && !!t.categoryId && fixed.has(t.categoryId))
-    .reduce((sum, t) => sum + countedExpense(t), 0));
-  return { weeks: weeks.length, perWeek: median(values) };
+  const expenses = eligibleExpenses(data).filter(t => !t.recurringId && !(t.categoryId && fixed.has(t.categoryId)));
+  const spent = spendByTx(data.reserveMoves);
+  const totals: number[] = [];
+  let daily = 0;
+  let fromReserve = 0;
+  for (const w of spans) {
+    // 繰り返しの自動明細だけの週も外す。収入や振替だけでも記録のある週は残す。
+    if (!data.transactions.some(t => t.deletedAt === null && !t.recurringId && w.start <= t.date && t.date <= w.end)) continue;
+    let total = 0;
+    for (const t of expenses) {
+      if (t.date < w.start || t.date > w.end) continue;
+      const amount = countedExpense(t);
+      const reserve = Math.min(amount, spent.get(t.id) ?? 0);
+      daily += amount - reserve;
+      fromReserve += reserve;
+      total += amount;
+    }
+    totals.push(total);
+  }
+  return { weeks: totals.length, skipped: spans.length - totals.length, perWeek: median(totals), daily, fromReserve };
+}
+
+/** 分類ごとの通常月額。繰り返しで作った明細も含め、登録方法の変更で二重に見込まない。 */
+export function fixedEstimate(data: EstimateData & Pick<OutlookData, "recurrings">, today: string, settings: BudgetSettings) {
+  const first = data.transactions.reduce((min, t) => t.deletedAt === null && t.date < min ? t.date : min, today);
+  const periods = pastPeriods(today, settings, 3).filter(p => p.start >= first);
+  const fixed = fixedCategoryIds(data.categories);
+  const expenses = eligibleExpenses(data).filter(t => t.categoryId && fixed.has(t.categoryId));
+  // 明細に元の予定日は保存されない。現行ルールで実日と一意に対応する分だけ戻す。
+  const scheduled = new Map<Id, string>();
+  const earliest = periods[periods.length - 1]?.start ?? periodStartOnOrBefore(today, settings);
+  const rules = new Map(data.recurrings.map(r => [r.id, r]));
+  const since = addDays(earliest, -10);
+  for (const t of expenses) {
+    if (!t.recurringId || t.date < since) continue;
+    const rule = rules.get(t.recurringId);
+    if (!rule || rule.holidayShift === "none") continue;
+    const matches = occurrencesBetween({ ...rule, generatedThrough: undefined }, t.date, t.date);
+    if (matches.length === 1) scheduled.set(t.id, matches[0].scheduled);
+  }
+  const totals = (start: string, end: string) => {
+    const sums = new Map<Id, number>();
+    for (const t of expenses) {
+      const date = scheduled.get(t.id) ?? t.date;
+      if (date < start || date > end || !t.categoryId) continue;
+      sums.set(t.categoryId, (sums.get(t.categoryId) ?? 0) + countedExpense(t));
+    }
+    return sums;
+  };
+  const history = periods.map(p => totals(p.start, p.end));
+  const monthly = new Map<Id, number>();
+  for (const id of fixed) {
+    const amount = median(history.map(h => h.get(id) ?? 0));
+    if (amount > 0) monthly.set(id, amount);
+  }
+  return { periods: periods.length, monthly, totals };
 }
 
 /** 1週あたり → 日数ぶん（÷7 × 日数。円未満は四捨五入） */
@@ -198,12 +221,13 @@ export interface OutlookColumn {
   otherIncomeItems: CommittedItem[];
   plannedIncome: number;
   plannedIncomeItems: PlannedIncome[];
-  /** 未回収の立替の戻り（今の区切りだけ） */
+  /** 前の区切りから今日までの未回収の立替の戻り（今の区切りだけ） */
   reimbIncome: number;
   /** −固定費（繰り返し・先の日付の明細・固定費の見込み） */
   fixed: number;
   fixedItems: CommittedItem[];
   fixedEstimate: number;
+  fixedBreakdown: { id: Id; label: string; monthly: number; covered: number; amount: number }[];
   /** −変動費（見込み・変動費の分類の繰り返し・先の日付の明細）。見込みが出せない（0週）ときも繰り返し・先の日付は数える */
   variable: number;
   /** 変動費の見込み（0週なら null） */
@@ -222,7 +246,9 @@ export interface OutlookColumn {
 export interface Outlook {
   columns: OutlookColumn[];
   variable: VariableEstimate;
-  fixed: WeeklyEstimate;
+  fixedPeriods: number;
+  excludedReimb: number;
+  today: string;
   /** 今の区切りの期首のうち、取り置きの残高と生活防衛資金（期首の下の1行。ホームの使える額は画面で出す） */
   reserveTotal: number;
   defenseFund: number;
@@ -241,13 +267,24 @@ export function buildOutlook(data: OutlookData, s: BudgetSettings, today: string
   const totals = summarizeAccounts(accounts, computeBalancesUntil(accounts, txs, today));
   const usableIds = usableAccountIds(accounts);
   const fixedIds = fixedCategoryIds(data.categories);
+  const names = new Map(data.categories.map(c => [c.id, c.name]));
   const futureTxs = txs.filter((t) => t.date > today);
   const incomes = openPlannedIncomes(data.plannedIncomes ?? []);
   const openPlanned = sortPlanned(data.plannedExpenses.filter((p) => p.deletedAt === null && p.doneAt === undefined));
   const weekStart = s.weekStart ?? "monday";
   const variable = variableEstimate(data, today, weekStart);
-  const fixed = fixedEstimate(data, today, weekStart);
-  const reimbOutstanding = outstandingSummary(outstandingGroups(txs)).total;
+  const fixed = fixedEstimate(data, today, s);
+  // 先の日付の返金も割り当て済みとし、その明細の日に一度だけ収入にする。
+  const { remaining } = computeAllocation(txs);
+  const cutoff = pastPeriods(today, s, 1)[0].start;
+  let reimbOutstanding = 0;
+  let excludedReimb = 0;
+  for (const t of txs) {
+    if (t.date > today || !t.reimbursement) continue;
+    const amount = remaining.get(t.id) ?? 0;
+    if (t.date < cutoff) excludedReimb += amount;
+    else reimbOutstanding += amount;
+  }
   const lastAmounts = lastRecurringAmounts(txs);
 
   const spans = futurePeriods(today, s, months);
@@ -259,6 +296,18 @@ export function buildOutlook(data: OutlookData, s: BudgetSettings, today: string
     const from = i === 0 ? today : span.start;
     const days = daysBetween(from, span.end) + 1;
     // 繰り返し：まだ明細になっていない分（作り済みの回は明細のほうで数える）。支出は分類のお金の種類で固定費か変動費へ
+    // 月額から差し引くのは元の予定日の分。支出の表は下で実日を使う。
+    // 表示範囲の外に動いた回も、まだ明細になっていなければここで数える。
+    const covered = fixed.totals(span.start, span.end);
+    for (const rec of data.recurrings) {
+      if (rec.deletedAt !== null) continue;
+      const tpl = expectedTemplate(rec, lastAmounts);
+      const id = tpl.categoryId;
+      if (tpl.type !== "expense" || !id || !fixed.monthly.has(id)) continue;
+      const end = rec.endDate && rec.endDate < span.end ? rec.endDate : span.end;
+      const dates = scheduledDates(rec, span.start, end).filter(d => !rec.generatedThrough || d > rec.generatedThrough);
+      covered.set(id, (covered.get(id) ?? 0) + dates.length * outflowOf(tpl, usableIds));
+    }
     const fixedItems: CommittedItem[] = [];
     const variableItems: CommittedItem[] = [];
     const flows = recurringFlows(data.recurrings, accounts, txs, from, span.end);
@@ -283,7 +332,14 @@ export function buildOutlook(data: OutlookData, s: BudgetSettings, today: string
     const sum = (list: readonly CommittedItem[]) => list.reduce((a, b) => a + b.amount, 0);
     const income = sum(payrollItems) + sum(otherIncomeItems) + plannedIncome + reimbIncome;
 
-    const fixedEst = fixed.weeks > 0 ? scaleWeekly(fixed.perWeek, days) : 0;
+    const fixedBreakdown: OutlookColumn["fixedBreakdown"] = [];
+    let fixedEst = 0;
+    for (const [id, monthly] of fixed.monthly) {
+      const registered = covered.get(id) ?? 0;
+      const amount = Math.max(0, monthly - registered);
+      fixedBreakdown.push({ id, label: names.get(id) || "未分類", monthly, covered: registered, amount });
+      fixedEst += amount;
+    }
     const variableEst = variable.weeks > 0 ? scaleWeekly(variable.perWeek, days) : null;
     const fixedTotal = sum(fixedItems) + fixedEst;
     const variableTotal = sum(variableItems) + (variableEst ?? 0);
@@ -305,6 +361,7 @@ export function buildOutlook(data: OutlookData, s: BudgetSettings, today: string
       fixed: fixedTotal,
       fixedItems,
       fixedEstimate: fixedEst,
+      fixedBreakdown,
       variable: variableTotal,
       variableEstimate: variableEst,
       variableItems,
@@ -316,7 +373,7 @@ export function buildOutlook(data: OutlookData, s: BudgetSettings, today: string
     });
     open = closing;
   });
-  return { columns, variable, fixed, reserveTotal: totalReserveBalance(data.reserves, data.reserveMoves), defenseFund: s.defenseFund };
+  return { columns, variable, today, excludedReimb, fixedPeriods: fixed.periods, reserveTotal: totalReserveBalance(data.reserves, data.reserveMoves), defenseFund: s.defenseFund };
 }
 
 export interface OutlookSummary {
@@ -339,4 +396,9 @@ export function summarizeOutlook(columns: readonly OutlookColumn[]): OutlookSumm
     if (lowest === null || c.closing < lowest.closing) lowest = { start: c.start, end: c.end, closing: c.closing };
   }
   return { net, lowest, belowCount };
+}
+
+/** 最初に注意が必要な期末。後の赤字で先の防衛資金割れを隠さない。 */
+export function firstOutlookWarning(columns: readonly OutlookColumn[]) {
+  return columns.find(c => c.closing < 0 || c.belowFund);
 }
