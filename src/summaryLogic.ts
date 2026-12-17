@@ -1,7 +1,7 @@
 // 集計タブのロジック（画面から切り離した純粋なロジック）。
 // 合計の数え方は明細タブと同じ（periodLogic）：立替・返金の除き方、振替・残高修正は収入・支出に数えない。
 import { txEffect } from "./accountLogic.js";
-import { calcUsable, currentMonthSpan, paydayPeriodOf, variableSpent } from "./budgetLogic.js";
+import { calcUsable, currentMonthSpan, daysBetween, paydayPeriodOf, variableSpent } from "./budgetLogic.js";
 import type { BudgetData, BudgetSettings, DateSpan } from "./budgetLogic.js";
 import { addDays } from "./dateUtils.js";
 import { addMonths, countedExpense, countedIncome, inRange, monthKeyOf, monthRange, weekRange } from "./periodLogic.js";
@@ -58,11 +58,21 @@ export function shiftSummaryPeriod(p: SummaryPeriod, n: number, payday?: PaydayB
  *  今日を含む期間を見ているときは、前の期間を「同じ日まで」で切る（キロクカレンダーの「今期と同じ経過時間まで」と同じ考え方）：
  *  - 月：今月が 12/1〜12/2 なら前月は 11/1〜11/2。前月に同じ日が無ければ前月の末日まで（3/31に見たら2月は2/28か2/29まで）
  *  - 年：今年が 1/1〜12/2 なら去年も 1/1〜12/2。去年に2/29が無ければ2/28まで
- *  今日を含まない期間（過去の月・年）は、前の期間をまるごと比べる */
-export function previousComparisonRange(p: SummaryPeriod, today: string, weekStart: WeekStart = "monday", payday?: PaydayBoundary): { range: DateRange; sameDay: boolean } | null {
+ *  - 給料日区切り（v4.7.0）：今回の初日（休日で前後した実際の給料日）から今日までの日数（今日を含む）で、前の区切りを初日から切る。
+ *    前の区切りがその日数より短いときは前の区切りの末日まで（shortDays＝足りない日数。同じ長さに届いただけの日は 0）
+ *  今日を含まない期間（過去の月・年・終わった区切り）は、前の期間をまるごと比べる。
+ *  今回側は期間の全体のまま（今日より先の日付で保存した明細も入る。表示している合計と差の今回側を一致させるため。v4.7.0で確認） */
+export function previousComparisonRange(p: SummaryPeriod, today: string, weekStart: WeekStart = "monday", payday?: PaydayBoundary): { range: DateRange; sameDay: boolean; shortDays?: number } | null {
   if (p.kind !== "month" && p.kind !== "year") return null;
   const prev = summaryRange(shiftSummaryPeriod(p, -1, payday), weekStart, payday);
-  if (p.kind === "month" && payday) return { range: prev, sameDay: false };
+  if (p.kind === "month" && payday) {
+    const current = summaryRange(p, weekStart, payday);
+    if (!inRange(today, current)) return { range: prev, sameDay: false };
+    const elapsed = daysBetween(current.start, today) + 1;
+    const prevDays = daysBetween(prev.start, prev.end) + 1;
+    if (elapsed <= prevDays) return { range: { start: prev.start, end: addDays(prev.start, elapsed - 1) }, sameDay: true, shortDays: 0 };
+    return { range: prev, sameDay: true, shortDays: elapsed - prevDays };
+  }
   if (!inRange(today, summaryRange(p, weekStart))) return { range: prev, sameDay: false };
   const prevLast = prev.end;
   const sameDate = p.kind === "month" ? `${prev.start.slice(0, 8)}${today.slice(8, 10)}` : `${prev.start.slice(0, 5)}${today.slice(5, 10)}`;
@@ -72,9 +82,11 @@ export function previousComparisonRange(p: SummaryPeriod, today: string, weekSta
   return { range: { start: prev.start, end: end > prevLast ? prevLast : end }, sameDay: true };
 }
 
-/** 比べている範囲の一言（例：前月：11/1〜11/2（今月と同じ日まで）／前年：2025年1/1〜12/2（今年と同じ日まで）） */
-export function comparisonRangeLabel(kind: "month" | "year", range: DateRange): string {
+/** 比べている範囲の一言（例：前月：11/1〜11/2（今月と同じ日まで）／前年：2025年1/1〜12/2（今年と同じ日まで）／
+ *  給料日区切り：前の区切り：2/25〜3/6（同じ日数まで）、前の区切りの末日で切ったときは 前の区切り：2/25〜3/24（最後まで・2日短い）） */
+export function comparisonRangeLabel(kind: "month" | "year" | "payday", range: DateRange, shortDays = 0): string {
   const md = (date: string) => `${Number(date.slice(5, 7))}/${Number(date.slice(8, 10))}`;
+  if (kind === "payday") return `前の区切り：${md(range.start)}〜${md(range.end)}（${shortDays > 0 ? `最後まで・${shortDays}日短い` : "同じ日数まで"}）`;
   return kind === "month"
     ? `前月：${md(range.start)}〜${md(range.end)}（今月と同じ日まで）`
     : `前年：${Number(range.start.slice(0, 4))}年${md(range.start)}〜${md(range.end)}（今年と同じ日まで）`;

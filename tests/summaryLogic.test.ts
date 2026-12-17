@@ -395,9 +395,11 @@ test("給料日を基準に選んだ月と直前の区切りを求める", () =>
     tx("next-payday", { type: "income", date: "2026-12-25", amount: 500 }),
   ], trend.map(({ end }) => end));
   assert.equal(balances.usable[11], 900);
+  // v4.7.0：進行中の区切りは同じ経過日数で切る（12/7は11/25からの13日目 → 10/25〜11/6）
   assert.deepEqual(previousComparisonRange(period, "2026-12-07", "monday", payday), {
-    range: { start: "2026-10-25", end: "2026-11-24" },
-    sameDay: false,
+    range: { start: "2026-10-25", end: "2026-11-06" },
+    sameDay: true,
+    shortDays: 0,
   });
 });
 
@@ -405,4 +407,98 @@ test("年のグラフには選択年以前の明細がある年だけ出す", ()
   const period = periodAround("year", "2026-12-07");
   const transactions = [tx("before", { date: "2024-12-05" }), tx("later", { date: "2027-01-01" })];
   assert.deepEqual(summaryTrendRanges(period, transactions, "monday"), [{ start: "2024-01-01", end: "2024-12-31" }]);
+});
+
+// ---- v4.7.0：給料日区切りの進行中は、同じ経過日数で前の区切りと比べる ----
+
+const PAY_NONE = { payday: 25, paydayHolidayShift: "none" as const };
+const paydayPeriod = (day: string, s: { payday: number; paydayHolidayShift: "none" | "before" | "after" } = PAY_NONE) => periodAround("month", day, undefined, "monday", s);
+const prevCut = (day: string, today: string, s: { payday: number; paydayHolidayShift: "none" | "before" | "after" } = PAY_NONE) => previousComparisonRange(paydayPeriod(day, s), today, "monday", s);
+
+test("給料日区切りの初日は、前の区切りの初日の1日だけと比べる", () => {
+  const r = prevCut("2026-03-25", "2026-03-25");
+  assert.deepEqual(r, { range: { start: "2026-02-25", end: "2026-02-25" }, sameDay: true, shortDays: 0 });
+  assert.equal(comparisonRangeLabel("payday", r!.range, r!.shortDays), "前の区切り：2/25〜2/25（同じ日数まで）");
+});
+
+test("給料日区切りの途中は、今日を含む経過日数で前の区切りを切る（4/3は10日目→2/25〜3/6）", () => {
+  const r = prevCut("2026-04-03", "2026-04-03");
+  assert.deepEqual(r, { range: { start: "2026-02-25", end: "2026-03-06" }, sameDay: true, shortDays: 0 });
+  assert.equal(comparisonRangeLabel("payday", r!.range, r!.shortDays), "前の区切り：2/25〜3/6（同じ日数まで）");
+});
+
+test("前の区切りと同じ長さに届いただけの日は、足りない日数を出さない", () => {
+  // 今回 3/25〜4/24（31日）、前回 2/25〜3/24（28日）。4/21は28日目
+  const r = prevCut("2026-04-21", "2026-04-21");
+  assert.deepEqual(r, { range: { start: "2026-02-25", end: "2026-03-24" }, sameDay: true, shortDays: 0 });
+  assert.equal(comparisonRangeLabel("payday", r!.range, r!.shortDays), "前の区切り：2/25〜3/24（同じ日数まで）");
+});
+
+test("前の区切りの長さを超えた日は、前の区切りの末日までで、足りない日数を添える", () => {
+  const r22 = prevCut("2026-04-22", "2026-04-22");
+  assert.deepEqual(r22, { range: { start: "2026-02-25", end: "2026-03-24" }, sameDay: true, shortDays: 1 });
+  const r23 = prevCut("2026-04-23", "2026-04-23");
+  assert.deepEqual(r23, { range: { start: "2026-02-25", end: "2026-03-24" }, sameDay: true, shortDays: 2 });
+  assert.equal(comparisonRangeLabel("payday", r23!.range, r23!.shortDays), "前の区切り：2/25〜3/24（最後まで・2日短い）");
+  // 区切りの最終日（31日目）は3日短い
+  assert.equal(prevCut("2026-04-24", "2026-04-24")?.shortDays, 3);
+});
+
+test("終わった給料日区切りは、前の区切りの全体と比べる（注記なし）", () => {
+  // 今回が長い：3/25〜4/24 を 4/25 以降に見る
+  assert.deepEqual(prevCut("2026-03-25", "2026-04-25"), { range: { start: "2026-02-25", end: "2026-03-24" }, sameDay: false });
+  // 今回が短い：2/25〜3/24 を 3/25 以降に見る → 前回 1/25〜2/24 の31日全体
+  assert.deepEqual(prevCut("2026-03-01", "2026-03-25"), { range: { start: "2026-01-25", end: "2026-02-24" }, sameDay: false });
+  // 先の区切りを見ているとき（今日を含まない）も全体
+  assert.deepEqual(prevCut("2026-05-01", "2026-04-03"), { range: { start: "2026-03-25", end: "2026-04-24" }, sameDay: false });
+});
+
+test("休日で前後した給料日は、調整後の実際の給料日から数える", () => {
+  // 2026-04-25 は土曜。前の平日 → 4/24（金）が初日。前回は 3/25〜4/23
+  const before = { payday: 25, paydayHolidayShift: "before" as const };
+  assert.deepEqual(prevCut("2026-04-24", "2026-04-24", before)?.range, { start: "2026-03-25", end: "2026-03-25" });
+  assert.deepEqual(prevCut("2026-04-30", "2026-04-30", before)?.range, { start: "2026-03-25", end: "2026-03-31" });
+  // 前回の初日が前にずれた区切り：2026-07-25 は土曜 → 7/24。今回 8/25〜、8/27は3日目 → 7/24〜7/26
+  assert.deepEqual(prevCut("2026-08-27", "2026-08-27", before)?.range, { start: "2026-07-24", end: "2026-07-26" });
+  // 後の平日 → 4/27（月）が初日。4/25・4/26はまだ前の区切り（3/25〜4/26）の中
+  const after = { payday: 25, paydayHolidayShift: "after" as const };
+  assert.deepEqual(prevCut("2026-04-27", "2026-04-27", after)?.range, { start: "2026-03-25", end: "2026-03-25" });
+  assert.deepEqual(prevCut("2026-04-26", "2026-04-26", after), { range: { start: "2026-02-25", end: "2026-03-24" }, sameDay: true, shortDays: 5 });
+});
+
+test("年をまたぐ区切りも経過日数で数える（1/10は12/25からの17日目→11/25〜12/11）", () => {
+  assert.deepEqual(prevCut("2027-01-10", "2027-01-10"), { range: { start: "2026-11-25", end: "2026-12-11" }, sameDay: true, shortDays: 0 });
+});
+
+test("うるう年の2/29も1日として数える", () => {
+  // 今回 2028-02-25〜、3/24は29日目（2/25〜2/29で5日）。前回 1/25〜2/24 → 1/25〜2/22
+  assert.deepEqual(prevCut("2028-03-24", "2028-03-24")?.range, { start: "2028-01-25", end: "2028-02-22" });
+  // 前回 2/25〜3/24 は29日（2/29を含む）。4/22は29日目で届いただけ、4/23は1日短い
+  assert.deepEqual(prevCut("2028-04-22", "2028-04-22"), { range: { start: "2028-02-25", end: "2028-03-24" }, sameDay: true, shortDays: 0 });
+  assert.equal(prevCut("2028-04-23", "2028-04-23")?.shortDays, 1);
+});
+
+test("切った前回の範囲に記録が無ければ差を出さない／今回側は先の日付の明細も含む", () => {
+  const rows = [
+    tx("prevLate", { type: "expense", amount: 3000, categoryId: "c1", date: "2026-03-10" }),
+    tx("now", { type: "expense", amount: 1000, categoryId: "c1", date: "2026-04-01" }),
+    tx("future", { type: "expense", amount: 500, categoryId: "c1", date: "2026-04-20" }),
+  ];
+  // 4/3（10日目）の前回は 2/25〜3/6。3/10の記録は入らない → 差を出さない
+  const cut = prevCut("2026-04-03", "2026-04-03")!;
+  assert.equal(comparableBreakdown(rows, cats, "expense", cut.range), null);
+  // 4/16（23日目）の前回は 2/25〜3/19。3/10が入る
+  const later = prevCut("2026-04-16", "2026-04-16")!;
+  assert.equal(comparableBreakdown(rows, cats, "expense", later.range)?.total, 3000);
+  // 今回側は区切りの全体（3/25〜4/24）。今日より先の 4/20 の明細も合計に入り、差もこの合計から出す
+  const current = categoryBreakdown(rows, cats, "expense", summaryRange(paydayPeriod("2026-04-16"), "monday", PAY_NONE));
+  assert.equal(current.total, 1500);
+});
+
+test("暦月・暦年の比べ方は給料日区切りの変更で変わらない", () => {
+  assert.deepEqual(previousComparisonRange(periodAround("month", "2026-04-03"), "2026-04-03"), { range: { start: "2026-03-01", end: "2026-03-03" }, sameDay: true });
+  assert.deepEqual(previousComparisonRange(periodAround("month", "2026-03-10"), "2026-04-03"), { range: { start: "2026-02-01", end: "2026-02-28" }, sameDay: false });
+  assert.equal(comparisonRangeLabel("month", { start: "2026-03-01", end: "2026-03-03" }), "前月：3/1〜3/3（今月と同じ日まで）");
+  // 週・任意は差の範囲を持たない
+  assert.equal(previousComparisonRange(periodAround("week", "2026-04-03"), "2026-04-03", "monday", PAY_NONE), null);
 });

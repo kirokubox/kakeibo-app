@@ -199,14 +199,17 @@ export function SummaryView({ returnToList, tabBar, today, weekStart, settings, 
   const comparisons = useMemo(() => {
     if (!txs || !categories || (period.kind !== "month" && period.kind !== "year")) return null;
     // v1.3.0：今日を含む月・年は、前の期間を同じ日まで切って比べる（範囲の計算は summaryLogic）。前年同月差はなくした。
+    // v4.7.0：給料日区切りの進行中は、今回の初日から今日までと同じ日数で前の区切りを切る（前の区切りの末日まで）
     // 比べる期間（切ったあとの範囲）に記録が無いときは null（差を出さない）
     const target = previousComparisonRange(period, today, weekStart, paydayBoundary);
     if (!target) return null;
     const previous = comparableBreakdown(txs, categories, kind, target.range, applied);
-    return previous ? { previous, range: target.range, sameDay: target.sameDay } : null;
+    return previous ? { previous, range: target.range, sameDay: target.sameDay, shortDays: target.shortDays ?? 0 } : null;
   }, [txs, categories, kind, period, weekStart, applied, today, paydayBoundary]);
   // 比べている範囲の一言（今の期間を見ているときだけ。分類の一覧の見出しの下と、分類を押した先に1回だけ）
-  const comparisonNote = comparisons?.sameDay && (period.kind === "month" || period.kind === "year") ? comparisonRangeLabel(period.kind, comparisons.range) : null;
+  // v4.7.0：給料日区切りの進行中は「前の区切り：…（同じ日数まで）」、前の区切りの末日で切った日だけ「（最後まで・○日短い）」
+  const comparisonNote = comparisons?.sameDay && (period.kind === "month" || period.kind === "year")
+    ? comparisonRangeLabel(period.kind === "month" && paydayBoundary ? "payday" : period.kind, comparisons.range, comparisons.shortDays) : null;
   const kinds = useMemo(() => (txs ? moneyKindBreakdown(txs, range, fixed) : null), [txs, fixed, range.start, range.end]); // eslint-disable-line react-hooks/exhaustive-deps
   const tagSpend = useMemo(() => (txs ? tagSpendBreakdown(txs, range, fixed, tagDefs) : null), [txs, fixed, tagDefs, range.start, range.end]); // eslint-disable-line react-hooks/exhaustive-deps
   const trendRanges = useMemo(() => summaryTrendRanges(period, txs ?? [], weekStart, paydayBoundary), [period, txs, weekStart, paydayBoundary]);
