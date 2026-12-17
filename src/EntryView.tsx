@@ -367,6 +367,10 @@ export function EntryView({ mode, today, simpleMode = false, showToast, onChange
 
   const curDate = isTransfer ? tdraft.date : draft.date;
   const curAmount = isTransfer ? tdraft.amount : draft.amount;
+  // テンキーで確定する前の金額・手数料・計算途中の式も保護する。
+  const padChanged = (panel === "amount" || panel === "fee")
+    && pad.expr !== startPad(panel === "fee" ? tdraft.fee : curAmount).expr;
+  const unsavedInput = typed.current && (dirty || padChanged);
   const curContent = isTransfer ? tdraft.content : draft.content;
   const curMemo = isTransfer ? tdraft.memo : draft.memo;
 
@@ -886,6 +890,7 @@ export function EntryView({ mode, today, simpleMode = false, showToast, onChange
         return;
       }
       // 「続ける」では繰り返しを引き継がない（1件ごとに作る）
+      typed.current = false;
       setRepeat(null);
       setInitialRepeatJson("null");
       setActual(false);
@@ -923,7 +928,7 @@ export function EntryView({ mode, today, simpleMode = false, showToast, onChange
   };
 
   const goBack = () => {
-    if (dirty && typed.current) setSheet("discard");
+    if (unsavedInput) setSheet("discard");
     else onClose();
   };
 
@@ -1120,7 +1125,7 @@ export function EntryView({ mode, today, simpleMode = false, showToast, onChange
   );
 
   return (
-    <div className="entry-screen" onInputCapture={(e) => { const target = e.target; if (target instanceof HTMLTextAreaElement || (target instanceof HTMLInputElement && ["text", "number", "search"].includes(target.type))) typed.current = true; }}>
+    <div className="entry-screen" data-unsaved={unsavedInput} onInputCapture={(e) => { const target = e.target; if (target instanceof HTMLTextAreaElement || (target instanceof HTMLInputElement && ["text", "number", "search"].includes(target.type))) typed.current = true; }}>
       <header className="topbar">
         <button type="button" className="icon-btn" aria-label="戻る" onClick={goBack}>
           <Icon name="chevron-left" size={22} />

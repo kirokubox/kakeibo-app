@@ -1,3 +1,4 @@
+import { useListState } from "./navigation";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { AdjustSheet } from "./AdjustSheet";
@@ -59,9 +60,13 @@ function readMode(): ViewMode {
 /** 明細タブ：日別（カレンダー）・週別・月別 */
 export function EntriesView({ tabBar, today, weekStart: weekSetting, version, onOpenSettings, onAdd, onEdit, onChanged }: Props) {
   const [mode, setMode] = useState<ViewMode>(readMode);
-  const [month, setMonth] = useState(() => monthKeyOf(today));
-  const [selectedDay, setSelectedDay] = useState(today);
-  const [weekFirst, setWeekFirst] = useState(() => weekStartOf(today, weekSetting));
+  const [month, setMonth] = useListState("EntriesView.EntriesView.month", () => monthKeyOf(today), monthKeyOf(today));
+  const [rememberedDay, setSelectedDay] = useListState("EntriesView.EntriesView.selectedDay", today, today);
+  // 月をまたいだ再読込で選択日だけが残っても、一覧と＋は必ず表示月の同じ日を使う。
+  const selectedDay = monthKeyOf(rememberedDay) === month
+    ? rememberedDay
+    : month === monthKeyOf(today) ? today : `${month}-01`;
+  const [weekFirst, setWeekFirst] = useListState("EntriesView.EntriesView.weekFirst", () => weekStartOf(today, weekSetting), weekStartOf(today, weekSetting));
   const [txs, setTxs] = useState<Transaction[]>([]);
   const [accounts, setAccounts] = useState<Account[]>([]);
   const [categories, setCategories] = useState<Category[]>([]);
@@ -215,7 +220,11 @@ export function EntriesView({ tabBar, today, weekStart: weekSetting, version, on
         {mode === "day" && (
           <>
             <section className="card calendar-card">
-              <CalendarMonth cells={cells} weekStart={weekSetting} today={today} selected={selectedDay} onSelect={setSelectedDay} />
+              <CalendarMonth cells={cells} weekStart={weekSetting} today={today} selected={selectedDay} onSelect={(date) => {
+                // 月の端に見えている前月・翌月の日も、選んだ日と表示月を一緒に移す。
+                setMonth(monthKeyOf(date));
+                setSelectedDay(date);
+              }} />
             </section>
             {dayGroup ? (
               <DayGroup group={dayGroup} accountNames={accountNames} categories={categories} onSelect={select} />

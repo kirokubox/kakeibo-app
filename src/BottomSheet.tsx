@@ -1,10 +1,11 @@
-import { useEffect } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { Icon } from "./Icon";
 import { useBackdropClose } from "./useBackdropClose";
 
 interface SheetProps {
   title: string;
+  handlesDiscard?: boolean;
   onClose: () => void;
   children: ReactNode;
   footer?: ReactNode;
@@ -22,26 +23,48 @@ export function SheetClose({ onClick, label = "閉じる", disabled }: { onClick
 }
 
 /** 下から出るシート。選択肢・確認・短い入力で使う（段階3の入力でも使う形） */
-export function BottomSheet({ title, onClose, children, footer, headerAction, centered }: SheetProps) {
-  const backdrop = useBackdropClose(onClose);
+export function BottomSheet({ handlesDiscard = false, title, onClose, children, footer, headerAction, centered }: SheetProps) {
+  const sheet = useRef<HTMLDivElement>(null);
+  const [confirming, setConfirming] = useState(false);
+  const requestClose = () => {
+    if (!handlesDiscard && sheet.current?.hasAttribute("data-edited")) setConfirming(true);
+    else onClose();
+  };
+  const backdrop = useBackdropClose(requestClose);
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
+      if (e.key !== "Escape" || e.isComposing) return;
+      const layers = document.querySelectorAll('[role="dialog"],[role="alertdialog"]');
+      if (layers[layers.length - 1] !== sheet.current) return;
+      e.preventDefault();
+      requestClose();
     };
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
-  }, [onClose]);
+  }, [onClose, handlesDiscard]);
 
-  return (
+  return (<>
     <div className={centered ? "sheet-backdrop centered-sheet" : "sheet-backdrop"} {...backdrop}>
-      <div className={`sheet${footer ? " sheet-with-footer" : ""}`} role="dialog" aria-modal="true" aria-label={title}>
+      <div className={`sheet${footer ? " sheet-with-footer" : ""}`} ref={sheet} role="dialog" aria-modal="true" aria-label={title}
+        onClickCapture={event => {
+          const button = event.target instanceof Element && event.target.closest("button");
+          if (!button || button.closest('[role="dialog"]') !== sheet.current || !sheet.current?.hasAttribute("data-edited") || handlesDiscard) return;
+          if (button.getAttribute("aria-label") !== "閉じる" && button.textContent?.trim() !== "キャンセル") return;
+          event.stopPropagation();
+          event.preventDefault();
+          requestClose();
+        }}>
+        <button hidden type="button" data-dismiss onClick={requestClose} />
         <div className="sheet-head">
           <h2>{title}</h2>{headerAction}
         </div>
         {footer ? <><div className="sheet-body">{children}</div><div className="sheet-footer">{footer}</div></> : children}
       </div>
     </div>
-  );
+    {confirming && <ConfirmSheet title="入力を破棄" message="入力した内容を破棄しますか？"
+      confirmLabel="破棄" danger onConfirm={() => { setConfirming(false); onClose(); }}
+      onClose={() => setConfirming(false)} />}
+  </>);
 }
 
 export interface ChoiceOption<T extends string> {

@@ -1014,3 +1014,6 @@ input[type="checkbox"]:not(.switch) { flex: none; width: 22px; height: 22px; mar
 .outlook-src-btn.static { cursor: default; }
 .outlook-src-head { display: flex; justify-content: space-between; gap: var(--kb-space-3); font-size: var(--kb-fs-m); font-weight: 600; }
 .outlook-src-note { display: block; margin-top: 2px; color: var(--kb-text-2); font-size: var(--kb-fs-xs); line-height: 1.5; }
+
+/* 端末内の記録を閲覧・入力中に、引っ張り操作で再読み込みしない */
+html { overscroll-behavior-y: none; }

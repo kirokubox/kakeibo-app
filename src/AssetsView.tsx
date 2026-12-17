@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useLayoutEffect, useRef, useCallback, useEffect, useMemo, useState } from "react";
 import type { ReactNode } from "react";
 import { AccountDetailView } from "./AccountDetailView";
 import { AccountEditor } from "./AccountEditor";
@@ -100,6 +100,14 @@ export function AssetsView({ tabBar, today, version, onOpenSettings, onOpenSetti
   // 資産が削除されたなど、開いていた画面の元が無くなったときは一覧へ
   const page = (mode.page === "hidden" && hiddenAccounts.length === 0) || (mode.page === "detail" && !detailAccount) ? "list" : mode.page;
 
+  const listTop = useRef<number | null>(null);
+  const list = useRef<HTMLElement>(null);
+  useLayoutEffect(() => {
+    if (page === "list" && list.current && listTop.current !== null) {
+      list.current.scrollTop = listTop.current;
+      listTop.current = null;
+    }
+  }, [page]);
   if (mode.page === "edit") {
     const editing = mode.account;
     return (
@@ -154,7 +162,10 @@ export function AssetsView({ tabBar, today, version, onOpenSettings, onOpenSetti
     }
     return (
       <li key={a.id}>
-        <button type="button" className="list-row" onClick={() => setMode({ page: "detail", id: a.id, from: page === "hidden" ? "hidden" : "list" })}>
+        <button type="button" className="list-row" onClick={() => {
+          if (page === "list") listTop.current = list.current?.scrollTop ?? 0;
+          setMode({ page: "detail", id: a.id, from: page === "hidden" ? "hidden" : "list" });
+        }}>
           {body}
         </button>
       </li>
@@ -244,7 +255,7 @@ export function AssetsView({ tabBar, today, version, onOpenSettings, onOpenSetti
           </>
         )}
       </header>
-      <main className="content">
+      <main ref={list} className="content">
         {loadError && (
           <p className="notice danger" role="alert">
             {loadError}

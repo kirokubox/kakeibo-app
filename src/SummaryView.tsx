@@ -1,3 +1,4 @@
+import { useListState } from "./navigation";
 import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { PointerEvent } from "react";
 import type { ReactNode } from "react";
@@ -57,6 +58,7 @@ import { TxRow } from "./TxRow";
 import type { CategoryKind, Id, Settings, Transaction, WeekStart } from "./types";
 
 interface Props {
+  returnToList: { current: (() => void) | null };
   tabBar: ReactNode;
   today: string;
   /** 週の始まり（設定）。集計の「週」に使う */
@@ -98,13 +100,21 @@ interface DrillStep {
 }
 
 /** 集計タブ：開閉なしで縦に並べる（キロクカレンダーと同じ考え方） */
-export function SummaryView({ tabBar, today, weekStart, settings, version, focus = null, onOpenSettings, onOpenSettingsTo, onEdit, onRecordSubscriptionExpense, onChanged, onSettingsChange }: Props) {
+export function SummaryView({ returnToList, tabBar, today, weekStart, settings, version, focus = null, onOpenSettings, onOpenSettingsTo, onEdit, onRecordSubscriptionExpense, onChanged, onSettingsChange }: Props) {
   const { data, error } = useAllData(version);
   const paydayConfigured = settings.paydayConfigured !== false && settings.payday > 0;
   // 集計の月は設定の「月の始まり」に従う（v4.1.0。集計の画面の切り替えはなくした）
   const paydayBoundary = paydayConfigured && settings.budgetMonthBoundary === "payday" ? settings : undefined;
-  const [period, setPeriod] = useState<SummaryPeriod>(() => ({ ...periodAround("month", today, undefined, weekStart), anchor: today }));
-  const [kind, setKind] = useState<CategoryKind>("expense");
+  // 当期は月・週・年の種類だけ残し、日付は再読込した日のものを使う。
+  const [periodKind, rememberKind] = useListState<SummaryPeriod["kind"]>("summaryPeriodKind", "month");
+  const [period, setPeriod] = useListState<SummaryPeriod>("SummaryView.SummaryView.period",
+    () => ({ ...periodAround(periodKind, today, undefined, weekStart), anchor: today }),
+    value => {
+      const bounds = summaryRange(value, weekStart, paydayBoundary);
+      return value.kind !== "custom" && bounds.start <= today && today <= bounds.end;
+    });
+  useLayoutEffect(() => { rememberKind(period.kind); }, [period.kind, rememberKind]);
+  const [kind, setKind] = useListState<CategoryKind>("SummaryView.SummaryView.kind", "expense");
   const [path, setPathState] = useState<DrillStep[]>([]);
   const [selectedTag, setSelectedTagState] = useState<SpendFocus | null>(null);
   const tagDefs = useContext(TagDefsContext);
@@ -118,7 +128,7 @@ export function SummaryView({ tabBar, today, weekStart, settings, version, focus
     sectionOrderRef.current = next;
     setSectionOrder(next);
   }, [settings.summarySectionOrder]);
-  const [assetSel, setAssetSel] = useState<Id[]>([]);
+  const [assetSel, setAssetSel] = useListState<Id[]>("assetSelection", []);
   const [adjusting, setAdjusting] = useState<Transaction | null>(null);
   const [toast, showToast] = useToast();
   // ホームのお知らせから来たときは、サブスク見直しの節まで寄せる（データを読み込んだあと1回）
@@ -136,6 +146,14 @@ export function SummaryView({ tabBar, today, weekStart, settings, version, focus
   const scrollAtTap = useRef(0);
   const savedScrolls = useRef<number[]>([]);
   const depth = (selectedTag ? 1 : 0) + path.length;
+  useLayoutEffect(() => {
+    returnToList.current = depth ? () => {
+      savedScrolls.current.splice(1);
+      setPathState([]);
+      setSelectedTagState(null);
+    } : null;
+    return () => { returnToList.current = null; };
+  }, [depth, returnToList]);
   const prevDepth = useRef(depth);
   const rememberScroll = () => {
     scrollAtTap.current = mainRef.current?.scrollTop ?? 0;

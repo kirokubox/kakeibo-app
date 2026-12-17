@@ -1,3 +1,4 @@
+import { useNavigation, restoredTab } from "./navigation";
 import { RecordingFieldsContext } from "./recordingFields";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { defaultSettings } from "./constants";
@@ -31,7 +32,7 @@ interface PayrollTarget {
 }
 
 export default function App() {
-  const [tab, setTab] = useState<TabId>("home");
+  const [tab, setTab] = useState<TabId>(() => restoredTab(["home", "entries", "summary", "outlook", "assets"] as const, "home"));
   const [showSettings, setShowSettings] = useState(false);
   /** 設定を開くとき最初に出す画面（外から直接開くとき。null は設定の一番上） */
   const [settingsTarget, setSettingsTarget] = useState<SettingsTarget | null>(null);
@@ -62,6 +63,12 @@ export default function App() {
     setSettingsTarget(target ?? null);
     setShowSettings(true);
   }, []);
+  const summaryRoot = useRef<(() => void) | null>(null);
+  const reselect = useNavigation(tab, tab === "home" ? null : () => {
+    setSummaryFocus(null);
+    setAssetsOpenId(null);
+    setTab("home");
+  });
   const selectTab = useCallback((next: TabId) => {
     setSummaryFocus(null);
     setAssetsOpenId(null);
@@ -232,7 +239,12 @@ export default function App() {
   );
 
   const body = (() => {
-    const tabBar = <TabBar current={tab} onSelect={selectTab} simpleMode={settings.simpleMode === true} />;
+    const tabBar = <TabBar current={tab} onSelect={(next) => {
+      if (entry || payroll || showSettings || document.querySelector('[role="dialog"]')) return;
+      if (next !== tab) selectTab(next);
+      else if (tab === "summary" && summaryRoot.current) summaryRoot.current();
+      else reselect();
+    }} simpleMode={settings.simpleMode === true} />;
 
     if (tab === "assets") {
       return (
@@ -304,7 +316,7 @@ export default function App() {
 
     return (
       <div className="app">
-        <SummaryView tabBar={tabBar} today={today} weekStart={settings.weekStart} settings={settings} version={dataVersion} focus={summaryFocus} onOpenSettings={() => openSettings()} onOpenSettingsTo={openSettings} onSettingsChange={updateSettings} onEdit={openEdit} onRecordSubscriptionExpense={(content, amount) => openEntry({ kind: "new", date: today, type: "expense", prefill: { content, amount } })} onChanged={bump} />
+        <SummaryView returnToList={summaryRoot} tabBar={tabBar} today={today} weekStart={settings.weekStart} settings={settings} version={dataVersion} focus={summaryFocus} onOpenSettings={() => openSettings()} onOpenSettingsTo={openSettings} onSettingsChange={updateSettings} onEdit={openEdit} onRecordSubscriptionExpense={(content, amount) => openEntry({ kind: "new", date: today, type: "expense", prefill: { content, amount } })} onChanged={bump} />
         {overlays}
       </div>
     );
