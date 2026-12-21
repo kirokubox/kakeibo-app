@@ -24,7 +24,8 @@ import { BottomSheet } from "./BottomSheet";
 import { newMove, overdueReserves, postponeReserve, usesReserves, YUTORI_ID } from "./reserveLogic";
 import { yutoriNotices } from "./yutoriLogic";
 import { exportBackup, newBase, saveRecord, saveStores } from "./storage";
-import { SearchView } from "./SearchView";
+import { TopActions } from "./TopActions";
+import type { TopHandlers } from "./TopActions";
 import { estimatedTransactions } from "./recurrence";
 import { outstandingGroups, outstandingSummary, returnEntryPrefill } from "./reimburseLogic";
 import { cancellationChecks, isReviewDue, subscriptionMatcher } from "./subscriptionLogic";
@@ -42,6 +43,7 @@ interface Props {
   /** 保存・削除などで増える。変わったら読み直す */
   version: number;
   settings: Settings;
+  top: TopHandlers;
   onOpenSettings: () => void;
   /** 設定の中の画面を直接開く（目安の一覧・予算の決め方・給料日など。戻るとホームへ戻る。v1.9.0） */
   onOpenSettingsTo: (target: SettingsTarget) => void;
@@ -67,10 +69,10 @@ interface Props {
   onChanged: () => void;
 }
 
-type Page = "home" | "reserves" | "outstanding" | "search";
+type Page = "home" | "reserves" | "outstanding";
 
 /** ホーム：今週あと◯円、給料日までに使える額、今月の予算、取り置き、お知らせ、最近の明細 */
-export function HomeView({ tabBar, today, version, settings, onOpenSettings, onOpenSettingsTo, onSettingsChange, onAdd, onEdit, onOpenEntry, onOpenPayroll, onGoEntries, onGoAssets, onGoCategories, onGoSummary, onGoAccount, onChanged }: Props) {
+export function HomeView({ tabBar, today, version, settings, top, onOpenSettings, onOpenSettingsTo, onSettingsChange, onAdd, onEdit, onOpenEntry, onOpenPayroll, onGoEntries, onGoAssets, onGoCategories, onGoSummary, onGoAccount, onChanged }: Props) {
   const [page, setPage] = useState<Page>("home");
   const [adjusting, setAdjusting] = useState<Transaction | null>(null);
   // 使う月を過ぎた取り置きの「戻す／延ばす」（v1.4.0）
@@ -143,8 +145,6 @@ export function HomeView({ tabBar, today, version, settings, onOpenSettings, onO
   if (page === "reserves" && bundle && summary) {
     return <ReservesView bundle={bundle} today={today} usable={summary.usable.usable} manualBudget={summary.manual} initialOpenId={reserveOpenId} onBack={() => { setReserveOpenId(null); setPage("home"); }} onChanged={onChanged} showToast={showToast} />;
   }
-  // ホームの右上の虫めがね（v0.19.0。本人「ホームの右上にも虫眼鏡出してほしい」）。明細タブと同じ検索
-  if (page === "search") return <SearchView today={today} version={version} onBack={() => setPage("home")} onEdit={onEdit} onChanged={onChanged} />;
   if (page === "outstanding") {
     return (
       <>
@@ -217,12 +217,7 @@ export function HomeView({ tabBar, today, version, settings, onOpenSettings, onO
     <>
       <header className="topbar">
         <h1 className="topbar-title">ホーム</h1>
-        <button type="button" className="icon-btn" aria-label="検索" onClick={() => setPage("search")}>
-          <Icon name="search" size={22} />
-        </button>
-        <button type="button" className="icon-btn" aria-label="設定" onClick={onOpenSettings}>
-          <Icon name="settings" size={22} />
-        </button>
+        <TopActions top={top} />
       </header>
       <main className="content home-content">
         {error && (

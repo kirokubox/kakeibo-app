@@ -31,6 +31,7 @@ import {
   selectableCategoryGroups,
   toggleTagId,
   usageHint,
+  isCategorySelectable,
 } from "./entryLogic";
 import type { EntryDraft, EntryType, MissingField } from "./entryLogic";
 import { FavoritesView } from "./FavoritesView";
@@ -84,7 +85,9 @@ import {
   transferUsageHint,
 } from "./transferLogic";
 import type { TransferDraft, TransferFocus, TransferMissing } from "./transferLogic";
-import type { Account, Category, Favorite, Id, Recurring, Reserve, ReserveMove, TagDef, Transaction } from "./types";
+import { inRange } from "./periodLogic";
+import type { DateRange } from "./periodLogic";
+import type { Account, Category, Favorite, Id, Recurring, Reserve, ReserveMove, TagDef, Transaction, TransactionTemplate } from "./types";
 import { activeTags, canTag, newTagDef } from "./tagLogic";
 import { TagNameSheet } from "./TagNameSheet";
 import { TEXT_MAX } from "./textLimits";
@@ -99,6 +102,17 @@ export type EntryMode =
       prefill?: { content?: string; amount?: number; accountId?: Id; reserveId?: Id; categoryId?: Id; settlesTxId?: Id };
       /** 予定出費の「払った」から開いたとき（v1.2.0）。保存したら、この予定出費をその明細で済みにする */
       plannedId?: Id;
+      /** よく使う入力を選んで開いたとき（主要タブの右上の★）。資産・分類を読み込んでから入れる（v4.8.0） */
+      template?: TransactionTemplate;
+      /** 開いた場所から引き継ぐもの（v4.8.0） */
+      from?: {
+        /** 大分類の詳細から：分類選びでこの大分類を開いておく */
+        categoryParentId?: Id;
+        /** カードの詳細から：振替に変えたときだけ、このカードを入金側にする */
+        cardId?: Id;
+        /** 表示中の期間：この外の日付で保存したら、保存した日を知らせる */
+        range?: DateRange;
+      };
     }
   | { kind: "edit"; tx: Transaction }
   | { kind: "copy"; tx: Transaction; today: string }
@@ -211,6 +225,9 @@ function initialState(mode: EntryMode, today: string): FormState {
 
 /** 入力画面（収入・支出・振替）。新規・編集・コピー */
 export function EntryView({ mode, today, simpleMode = false, showToast, onChanged, onClose, onOpenPayroll, onOpenSettings, version = 0 }: Props) {
+  const from = mode.kind === "new" ? mode.from : undefined;
+  /** 分類の詳細から引き継いだ分類（続ける間も残す） */
+  const keptCategoryId = from && mode.kind === "new" ? mode.prefill?.categoryId : undefined;
   const [accounts, setAccounts] = useState<Account[] | null>(null);
   const [categories, setCategories] = useState<Category[]>([]);
   /** 自分で作るタグ（v3.0.0） */
@@ -290,6 +307,8 @@ export function EntryView({ mode, today, simpleMode = false, showToast, onChange
         setReserveMoves(rm);
         if (mode.kind === "recurringNew" || mode.kind === "favoriteNew") {
           setPanel("account");
+        } else if (mode.kind === "new" && mode.template) {
+          applyTemplate(mode.template, init.draft, mode.date, a, c);
         } else if (mode.kind === "new") {
           // 新規で開いたら、すぐ資産のパネル。カードの引き落としなどで用意された振替は、そのフォーカスへ
           const focus = mode.transfer?.focus;
@@ -567,8 +586,8 @@ export function EntryView({ mode, today, simpleMode = false, showToast, onChange
     const { d, t } = commitPad();
     if (type === "transfer") {
       if (isTransfer) return;
-      // 日付・金額・内容・メモは残す。資産は出金へ。分類・タグ・入金は空
-      const nt = toTransferDraft(d, t);
+      // 日付・金額・内容・メモは残す。資産は出金へ（カードの詳細から来たそのカードだけは入金へ）。分類・タグは空
+      const nt = toTransferDraft(d, t, from?.cardId);
       setTdraft(nt);
       setIsTransfer(true);
       setReimb(null);
@@ -578,7 +597,7 @@ export function EntryView({ mode, today, simpleMode = false, showToast, onChange
       setPanel(nt.fromId ? "to" : "account");
     } else {
       if (!isTransfer && type === draft.type) return;
-      const nd: EntryDraft = isTransfer ? toEntryDraftFromTransfer(t, type) : { ...d, type, categoryId: null, tagIds: [] };
+      const nd: EntryDraft = isTransfer ? toEntryDraftFromTransfer(t, type, from?.cardId) : { ...d, type, categoryId: null, tagIds: [] };
       setDraft(nd);
       setIsTransfer(false);
       if (type !== "expense") setReimb(null);
@@ -862,11 +881,13 @@ export function EntryView({ mode, today, simpleMode = false, showToast, onChange
         }
       }
       const offer = saved ? await reserveOfferToast(saved).catch(() => null) : null;
+      // 見ていた期間の外に入ったときは、元の画面の数字が変わらない。保存できたことが分かるよう、日付を出す
+      const where = saved && from?.range?.start && !inRange(saved.date, from.range) ? `${formatDateJa(saved.date)}に` : "";
       const fromId = isTransfer ? t.fromId : d.accountId;
       if (fromId) writePref(PREF_LAST_ACCOUNT, fromId);
       onChanged();
       if (!andContinue) {
-        if (offer) showToast(`${offer.text}${repeatToast}${plannedDoneToast}`, 8000, offer.action);
+        if (offer) showToast(`${where}${offer.text}${repeatToast}${plannedDoneToast}`, 8000, offer.action);
         else if (existing && saved && !repeat) {
           // 既存の明細・振替を直したとき（v0.15.0）：5秒のあいだ「元に戻す」で直す前の内容に戻せる（削除の元に戻すと同じ形）。
           // 戻した内容も新しい変更として書く（updatedAt は保存のたびに今になる）
@@ -885,7 +906,7 @@ export function EntryView({ mode, today, simpleMode = false, showToast, onChange
                 .catch((e) => showToast(e instanceof Error ? e.message : "元に戻せませんでした"));
             },
           });
-        } else showToast(repeatToast && !saved ? repeatToast : `保存しました${repeatToast}${plannedDoneToast}`);
+        } else showToast(repeatToast && !saved ? repeatToast : `${where}保存しました${repeatToast}${plannedDoneToast}`, where ? 5000 : undefined);
         onClose();
         return;
       }
@@ -896,14 +917,15 @@ export function EntryView({ mode, today, simpleMode = false, showToast, onChange
       setActual(false);
       setExisting(undefined);
       if (isTransfer) {
-        const next = continueTransferDraft(t);
+        const next = continueTransferDraft(t, from?.cardId);
         setTdraft(next);
         setInitialJson(JSON.stringify({ isTransfer, draft, tdraft: next, reimb: null, settlesTxId: null }));
         setReserveId(null);
         setInitialReserveId(null);
-        setPanel("to");
+        if (next.toId) openPad(null);
+        else setPanel("to");
       } else {
-        const next = continueDraft(d);
+        const next = continueDraft(d, keptCategoryId && isCategorySelectable(categories, keptCategoryId, kindOf(d.type)) ? keptCategoryId : null);
         setDraft(next);
         setReimb(null);
         setSettlesTxId(null);
@@ -912,12 +934,13 @@ export function EntryView({ mode, today, simpleMode = false, showToast, onChange
         setReserveId(null);
         setInitialReserveId(null);
         setInitialJson(JSON.stringify({ isTransfer, draft: next, tdraft, reimb: null, settlesTxId: null }));
-        setPanel("category");
+        if (next.categoryId) openPad(null);
+        else setPanel("category");
       }
       setDecided(null);
       setError(null);
-      if (offer) showToast(`${offer.text}（続けて入力）`, 8000, offer.action);
-      else showToast("保存しました（続けて入力）");
+      if (offer) showToast(`${where}${offer.text}（続けて入力）`, 8000, offer.action);
+      else showToast(`${where}保存しました（続けて入力）`, where ? 5000 : undefined);
       void getReimburseSet().then(setReimburseSet);
       void getAll("reserveMoves").then(setReserveMoves);
     } catch (e) {
@@ -1054,34 +1077,32 @@ export function EntryView({ mode, today, simpleMode = false, showToast, onChange
           : []),
       ];
 
-  const recall = useCallback(
-    (template: Favorite["template"]) => {
-      setSheet(null);
-      setDecided(null);
-      setError(null);
-      if (template.type === "transfer") {
-        const r = recallTransferFavorite(template, curDate, accountList);
-        if (!r) return;
-        setIsTransfer(true);
-        setTdraft(r.draft);
-        setReimb(null);
-        setSettlesTxId(null);
-        if (r.focus === "amount") openPad(r.draft.amount);
-        else setPanel(r.focus === "from" ? "account" : "to");
-        return;
-      }
-      const r = recallFavorite(template, { ...draft, date: curDate }, accountList, categories);
+  /** よく使う入力のひな形を入れる（日付は今のまま）。使えない資産・分類は空にして、そこを開く */
+  const applyTemplate = (template: TransactionTemplate, current: EntryDraft, date: string, accountsNow: readonly Account[], categoriesNow: readonly Category[]) => {
+    setSheet(null);
+    setDecided(null);
+    setError(null);
+    if (template.type === "transfer") {
+      const r = recallTransferFavorite(template, date, accountsNow);
       if (!r) return;
-      setIsTransfer(false);
-      setDraft(r.draft);
+      setIsTransfer(true);
+      setTdraft(r.draft);
       setReimb(null);
       setSettlesTxId(null);
       if (r.focus === "amount") openPad(r.draft.amount);
-      else setPanel(r.focus);
-    },
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [draft, curDate, accountList, categories],
-  );
+      else setPanel(r.focus === "from" ? "account" : "to");
+      return;
+    }
+    const r = recallFavorite(template, { ...current, date }, accountsNow, categoriesNow);
+    if (!r) return;
+    setIsTransfer(false);
+    setDraft(r.draft);
+    setReimb(null);
+    setSettlesTxId(null);
+    if (r.focus === "amount") openPad(r.draft.amount);
+    else setPanel(r.focus);
+  };
+  const recall = (template: TransactionTemplate) => applyTemplate(template, draft, curDate, accountList, categories);
 
   // ---- 表示 ----
 
@@ -1562,6 +1583,7 @@ export function EntryView({ mode, today, simpleMode = false, showToast, onChange
         <CategoryPanel
           groups={selectableCategoryGroups(categories, kindOf(draft.type), draft.categoryId)}
           selectedId={draft.categoryId}
+          initialParentId={from?.categoryParentId}
           onSelect={selectCategory}
           onClose={closePanel}
           onAdd={onOpenSettings && ((parentId) => onOpenSettings({ page: "categories", kind: kindOf(draft.type), ...(parentId ? { newLeafIn: parentId } : { newGroup: true }) }))}

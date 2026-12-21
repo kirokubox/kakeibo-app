@@ -75,9 +75,9 @@ export function copyTransferDraft(t: Transaction, today: string): TransferDraft 
   return d ? { ...d, date: today } : null;
 }
 
-/** 続ける：種類・日付・出金を残し、ほかを空にする */
-export function continueTransferDraft(d: TransferDraft): TransferDraft {
-  return { ...emptyTransferDraft(d.date), fromId: d.fromId };
+/** 続ける：種類・日付・出金を残し、ほかを空にする。カードの詳細から始めて、入金がそのカードのままなら入金も残す */
+export function continueTransferDraft(d: TransferDraft, cardId?: Id): TransferDraft {
+  return { ...emptyTransferDraft(d.date), fromId: d.fromId, toId: cardId !== undefined && d.toId === cardId ? cardId : null };
 }
 
 /** 下書き → 取引。existing があれば上書き（作成日時・取り込み元などは残し、分類・タグ・立替などは外す） */
@@ -107,14 +107,18 @@ export function transferToTransaction(d: TransferDraft, base: Base, existing?: T
 
 // ---- 種類を替えたときの引き継ぎ ----
 
-/** 収入・支出 → 振替：日付・金額・内容・メモを残し、資産は出金へ。分類・タグ・入金は空 */
-export function toTransferDraft(e: EntryDraft, prev?: TransferDraft): TransferDraft {
-  return { ...emptyTransferDraft(e.date), fromId: e.accountId, amount: e.amount, content: e.content, memo: e.memo, fee: prev?.fee ?? null };
+/**
+ * 収入・支出 → 振替：日付・金額・内容・メモを残し、資産は出金へ。分類・タグ・入金は空。
+ * カードの詳細から始めたとき（cardId）だけ、そのカードは入金へ（カードの振替は、口座→カードの支払いがふつうのため）
+ */
+export function toTransferDraft(e: EntryDraft, prev?: TransferDraft, cardId?: Id): TransferDraft {
+  const toCard = cardId !== undefined && e.accountId === cardId;
+  return { ...emptyTransferDraft(e.date), fromId: toCard ? null : e.accountId, toId: toCard ? cardId : null, amount: e.amount, content: e.content, memo: e.memo, fee: prev?.fee ?? null };
 }
 
-/** 振替 → 収入・支出：日付・金額・内容・メモを残し、出金は資産へ。分類・タグは空 */
-export function toEntryDraftFromTransfer(d: TransferDraft, type: EntryType): EntryDraft {
-  return { type, date: d.date, accountId: d.fromId, categoryId: null, amount: d.amount, content: d.content, memo: d.memo, tagIds: [] };
+/** 振替 → 収入・支出：日付・金額・内容・メモを残し、出金は資産へ。分類・タグは空。カードの詳細から始めて入金がそのカードなら、資産はカードに戻す */
+export function toEntryDraftFromTransfer(d: TransferDraft, type: EntryType, cardId?: Id): EntryDraft {
+  return { type, date: d.date, accountId: cardId !== undefined && d.toId === cardId ? cardId : d.fromId, categoryId: null, amount: d.amount, content: d.content, memo: d.memo, tagIds: [] };
 }
 
 // ---- よく使う入力 ----

@@ -354,7 +354,11 @@ button.setting-row:active { background: var(--kb-surface-2); }
 }
 .fab:hover { background: var(--kb-accent-strong); }
 .fab:active { transform: scale(0.94); }
-.fab-space { flex: none; height: 64px; }
+.fab.low { bottom: calc(var(--kb-space-4) + env(safe-area-inset-bottom)); }
+/* 最後の行が＋に隠れない分だけの空き（＋の上端まで72px − 画面の下の余白16px − 行間 ＝ 44px）。
+   これより短い一覧では、行が＋に掛からないのでスクロールも空きも出ない。--extra は集計の位置合わせで足す分 */
+.fab-space { flex: none; height: calc(44px + var(--extra, 0px)); }
+.fab-space.low { height: calc(44px + env(safe-area-inset-bottom)); }
 
 /* 入力画面（全画面。下のタブ画面は消さずに重ねる） */
 .screen-overlay {
@@ -483,10 +487,21 @@ button.entry-row:active { background: var(--kb-surface-2); }
 .yen-btn { flex: 1; min-width: 0; text-align: right; cursor: pointer; }
 .yen-btn.active { box-shadow: inset 0 0 0 2px var(--kb-accent); }
 
+/* 日付を選ぶシート（集計の＋。v4.8.0） */
+.pick-today { width: 100%; }
+.pick-cal { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); }
+.pick-day { min-height: var(--kb-tap); border: 0; border-radius: var(--kb-radius-m); background: transparent; color: var(--kb-text); font-size: var(--kb-fs-m); font-variant-numeric: tabular-nums; }
+.pick-day:not(:disabled):active { background: var(--kb-accent-soft); }
+.pick-day:disabled { opacity: 0.3; cursor: default; }
+
 /* 明細タブ */
 .entries-content { gap: var(--kb-space-3); }
 .entries-content > * { flex: none; }
 .period-nav { display: flex; align-items: center; justify-content: space-between; }
+/* 集計：前・期間・次の1行だけを、見出しの下に固定する */
+.period-bar { flex: none; padding: 0 var(--kb-space-4); background: var(--kb-surface); border-bottom: 1px solid var(--kb-line); }
+/* 期間を動かしたときの位置合わせは SummaryView がする（ブラウザの自動補正と二重にしない） */
+.summary-content { overflow-anchor: none; }
 .period-title { flex: 1; text-align: center; font-size: var(--kb-fs-l); font-weight: 700; }
 .pick-title { min-height: var(--kb-tap); border: 0; background: transparent; }
 .pick-title:active { background: var(--kb-surface-2); border-radius: var(--kb-radius-m); }
@@ -1017,3 +1032,5 @@ input[type="checkbox"]:not(.switch) { flex: none; width: 22px; height: 22px; mar
 
 /* 端末内の記録を閲覧・入力中に、引っ張り操作で再読み込みしない */
 html { overscroll-behavior-y: none; }
+
+.axis-current { fill: var(--kb-accent); }

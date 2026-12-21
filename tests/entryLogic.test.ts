@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   applyHint,
+  categoryContext,
   checkDraft,
   continueDraft,
   copyDraft,
@@ -249,4 +250,22 @@ test("前回の分類・資産・タグの提案：いま選べない資産・�
   const gone = accounts.map((a) => (a.id === "a2" ? { ...a, deletedAt: T1 } : a));
   assert.equal(usageHint({ accountId: "a2", categoryId: "cGame", tagIds: [] }, current, gone, hiddenCats), null);
   assert.equal(usageHint(null, current, accounts, categories), null);
+});
+
+test("分類の詳細の＋：小分類は選んだ状態、大分類は開いておくだけ、選べない分類は引き継がない（v4.8.0）", () => {
+  assert.deepEqual(categoryContext(categories, "cMeal", "expense"), { categoryId: "cMeal" });
+  assert.deepEqual(categoryContext(categories, "pF", "expense"), { categoryParentId: "pF" });
+  assert.deepEqual(categoryContext(categories, null, "expense"), {});
+  assert.deepEqual(categoryContext(categories, "gone", "expense"), {});
+  assert.deepEqual(categoryContext(categories, "cMeal", "income"), {});
+  assert.deepEqual(categoryContext(categories.map((c) => (c.id === "cMeal" ? { ...c, hidden: true } : c)), "cMeal", "expense"), {});
+  assert.deepEqual(categoryContext(categories.map((c) => (c.id === "cMeal" ? { ...c, deletedAt: T0 } : c)), "cMeal", "expense"), {});
+});
+
+test("続ける：分類の詳細から始めたときだけ、その分類を残す（v4.8.0）", () => {
+  assert.equal(continueDraft(draft()).categoryId, null);
+  const next = continueDraft(draft({ categoryId: "cGame" }), "cMeal");
+  assert.equal(next.categoryId, "cMeal");
+  assert.equal(next.amount, null);
+  assert.equal(next.accountId, "a1");
 });

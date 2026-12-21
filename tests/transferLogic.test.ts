@@ -208,3 +208,20 @@ test("よく使う入力：振替のひな形の登録と呼び出し（日付�
   assert.equal(noFrom.focus, "from");
   assert.equal(recallTransferFavorite({ ...tpl, type: "expense" }, "2026-11-05", accounts), null);
 });
+
+test("カードの詳細から始めて振替に変えると、そのカードだけ入金側になる（v4.8.0）", () => {
+  const spend = { ...emptyDraft("expense", "2026-12-22"), accountId: "card", amount: 1200 };
+  const t = toTransferDraft(spend, undefined, "card");
+  assert.equal(t.fromId, null);
+  assert.equal(t.toId, "card");
+  assert.equal(t.amount, 1200);
+  // 支出へ戻すとカードに戻る
+  assert.equal(toEntryDraftFromTransfer({ ...t, fromId: "bank" }, "expense", "card").accountId, "card");
+  // カードの詳細からでない・途中で資産を変えたときは、今までどおり出金側
+  assert.equal(toTransferDraft(spend).fromId, "card");
+  assert.equal(toTransferDraft({ ...spend, accountId: "wallet" }, undefined, "card").fromId, "wallet");
+  // 続けるでも、入金のカードを残す
+  const next = continueTransferDraft({ ...t, fromId: "bank" }, "card");
+  assert.deepEqual([next.fromId, next.toId, next.amount], ["bank", "card", null]);
+  assert.equal(continueTransferDraft({ ...t, fromId: "bank" }).toId, null);
+});

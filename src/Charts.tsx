@@ -1,5 +1,7 @@
 // グラフ（SVGで手描き。ライブラリは使わない）。円グラフ・折れ線・棒（まとめて／積み上げ）＋線
-import { useId, useState } from "react";
+import { selectedBar } from "./chartSelection";
+import type { LocalPick } from "./chartSelection";
+import { useId, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { formatYen } from "./money";
 
@@ -127,7 +129,7 @@ function makeScale(values: readonly number[], height: number): Scale {
   return { min, max, y: (v) => PAD.top + plotH - ((v - min) / (max - min)) * plotH, ticks };
 }
 
-function Axes({ scale, height, labels, every }: { scale: Scale; height: number; labels: readonly string[]; every: number }) {
+function Axes({ scale, height, labels, every, current }: { current?: number; scale: Scale; height: number; labels: readonly string[]; every: number }) {
   const plotW = W - PAD.left - PAD.right;
   const slot = plotW / labels.length;
   return (
@@ -147,6 +149,7 @@ function Axes({ scale, height, labels, every }: { scale: Scale; height: number; 
           </text>
         ) : null,
       )}
+      {current !== undefined && current >= 0 && <circle cx={PAD.left + slot * (current + 0.5)} cy={height - PAD.bottom + 4} r={2.5} className="axis-current" />}
     </>
   );
 }
@@ -162,6 +165,8 @@ export interface LineSeries {
 
 interface LineProps {
   selected?: number;
+  /** 今日を含む期間の棒（選択とは別の印） */
+  current?: number;
   onSelect?: (index: number) => void;
   labels: readonly string[];
   series: readonly LineSeries[];
@@ -175,11 +180,12 @@ interface ChartColumnProps {
   ariaLabel: string;
   height: number;
   selected?: number;
+  current?: number;
   onSelect?: (index: number) => void;
   children: ReactNode;
 }
 
-function ChartColumns({ labels, series, ariaLabel, height, selected, onSelect, children }: ChartColumnProps) {
+function ChartColumns({ labels, series, ariaLabel, height, selected, current, onSelect, children }: ChartColumnProps) {
   return (
     <div className="chart-columns" role="group" aria-label={ariaLabel}>
       <svg className="chart" viewBox={`0 0 ${W} ${height}`} aria-hidden="true">
@@ -189,7 +195,7 @@ function ChartColumns({ labels, series, ariaLabel, height, selected, onSelect, c
         {labels.map((label, i) => {
           const amounts = series.flatMap((item) => item.values[i] == null ? [] : [`${item.label} ${formatYen(item.values[i]!)}`]);
           return <button type="button" key={i} aria-pressed={selected === i}
-            aria-label={[label, ...amounts].join("、")} onClick={() => onSelect(i)} />;
+            aria-label={[i === current ? `${label}（今日を含む）` : label, ...amounts].join("、")} onClick={() => onSelect(i)} />;
         })}
       </div>}
     </div>
@@ -234,12 +240,12 @@ function Lines({ series, labels, scale }: { series: readonly LineSeries[]; label
   })}</>;
 }
 
-export function LineChart({ labels, series, height = 170, ariaLabel, selected, onSelect }: LineProps) {
+export function LineChart({ labels, series, height = 170, ariaLabel, selected, current, onSelect }: LineProps) {
   const all = series.flatMap((s) => s.values.filter((v): v is number => v !== null));
   const scale = makeScale(all, height);
   return (
-    <ChartColumns {...{ labels, series, height, ariaLabel, selected, onSelect }}>
-      <Axes scale={scale} height={height} labels={labels} every={2} />
+    <ChartColumns {...{ labels, series, height, ariaLabel, selected, current, onSelect }}>
+      <Axes scale={scale} height={height} labels={labels} every={2} current={current} />
       <ChartMarks selected={selected} count={labels.length} height={height}>
         <Lines {...{ labels, series, scale }} />
       </ChartMarks>
@@ -258,6 +264,8 @@ export interface BarSeries {
 
 interface BarProps {
   selected?: number;
+  /** 今日を含む期間の棒（選択とは別の印） */
+  current?: number;
   labels: readonly string[];
   series: readonly BarSeries[];
   stacked?: boolean;
@@ -268,7 +276,7 @@ interface BarProps {
   onSelect?: (index: number) => void;
 }
 
-export function BarChart({ labels, series, stacked = false, line, height = 170, ariaLabel, selected, onSelect }: BarProps) {
+export function BarChart({ labels, series, stacked = false, line, height = 170, ariaLabel, selected, current, onSelect }: BarProps) {
   const n = labels.length;
   const values: number[] = [];
   if (stacked) {
@@ -284,8 +292,8 @@ export function BarChart({ labels, series, stacked = false, line, height = 170, 
   const barW = stacked ? inner : inner / series.length;
   const x0 = (i: number) => PAD.left + slot * i + (slot - inner) / 2;
   return (
-    <ChartColumns labels={labels} series={line ? [...series, line] : series} {...{ height, ariaLabel, selected, onSelect }}>
-      <Axes scale={scale} height={height} labels={labels} every={2} />
+    <ChartColumns labels={labels} series={line ? [...series, line] : series} {...{ height, ariaLabel, selected, current, onSelect }}>
+      <Axes scale={scale} height={height} labels={labels} every={2} current={current} />
       <ChartMarks selected={selected} count={n} height={height}>
         {labels.map((label, i) => {
           if (stacked) {
@@ -330,26 +338,45 @@ export function BarChart({ labels, series, stacked = false, line, height = 170, 
 
 type ChartDetailRow = { key: string; label: string; value: number | null; text?: string };
 
-export function SelectableChart({ labels, rows, children }: {
+/** 画面全体の期間と連動させる指定（v4.8.0） */
+export interface ChartLink {
+  /** 選んだ期間と両端が同じ棒（無ければ -1） */
+  selected: number;
+  /** 選んだ期間。変わったら、グラフの中だけの選択は捨てる */
+  scope: string;
+  /** 今日を含む期間の棒（無ければ -1） */
+  current: number;
+  /** 棒を押した。画面全体の期間を動かしたら true。false なら、このグラフの中だけで選ぶ */
+  onSelect: (index: number, chart: HTMLElement | null) => boolean;
+}
+
+/** 棒を押して選べるグラフ。link があれば画面全体の期間と連動し、無ければグラフの中だけで選ぶ（期間の中の内訳など） */
+export function SelectableChart({ labels, rows, children, link, detail = true, unmatched }: {
   labels: readonly string[];
   rows: (index: number) => readonly ChartDetailRow[];
-  children: (selection: { selected: number; onSelect: (index: number) => void }) => ReactNode;
+  children: (selection: { selected?: number; current?: number; onSelect: (index: number) => void }) => ReactNode;
+  link?: ChartLink;
+  /** 選んだ棒の数字を下に出すか（画面の上の合計と同じ数字になるときは出さない） */
+  detail?: boolean;
+  /** 選んだ期間と同じ棒が無いときに、数字の代わりに出す言葉 */
+  unmatched?: string;
 }) {
-  const [index, setIndex] = useState<number | null>(null);
+  const box = useRef<HTMLDivElement>(null);
+  const [local, setLocal] = useState<LocalPick | null>(null);
   const [expanded, setExpanded] = useState(false);
   if (!labels.length) return null;
-  const selected = Math.min(index ?? labels.length - 1, labels.length - 1);
-  const entries = rows(selected);
+  const selected = selectedBar(labels.length, link, local);
+  const entries = selected < 0 ? [] : rows(selected);
   const ordered = entries.length > 6 ? [...entries].sort((a, b) => (b.value ?? 0) - (a.value ?? 0)) : entries;
   const rest = ordered.length > 6 ? ordered.slice(5) : [];
-  return <>
-    {children({ selected, onSelect: (next) => {
-      if (next !== selected) {
-        setIndex(next);
-        setExpanded(false);
-      }
+  return <div ref={box}>
+    {children({ selected: selected < 0 ? undefined : selected, current: link?.current, onSelect: (next) => {
+      if (next === selected) return;
+      setLocal(link?.onSelect(next, box.current) ? null : { index: next, scope: link?.scope ?? "" });
+      if (!link) setExpanded(false);
     } })}
-    <div className="chart-detail">
+    {detail && selected < 0 && unmatched && <div className="chart-detail"><p className="field-hint">{unmatched}</p></div>}
+    {detail && selected >= 0 && <div className="chart-detail">
       <h3>{labels[selected]}</h3>
       <dl className="rows">
         {(rest.length && !expanded ? ordered.slice(0, 5) : ordered).map((row) => (
@@ -359,6 +386,6 @@ export function SelectableChart({ labels, rows, children }: {
       {rest.length > 0 && <button type="button" className="text-btn chart-more" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
         {expanded ? "たたむ" : `ほか${rest.length}件 合計${formatYen(rest.reduce((sum, row) => sum + (row.value ?? 0), 0))}`}
       </button>}
-    </div>
-  </>;
+    </div>}
+  </div>;
 }

@@ -107,22 +107,68 @@ export function periodAround(kind: SummaryPeriodKind, day: string, prev?: Summar
   return { kind, anchor: day, ...custom };
 }
 
-/** 選んだ期間で終わる推移。年は明細のある年だけ並べる。 */
-export function summaryTrendRanges(period: SummaryPeriod, txs: readonly Transaction[], weekStart: WeekStart, payday?: PaydayBoundary): DateRange[] {
+/** period で終わる推移（最大12本）。年は、明細のある年と、period の年・extraYears（見に行った年）を並べる */
+export function summaryTrendRanges(period: SummaryPeriod, txs: readonly Transaction[], weekStart: WeekStart, payday?: PaydayBoundary, extraYears: readonly string[] = []): DateRange[] {
   if (period.kind === "year") {
     const last = period.anchor.slice(0, 4);
-    const years = new Set<string>();
-    for (const tx of txs) {
-      const year = tx.date.slice(0, 4);
-      if (tx.deletedAt === null && year <= last) years.add(year);
-    }
-    return [...years].sort().slice(-12).map((year) => summaryRange({ ...period, anchor: `${year}-01-01` }));
+    return trendYears(txs, [last, ...extraYears]).filter((year) => year <= last).slice(-12)
+      .map((year) => summaryRange({ ...period, anchor: `${year}-01-01` }));
   }
   const end = summaryRange(period, weekStart, payday).end;
   if (!end) return [];
   const base = period.kind === "custom" ? periodAround("month", end) : period;
   const boundary = period.kind === "month" ? payday : undefined;
   return Array.from({ length: 12 }, (_, i) => summaryRange(shiftSummaryPeriod(base, i - 11, boundary), weekStart, boundary));
+}
+
+function trendYears(txs: readonly Transaction[], extra: readonly string[]): string[] {
+  const years = new Set(extra);
+  for (const tx of txs) if (tx.deletedAt === null) years.add(tx.date.slice(0, 4));
+  return [...years].sort();
+}
+
+export function sameRange(a: DateRange, b: DateRange): boolean {
+  return a.start === b.start && a.end === b.end;
+}
+
+/** 推移に並べている棒の範囲。選んだ期間とは別に持ち、棒を押しても並びが動かないようにする（v4.8.0） */
+export interface TrendWindow {
+  /** 右端の期間 */
+  end: SummaryPeriod;
+  /** 明細が無くても残す年（見に行った年） */
+  years: string[];
+}
+
+/**
+ * 選んだ期間に合わせた棒の並び。並びの中を選んだときは prev をそのまま返し、外へ出たときだけ、見える所までずらす。
+ * 最初と、週・月・年を切り替えたときは、今日を含む期間を右端にする。任意の期間は、その期間で終わる並び
+ */
+export function followTrendWindow(prev: TrendWindow | null, period: SummaryPeriod, today: string, txs: readonly Transaction[], weekStart: WeekStart = "monday", payday?: PaydayBoundary): TrendWindow {
+  if (period.kind === "custom") return prev?.end === period ? prev : { end: period, years: [] };
+  const base = prev && prev.end.kind === period.kind ? prev : { end: periodAround(period.kind, today, period, weekStart, payday), years: [] };
+  const target = summaryRange(period, weekStart, payday);
+  const has = (w: TrendWindow) => summaryTrendRanges(w.end, txs, weekStart, payday, w.years).some((r) => r.start === target.start);
+  const isNewer = target.start > summaryRange(base.end, weekStart, payday).start;
+  if (period.kind === "year") {
+    const year = period.anchor.slice(0, 4);
+    const kept = base.years.includes(year) ? base : { ...base, years: [...base.years, year] };
+    if (isNewer) return { ...kept, end: period };
+    if (has(kept)) return kept;
+    // 12本より前の年：その年が左端に来るところまで戻す
+    const later = trendYears(txs, kept.years).filter((y) => y >= year).slice(0, 12);
+    return { ...kept, end: { ...period, anchor: `${later[later.length - 1]}-01-01` } };
+  }
+  if (has(base)) return base;
+  if (isNewer) return { end: period, years: [] };
+  const back = { end: shiftSummaryPeriod(period, 11, period.kind === "month" ? payday : undefined), years: [] };
+  return has(back) ? back : { end: period, years: [] };
+}
+
+/** 集計の＋で使う日付。1日だけの期間はその日、今日を含む期間は今日。過去だけ・未来だけの期間は null（日付を選んでもらう） */
+export function summaryEntryDate(range: DateRange, today: string): string | null {
+  if (!range.start || !range.end) return today;
+  if (range.start === range.end) return range.start;
+  return inRange(today, range) ? today : null;
 }
 
 export function perEntryStats(amounts: readonly number[]): { average: number; median: number } | null {
@@ -564,6 +610,8 @@ export interface BudgetBar {
   label: string;
   start: string;
   end: string;
+  /** 予算の記録の期間が、その週・月（区切り）と違うとき true（週の始まりや給料日を変えた前後など） */
+  irregular?: boolean;
   /** 予算（決めていない期間は null＝実績だけ） */
   budget: number | null;
   spent: number;
@@ -584,7 +632,7 @@ export function weekBudgetBars(snapshots: readonly BudgetSnapshot[], txs: readon
     const snap = weekSnaps.find((s) => s.start >= start && s.start <= lastDay);
     const span: DateSpan = snap ? { start: snap.start, end: snap.end } : { start, end: addDays(start, 6) };
     const [, m, d] = start.split("-").map(Number);
-    return { label: `${m}/${d}`, start: span.start, end: span.end, budget: snap ? snap.amount : null, spent: variableSpent(active, span, spendByTx, fixed) };
+    return { label: `${m}/${d}`, start: span.start, end: span.end, ...(span.start !== start || span.end !== lastDay ? { irregular: true } : {}), budget: snap ? snap.amount : null, spent: variableSpent(active, span, spendByTx, fixed) };
   });
 }
 
@@ -605,6 +653,7 @@ export function monthBudgetBars(snapshots: readonly BudgetSnapshot[], txs: reado
       bars.push({
         label: settings.budgetMonthBoundary === "payday" ? `${month}/${day}` : `${month}月`,
         ...period,
+        ...(period.end !== span.end ? { irregular: true } : {}),
         budget: snap?.amount ?? null,
         spent: variableSpent(active, period, spendByTx, fixed),
       });

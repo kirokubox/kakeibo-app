@@ -11,7 +11,8 @@ import { computeAllocation } from "./reimburseLogic";
 import { getReimburseSet } from "./reimburseStore";
 import { useToast } from "./Toast";
 import { Icon } from "./Icon";
-import { SearchView } from "./SearchView";
+import { TopActions } from "./TopActions";
+import type { TopHandlers } from "./TopActions";
 import { PREF_ENTRIES_MODE, readPref, writePref } from "./localPrefs";
 import { formatYen } from "./money";
 import {
@@ -45,7 +46,7 @@ interface Props {
   weekStart: WeekStart;
   /** 保存・削除などで増える。変わったら読み直す */
   version: number;
-  onOpenSettings: () => void;
+  top: TopHandlers;
   onAdd: (date: string) => void;
   onEdit: (tx: Transaction) => void;
   /** 残高修正を保存・削除したあと */
@@ -58,7 +59,7 @@ function readMode(): ViewMode {
 }
 
 /** 明細タブ：日別（カレンダー）・週別・月別 */
-export function EntriesView({ tabBar, today, weekStart: weekSetting, version, onOpenSettings, onAdd, onEdit, onChanged }: Props) {
+export function EntriesView({ tabBar, today, weekStart: weekSetting, version, top, onAdd, onEdit, onChanged }: Props) {
   const [mode, setMode] = useState<ViewMode>(readMode);
   const [month, setMonth] = useListState("EntriesView.EntriesView.month", () => monthKeyOf(today), monthKeyOf(today));
   const [rememberedDay, setSelectedDay] = useListState("EntriesView.EntriesView.selectedDay", today, today);
@@ -73,7 +74,6 @@ export function EntriesView({ tabBar, today, weekStart: weekSetting, version, on
   const [loaded, setLoaded] = useState(false);
   const [loadError, setLoadError] = useState("");
   const [picker, setPicker] = useState(false);
-  const [searching, setSearching] = useState(false);
   const [adjusting, setAdjusting] = useState<Transaction | null>(null);
   const [reimburse, setReimburse] = useState<Transaction[]>([]);
   const [toast, showToast] = useToast();
@@ -142,18 +142,11 @@ export function EntriesView({ tabBar, today, weekStart: weekSetting, version, on
 
   const title = mode === "week" ? weekTitle(weekFirst) : monthTitle(month);
 
-  if (searching) return <SearchView today={today} version={version} onBack={() => setSearching(false)} onEdit={onEdit} onChanged={onChanged} />;
-
   return (
     <>
       <header className="topbar">
         <h1 className="topbar-title">明細</h1>
-        <button type="button" className="icon-btn" aria-label="検索" onClick={() => setSearching(true)}>
-          <Icon name="search" size={22} />
-        </button>
-        <button type="button" className="icon-btn" aria-label="設定" onClick={onOpenSettings}>
-          <Icon name="settings" size={22} />
-        </button>
+        <TopActions top={top} range={mode === "day" ? { start: selectedDay, end: selectedDay } : period} />
       </header>
       <main className="content entries-content">
         {loadError && (

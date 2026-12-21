@@ -5,6 +5,7 @@ import { cardNote, nextDebitText, plannedBalanceNote, plannedEffects } from "./a
 import { checkDrift, initialMonthCount, monthBlocks, runningBalances } from "./adjustLogic";
 import { formatDateJa } from "./dateUtils";
 import { DayGroup } from "./DayGroup";
+import { Fab } from "./Fab";
 import { Icon } from "./Icon";
 import { KebabMenu } from "./KebabMenu";
 import type { EntryMode } from "./EntryView";
@@ -203,7 +204,10 @@ export function AccountDetailView({ account, accounts, balance, today, version, 
             </button>
           </div>
         )}
+        {/* 続きの月があるときは、最後が「前の月を読み込む」なので空けない */}
+        {visible.length > 0 && !hasMore && <div className="fab-space low" aria-hidden="true" />}
       </main>
+      <Fab low onClick={() => onOpenEntry({ kind: "new", date: today, prefill: { accountId: account.id }, from: isCard ? { cardId: account.id } : undefined })} />
       {adjust && (
         <AdjustSheet
           account={account}

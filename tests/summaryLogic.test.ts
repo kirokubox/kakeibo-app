@@ -21,6 +21,8 @@ import {
   pieSlices,
   shiftSummaryPeriod,
   savingsRate,
+  followTrendWindow,
+  summaryEntryDate,
   summaryRange,
   summaryTrendRanges,
   switchDay,
@@ -403,10 +405,88 @@ test("給料日を基準に選んだ月と直前の区切りを求める", () =>
   });
 });
 
-test("年のグラフには選択年以前の明細がある年だけ出す", () => {
+test("年のグラフには明細のある年と、選んだ年・見に行った年を出す（v4.8.0）", () => {
   const period = periodAround("year", "2026-12-07");
-  const transactions = [tx("before", { date: "2024-12-05" }), tx("later", { date: "2027-01-01" })];
-  assert.deepEqual(summaryTrendRanges(period, transactions, "monday"), [{ start: "2024-01-01", end: "2024-12-31" }]);
+  const transactions = [tx("before", { date: "2024-12-05" }), tx("later", { date: "2027-01-01" }), tx("deleted", { date: "2022-01-01", deletedAt: T0 })];
+  assert.deepEqual(summaryTrendRanges(period, transactions, "monday").map((r) => r.start.slice(0, 4)), ["2024", "2026"]);
+  assert.deepEqual(summaryTrendRanges(period, transactions, "monday", undefined, ["2025", "2028"]).map((r) => r.start.slice(0, 4)), ["2024", "2025", "2026"]);
+});
+
+const starts = (w: ReturnType<typeof followTrendWindow>, txs: Transaction[] = [], payday?: { payday: number; paydayHolidayShift: "none" }) =>
+  summaryTrendRanges(w.end, txs, "monday", payday, w.years).map((r) => r.start);
+
+test("棒の並び：並びの中の期間を選んでも動かず、外へ出たときだけずれる", () => {
+  const today = "2026-12-22";
+  const first = followTrendWindow(null, periodAround("month", today), today, []);
+  assert.equal(starts(first)[0], "2026-01-01");
+  assert.equal(starts(first)[11], "2026-12-01");
+  // 並びの中：同じものを返す
+  assert.equal(followTrendWindow(first, periodAround("month", "2026-09-01"), today, []), first);
+  assert.equal(followTrendWindow(first, periodAround("month", "2026-01-31"), today, []), first);
+  // 前へ出た：選んだ月が左端
+  const back = followTrendWindow(first, periodAround("month", "2025-12-10"), today, []);
+  assert.equal(starts(back)[0], "2025-12-01");
+  assert.equal(starts(back)[11], "2026-11-01");
+  assert.equal(followTrendWindow(back, periodAround("month", "2026-05-01"), today, []), back);
+  // 先へ出た：選んだ月が右端
+  const next = followTrendWindow(first, periodAround("month", "2027-01-10"), today, []);
+  assert.equal(starts(next)[11], "2027-01-01");
+  // 週へ切り替えたら作り直す
+  const week = followTrendWindow(next, periodAround("week", "2026-11-30"), today, []);
+  assert.equal(starts(week)[11], "2026-12-21");
+  assert.equal(followTrendWindow(week, periodAround("week", "2026-11-30"), today, []), week);
+});
+
+test("棒の並び：給料日区切りでも、過去へ出たら選んだ区切りが並びに入る", () => {
+  const payday = { payday: 25, paydayHolidayShift: "none" } as const;
+  const today = "2026-12-22";
+  const first = followTrendWindow(null, periodAround("month", today, undefined, "monday", payday), today, [], "monday", payday);
+  assert.equal(starts(first, [], payday)[11], "2026-11-25");
+  const old = periodAround("month", "2025-06-01", undefined, "monday", payday);
+  const back = followTrendWindow(first, old, today, [], "monday", payday);
+  assert.equal(starts(back, [], payday)[0], "2025-05-25");
+  assert.equal(followTrendWindow(back, old, today, [], "monday", payday), back);
+});
+
+test("棒の並び：明細の無い年も並びに入り、ほかの年を選んでも消えない", () => {
+  const today = "2026-12-22";
+  const txs = [tx("a", { date: "2024-05-01" }), tx("b", { date: "2026-05-01" })];
+  const first = followTrendWindow(null, periodAround("year", today), today, txs);
+  assert.deepEqual(starts(first, txs), ["2024-01-01", "2026-01-01"]);
+  const y2027 = followTrendWindow(first, periodAround("year", "2027-01-01"), today, txs);
+  assert.deepEqual(starts(y2027, txs), ["2024-01-01", "2026-01-01", "2027-01-01"]);
+  const again = followTrendWindow(y2027, periodAround("year", "2024-01-01"), today, txs);
+  assert.equal(again.end, y2027.end);
+  assert.deepEqual(starts(again, txs), ["2024-01-01", "2026-01-01", "2027-01-01"]);
+  const y2025 = followTrendWindow(again, periodAround("year", "2025-01-01"), today, txs);
+  assert.deepEqual(starts(y2025, txs), ["2024-01-01", "2025-01-01", "2026-01-01", "2027-01-01"]);
+});
+
+test("棒の並び：13年以上の記録で古い年へ戻っても、選んだ年が並びに入る", () => {
+  const today = "2026-12-22";
+  const txs = Array.from({ length: 20 }, (_, i) => tx(`y${i}`, { date: `${2007 + i}-03-01` }));
+  const first = followTrendWindow(null, periodAround("year", today), today, txs);
+  assert.equal(starts(first, txs)[0], "2015-01-01");
+  const old = periodAround("year", "2010-01-01");
+  const back = followTrendWindow(first, old, today, txs);
+  assert.equal(starts(back, txs)[0], "2010-01-01");
+  assert.equal(followTrendWindow(back, old, today, txs), back);
+});
+
+test("棒の並び：任意の期間は、その期間で終わる並び", () => {
+  const custom = { kind: "custom", anchor: "", customStart: "2026-10-05", customEnd: "2026-10-20" } as const;
+  const w = followTrendWindow(null, custom, "2026-12-22", []);
+  assert.equal(w.end, custom);
+  assert.equal(followTrendWindow(w, custom, "2026-12-22", []), w);
+});
+
+test("集計の＋の日付：単日はその日、今日を含めば今日、過去だけ・未来だけは選んでもらう", () => {
+  const today = "2026-12-22";
+  assert.equal(summaryEntryDate({ start: "2026-12-05", end: "2026-12-05" }, today), "2026-12-05");
+  assert.equal(summaryEntryDate({ start: "2026-12-01", end: "2026-12-31" }, today), today);
+  assert.equal(summaryEntryDate({ start: "2026-11-01", end: "2026-11-30" }, today), null);
+  assert.equal(summaryEntryDate({ start: "2027-01-01", end: "2027-12-31" }, today), null);
+  assert.equal(summaryEntryDate({ start: "", end: "" }, today), today);
 });
 
 // ---- v4.7.0：給料日区切りの進行中は、同じ経過日数で前の区切りと比べる ----

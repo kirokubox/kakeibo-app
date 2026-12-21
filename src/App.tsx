@@ -7,7 +7,10 @@ import { ensureBudgets } from "./budgetStore";
 import { EntriesView } from "./EntriesView";
 import { EntryView, entryKey } from "./EntryView";
 import type { EntryMode } from "./EntryView";
+import { FavoritesView } from "./FavoritesView";
 import { HomeView } from "./HomeView";
+import type { DateRange } from "./periodLogic";
+import { SearchView } from "./SearchView";
 import { OutlookView } from "./OutlookView";
 import { todayKey } from "./dateUtils";
 import { PayrollEntryView } from "./PayrollEntryView";
@@ -23,6 +26,7 @@ import { TabBar } from "./TabBar";
 import type { TabId } from "./TabBar";
 import { getSettings, requestPersistentStorage, saveSettings, seedCategoriesIfEmpty, seedTagsIfEmpty } from "./storage";
 import type { PersistenceState } from "./storage";
+import type { TopHandlers } from "./TopActions";
 import type { Id, Settings, Transaction } from "./types";
 
 /** 給料明細の入力画面を開く指定（payrollId が null ならひな形を選ぶ。batchId があれば1枚まるごと直す） */
@@ -46,6 +50,9 @@ export default function App() {
   const [loadError, setLoadError] = useState<string | null>(null);
   const [entry, setEntry] = useState<EntryMode | null>(null);
   const [payroll, setPayroll] = useState<PayrollTarget | null>(null);
+  // 検索・よく使う入力は、いまのタブを残したまま上に重ねる（閉じると、期間・分類・位置がそのまま）
+  const [searching, setSearching] = useState(false);
+  const [favorites, setFavorites] = useState<{ range?: DateRange } | null>(null);
   const [dataVersion, setDataVersion] = useState(0);
   const [recurringLabels, setRecurringLabels] = useState<ReadonlyMap<string, string>>(() => new Map());
   const [tagDefs, setTagDefs] = useState<readonly TagDef[]>([]);
@@ -63,6 +70,11 @@ export default function App() {
     setSettingsTarget(target ?? null);
     setShowSettings(true);
   }, []);
+  const top: TopHandlers = {
+    onSearch: () => setSearching(true),
+    onFavorites: (range) => setFavorites({ range }),
+    onSettings: () => openSettings(),
+  };
   const summaryRoot = useRef<(() => void) | null>(null);
   const reselect = useNavigation(tab, tab === "home" ? null : () => {
     setSummaryFocus(null);
@@ -230,8 +242,27 @@ export default function App() {
       />
     </div>
   );
+  const searchOverlay = searching && (
+    <div className="screen-overlay">
+      <SearchView today={today} version={dataVersion} onBack={() => setSearching(false)} onEdit={openEdit} onChanged={bump} />
+    </div>
+  );
+  const favoritesOverlay = favorites && (
+    <div className="screen-overlay">
+      <FavoritesView
+        showToast={showToast}
+        onClose={() => setFavorites(null)}
+        onPick={(template) => {
+          setFavorites(null);
+          openEntry({ kind: "new", date: today, template, from: { range: favorites.range } });
+        }}
+      />
+    </div>
+  );
   const overlays = (
     <>
+      {searchOverlay}
+      {favoritesOverlay}
       {entryOverlay}
       {payrollOverlay}
       {settingsOverlay}
@@ -240,7 +271,7 @@ export default function App() {
 
   const body = (() => {
     const tabBar = <TabBar current={tab} onSelect={(next) => {
-      if (entry || payroll || showSettings || document.querySelector('[role="dialog"]')) return;
+      if (entry || payroll || showSettings || searching || favorites || document.querySelector('[role="dialog"],[role="alertdialog"]')) return;
       if (next !== tab) selectTab(next);
       else if (tab === "summary" && summaryRoot.current) summaryRoot.current();
       else reselect();
@@ -252,7 +283,7 @@ export default function App() {
           tabBar={tabBar}
           today={today}
           version={dataVersion}
-          onOpenSettings={() => openSettings()}
+          top={top}
           onOpenSettingsTo={openSettings}
           openAccountId={assetsOpenId}
           onEdit={openEdit}
@@ -266,7 +297,7 @@ export default function App() {
     if (tab === "entries") {
       return (
         <div className="app">
-          <EntriesView tabBar={tabBar} today={today} weekStart={settings.weekStart} version={dataVersion} onOpenSettings={() => openSettings()} onAdd={openNew} onEdit={openEdit} onChanged={bump} />
+          <EntriesView tabBar={tabBar} today={today} weekStart={settings.weekStart} version={dataVersion} top={top} onAdd={openNew} onEdit={openEdit} onChanged={bump} />
           {overlays}
         </div>
       );
@@ -280,6 +311,7 @@ export default function App() {
             today={today}
             version={dataVersion}
             settings={settings}
+            top={top}
             onOpenSettings={() => openSettings()}
             onOpenSettingsTo={openSettings}
             onSettingsChange={updateSettings}
@@ -308,7 +340,7 @@ export default function App() {
     if (tab === "outlook") {
       return (
         <div className="app">
-          <OutlookView tabBar={tabBar} today={today} version={dataVersion} settings={settings} onOpenSettings={() => openSettings()} onAdd={openNew} onOpenEntry={openEntry} onChanged={bump} />
+          <OutlookView tabBar={tabBar} today={today} version={dataVersion} settings={settings} top={top} onAdd={openNew} onOpenEntry={openEntry} onChanged={bump} />
           {overlays}
         </div>
       );
@@ -316,7 +348,7 @@ export default function App() {
 
     return (
       <div className="app">
-        <SummaryView returnToList={summaryRoot} tabBar={tabBar} today={today} weekStart={settings.weekStart} settings={settings} version={dataVersion} focus={summaryFocus} onOpenSettings={() => openSettings()} onOpenSettingsTo={openSettings} onSettingsChange={updateSettings} onEdit={openEdit} onRecordSubscriptionExpense={(content, amount) => openEntry({ kind: "new", date: today, type: "expense", prefill: { content, amount } })} onChanged={bump} />
+        <SummaryView returnToList={summaryRoot} tabBar={tabBar} today={today} weekStart={settings.weekStart} settings={settings} version={dataVersion} focus={summaryFocus} top={top} onOpenEntry={openEntry} onOpenSettingsTo={openSettings} onSettingsChange={updateSettings} onEdit={openEdit} onRecordSubscriptionExpense={(content, amount) => openEntry({ kind: "new", date: today, type: "expense", prefill: { content, amount } })} onChanged={bump} />
         {overlays}
       </div>
     );

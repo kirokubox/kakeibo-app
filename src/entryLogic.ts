@@ -137,9 +137,19 @@ export function copyDraft(t: Transaction, today: string): EntryDraft | null {
   return d ? { ...d, date: today } : null;
 }
 
-/** 続ける：種類・日付・資産を残し、ほかを空にする */
-export function continueDraft(draft: EntryDraft): EntryDraft {
-  return { ...emptyDraft(draft.type, draft.date), accountId: draft.accountId };
+/** 続ける：種類・日付・資産を残し、ほかを空にする。分類の詳細から始めたとき（keepCategoryId）は、その分類も残す */
+export function continueDraft(draft: EntryDraft, keepCategoryId: Id | null = null): EntryDraft {
+  return { ...emptyDraft(draft.type, draft.date), accountId: draft.accountId, categoryId: keepCategoryId };
+}
+
+/**
+ * 分類の詳細の＋から入力へ引き継ぐ分類。小分類はそのまま選んだ状態、大分類はその中を開いた状態（小分類は選んでもらう）。
+ * 選べない分類（非表示・削除済み・分類なし）は引き継がない
+ */
+export function categoryContext(categories: readonly Category[], id: Id | null, kind: CategoryKind): { categoryId?: Id; categoryParentId?: Id } {
+  if (id === null) return {};
+  if (isCategorySelectable(categories, id, kind)) return { categoryId: id };
+  return selectableCategoryGroups(categories, kind, null).some((g) => g.parent.id === id) ? { categoryParentId: id } : {};
 }
 
 /** 下書き → 取引。existing があれば上書き（作成日時・取り込み元などは残す）。新規は base（id と日時）が必要 */

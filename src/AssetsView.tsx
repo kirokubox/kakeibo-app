@@ -6,6 +6,9 @@ import { GROUP_ORDER, cardNextNote, computeBalancesUntil, groupSections, planned
 import type { EntryMode } from "./EntryView";
 import type { SettingsTarget } from "./settingsTarget";
 import { Icon } from "./Icon";
+import { Fab } from "./Fab";
+import { TopActions } from "./TopActions";
+import type { TopHandlers } from "./TopActions";
 import { KebabMenu } from "./KebabMenu";
 import { Yen } from "./Yen";
 import { byOrder, changedOrders, moveInOrder } from "./orderUtils";
@@ -22,7 +25,7 @@ interface Props {
   today: string;
   /** 保存・削除などで増える。変わったら読み直す */
   version: number;
-  onOpenSettings: () => void;
+  top: TopHandlers;
   /** 設定の中の画面を直接開く（バックアップから追加の案内から） */
   onOpenSettingsTo?: (target: SettingsTarget) => void;
   /** 開いたときに最初に出す資産の明細（ホームの引き落とし予定から） */
@@ -45,7 +48,7 @@ function Amount({ value }: { value: number }) {
 }
 
 /** 資産タブ：合計の帯、種類ごとの一覧、追加・編集・並べ替え・非表示 */
-export function AssetsView({ tabBar, today, version, onOpenSettings, onOpenSettingsTo, openAccountId = null, onEdit, onOpenEntry, overlay, onChanged }: Props) {
+export function AssetsView({ tabBar, today, version, top, onOpenSettingsTo, openAccountId = null, onEdit, onOpenEntry, overlay, onChanged }: Props) {
   const [accounts, setAccounts] = useState<Account[] | null>(null);
   const [transactions, setTransactions] = useState<Transaction[]>([]);
   const [reimburse, setReimburse] = useState<Transaction[]>([]);
@@ -248,10 +251,9 @@ export function AssetsView({ tabBar, today, version, onOpenSettings, onOpenSetti
           </button>
         ) : (
           <>
-            <KebabMenu items={menu} />
-            <button type="button" className="icon-btn" aria-label="設定" onClick={onOpenSettings}>
-              <Icon name="settings" size={22} />
-            </button>
+            <TopActions top={top}>
+              <KebabMenu items={menu} />
+            </TopActions>
           </>
         )}
       </header>
@@ -327,7 +329,10 @@ export function AssetsView({ tabBar, today, version, onOpenSettings, onOpenSetti
             <Icon name="chevron-right" size={18} />
           </button>
         )}
+        {/* 最後が「非表示の資産」の行なら、残高は＋より上にあるので空けない */}
+        {!reordering && active.length > 0 && hiddenAccounts.length === 0 && <div className="fab-space" aria-hidden="true" />}
       </main>
+      {!reordering && active.length > 0 && <Fab onClick={() => onOpenEntry({ kind: "new", date: today })} />}
       {!reordering && tabBar}
       {overlay}
       {toast}

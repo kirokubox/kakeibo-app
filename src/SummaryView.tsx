@@ -5,6 +5,15 @@ import type { ReactNode } from "react";
 import { AdjustSheet } from "./AdjustSheet";
 import { useAllData } from "./allData";
 import { BarChart, Legend, LineChart, PieChart, SelectableChart, formatCompact } from "./Charts";
+import type { ChartLink } from "./Charts";
+import { DatePickSheet } from "./DatePickSheet";
+import { categoryContext } from "./entryLogic";
+import type { EntryMode } from "./EntryView";
+import { Fab } from "./Fab";
+import { extraSpace, heldPosition } from "./scrollHold";
+import type { HeldView } from "./scrollHold";
+import { TopActions } from "./TopActions";
+import type { TopHandlers } from "./TopActions";
 import type { PieSlice } from "./Charts";
 import { formatShortDate } from "./dateUtils";
 import { DayGroup } from "./DayGroup";
@@ -13,7 +22,8 @@ import { KebabMenu } from "./KebabMenu";
 import type { SettingsTarget } from "./settingsTarget";
 import { formatYen } from "./money";
 import { countedExpense, countedIncome, groupByDay, monthTitle, summarize, weekTitle } from "./periodLogic";
-import { fixedCategoryIds } from "./categoryLogic";
+import type { DateRange } from "./periodLogic";
+import { fixedCategoryIds, isPayrollDeduction } from "./categoryLogic";
 import { incomeDestination } from "./destinationLogic";
 import type { DestinationBasis } from "./destinationLogic";
 import { PREF_DEST_BASIS, readPref, writePref } from "./localPrefs";
@@ -28,6 +38,9 @@ import {
   focusDetail,
   focusLabel,
   moneyKindBreakdown,
+  followTrendWindow,
+  sameRange,
+  summaryEntryDate,
   summaryTrendRanges,
   perEntryStats,
   tagSpendBreakdown,
@@ -50,7 +63,7 @@ import {
   switchDay,
   weekBudgetBars,
 } from "./summaryLogic";
-import type { CategoryBreakdown, CategoryRow, MoneyKind, SpendFocus, SummaryPeriod, SummaryPeriodKind, TagSpendBreakdown, TagSpendRow } from "./summaryLogic";
+import type { CategoryBreakdown, CategoryRow, MoneyKind, SpendFocus, SummaryPeriod, SummaryPeriodKind, TagSpendBreakdown, TagSpendRow, TrendWindow } from "./summaryLogic";
 import { TagDefsContext } from "./tagStore";
 import { activeTags, NO_TAG_COLOR, tagColor } from "./tagLogic";
 import { useToast } from "./Toast";
@@ -66,7 +79,8 @@ interface Props {
   settings: Settings;
   /** 保存・削除などで増える。変わったら読み直す */
   version: number;
-  onOpenSettings: () => void;
+  top: TopHandlers;
+  onOpenEntry: (mode: EntryMode) => void;
   /** 設定の中の画面を直接開く（分類の編集・目安の一覧。戻ると集計へ戻る。v1.9.0） */
   onOpenSettingsTo: (target: SettingsTarget) => void;
   /** 開いたときに寄せる節（ホームのお知らせ「サブスクを見直す」から。表示する項目でオフでも、そのときは出す） */
@@ -100,7 +114,7 @@ interface DrillStep {
 }
 
 /** 集計タブ：開閉なしで縦に並べる（キロクカレンダーと同じ考え方） */
-export function SummaryView({ returnToList, tabBar, today, weekStart, settings, version, focus = null, onOpenSettings, onOpenSettingsTo, onEdit, onRecordSubscriptionExpense, onChanged, onSettingsChange }: Props) {
+export function SummaryView({ returnToList, tabBar, today, weekStart, settings, version, focus = null, top, onOpenEntry, onOpenSettingsTo, onEdit, onRecordSubscriptionExpense, onChanged, onSettingsChange }: Props) {
   const { data, error } = useAllData(version);
   const paydayConfigured = settings.paydayConfigured !== false && settings.payday > 0;
   // 集計の月は設定の「月の始まり」に従う（v4.1.0。集計の画面の切り替えはなくした）
@@ -129,6 +143,7 @@ export function SummaryView({ returnToList, tabBar, today, weekStart, settings, 
     setSectionOrder(next);
   }, [settings.summarySectionOrder]);
   const [assetSel, setAssetSel] = useListState<Id[]>("assetSelection", []);
+  const [picking, setPicking] = useState(false);
   const [adjusting, setAdjusting] = useState<Transaction | null>(null);
   const [toast, showToast] = useToast();
   // ホームのお知らせから来たときは、サブスク見直しの節まで寄せる（データを読み込んだあと1回）
@@ -144,7 +159,9 @@ export function SummaryView({ returnToList, tabBar, today, weekStart, settings, 
   // 位置は押した時点で読む（scroll のイベントは画面が裏にあると遅れて届くので、それには頼らない）
   const mainRef = useRef<HTMLElement>(null);
   const scrollAtTap = useRef(0);
-  const savedScrolls = useRef<number[]>([]);
+  const savedScrolls = useRef<Array<{ top: number; period: SummaryPeriod }>>([]);
+  /** 押した先から戻る位置（期間が同じなら、足りない分の空きも足して元の位置へ） */
+  const returnTop = useRef<number | null>(null);
   const depth = (selectedTag ? 1 : 0) + path.length;
   useLayoutEffect(() => {
     returnToList.current = depth ? () => {
@@ -172,12 +189,84 @@ export function SummaryView({ returnToList, tabBar, today, weekStart, settings, 
     prevDepth.current = depth;
     if (!el || depth === before) return;
     if (depth > before) {
-      savedScrolls.current.push(scrollAtTap.current);
+      savedScrolls.current.push({ top: scrollAtTap.current, period });
       el.scrollTop = 0;
     } else {
-      el.scrollTop = savedScrolls.current.pop() ?? 0;
+      const saved = savedScrolls.current.pop();
+      el.scrollTop = saved?.top ?? 0;
+      returnTop.current = saved?.period === period ? saved.top : null;
     }
   }, [depth]);
+
+  // 期間を動かしても、見ていた節を画面の同じ高さに残す（v4.8.0）。0件の期間で節が消えたり短くなったりしても、押した棒が指の下から逃げない。
+  // 続けて動かす間は、初めに見ていた節を覚えておく（0件の月をはさんでも、記録のある月で元の位置に戻る）。自分でスクロールしたら覚え直す
+  const held = useRef<HeldView | null>(null);
+  const holding = useRef(false);
+  const settledTop = useRef(0);
+  const sectionKey = (el: Element) => el.getAttribute("aria-label") ?? (el.classList.contains("list-group-title") ? "list" : null);
+  const holdView = (first?: Element | null) => {
+    const main = mainRef.current;
+    if (!main) return;
+    holding.current = true;
+    if (!first && held.current && Math.abs(main.scrollTop - settledTop.current) <= 1) return;
+    if (main.scrollTop === 0 && !first) {
+      held.current = null;
+      return;
+    }
+    const view = main.getBoundingClientRect();
+    const sections = [...main.children]
+      .map((el) => ({ el, key: sectionKey(el), rect: el.getBoundingClientRect() }))
+      .filter(({ key, rect }) => key !== null && rect.height > 0 && rect.bottom > view.top + 8 && rect.top < view.bottom - 8)
+      .sort((a, b) => Number(b.el.contains(first ?? null)) - Number(a.el.contains(first ?? null)) || a.rect.top - b.rect.top)
+      .map(({ key, rect }) => ({ key: key!, top: rect.top - view.top }));
+    held.current = { sections, scrollTop: main.scrollTop };
+  };
+  /** 中身の高さ（下に足した空きを除く）と、足す空きの付け替え */
+  const spaceOf = (main: HTMLElement) => {
+    const space = main.querySelector<HTMLElement>(":scope > .fab-space");
+    if (!space) return null;
+    const now = Number.parseFloat(space.style.getPropertyValue("--extra")) || 0;
+    const content = space.getBoundingClientRect().bottom - main.getBoundingClientRect().top + main.scrollTop - now + Number.parseFloat(getComputedStyle(main).paddingBottom);
+    return { now, content, set: (px: number) => space.style.setProperty("--extra", `${px}px`) };
+  };
+  /** 足した空きは、いまの位置に要る分まで減らす（上へ流したあとや、明細が増えたあとに残さない） */
+  const trimSpace = () => {
+    const main = mainRef.current;
+    const space = main && spaceOf(main);
+    if (!main || !space || space.now === 0) return;
+    const need = extraSpace(main.scrollTop, main.clientHeight, space.content);
+    if (need < space.now) space.set(need);
+  };
+  useLayoutEffect(() => {
+    const main = mainRef.current;
+    const space = main && spaceOf(main);
+    if (!main || !space) return;
+    if (!holding.current) held.current = null;
+    holding.current = false;
+    const back = returnTop.current;
+    returnTop.current = null;
+    if (back !== null) {
+      space.set(extraSpace(back, main.clientHeight, space.content));
+      main.scrollTop = back;
+      return;
+    }
+    if (!held.current) {
+      trimSpace();
+      return;
+    }
+    const view = main.getBoundingClientRect();
+    const positions = new Map<string, number>();
+    for (const el of main.children) {
+      const key = sectionKey(el);
+      const rect = el.getBoundingClientRect();
+      if (key !== null && rect.height > 0 && !positions.has(key)) positions.set(key, rect.top - view.top + main.scrollTop);
+    }
+    const next = heldPosition(held.current, positions, main.clientHeight, space.content);
+    space.set(next.extra);
+    main.scrollTop = next.scrollTop;
+    settledTop.current = main.scrollTop;
+  }, [period, depth]); // eslint-disable-line react-hooks/exhaustive-deps
+  useLayoutEffect(trimSpace, [data]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const range = summaryRange(period, weekStart, paydayBoundary);
   const endDay = range.end && (today > range.end || today < range.start) ? range.end : today;
@@ -212,26 +301,58 @@ export function SummaryView({ returnToList, tabBar, today, weekStart, settings, 
     ? comparisonRangeLabel(period.kind === "month" && paydayBoundary ? "payday" : period.kind, comparisons.range, comparisons.shortDays) : null;
   const kinds = useMemo(() => (txs ? moneyKindBreakdown(txs, range, fixed) : null), [txs, fixed, range.start, range.end]); // eslint-disable-line react-hooks/exhaustive-deps
   const tagSpend = useMemo(() => (txs ? tagSpendBreakdown(txs, range, fixed, tagDefs) : null), [txs, fixed, tagDefs, range.start, range.end]); // eslint-disable-line react-hooks/exhaustive-deps
-  const trendRanges = useMemo(() => summaryTrendRanges(period, txs ?? [], weekStart, paydayBoundary), [period, txs, weekStart, paydayBoundary]);
+  // 推移の棒の並びは、選んだ期間と別に持つ（棒を押しても並びは動かず、選んだ印だけが移る。v4.8.0）
+  const [storedWindow, setStoredWindow] = useState<TrendWindow | null>(null);
+  const trendWindow = followTrendWindow(storedWindow, period, today, txs ?? [], weekStart, paydayBoundary);
+  if (trendWindow !== storedWindow) setStoredWindow(trendWindow);
+  const trendRanges = useMemo(() => summaryTrendRanges(trendWindow.end, txs ?? [], weekStart, paydayBoundary, trendWindow.years), [trendWindow, txs, weekStart, paydayBoundary]);
+  const linkTo = (bars: readonly DateRange[]): ChartLink | undefined => period.kind === "custom" ? undefined : {
+    // 開始日だけ同じ棒（予算の記録の期間が違うなど）は、選択中にしない
+    selected: bars.findIndex((b) => sameRange(b, range)),
+    scope: `${range.start}:${range.end}`,
+    current: bars.findIndex((b) => b.start <= today && today <= b.end),
+    onSelect: (i, chart) => {
+      // 予算の記録の区切りが集計の区切りと違う棒は、画面全体を動かさずグラフの中だけで選ぶ
+      const to = trendRanges.find((r) => sameRange(r, bars[i]));
+      if (!to) return false;
+      if (sameRange(to, range)) return true;
+      holdView(chart);
+      setPeriod((p) => ({ ...p, anchor: to.start }));
+      return true;
+    },
+  };
+  const trendLink = linkTo(trendRanges);
+  // 連動しないとき（任意の期間）だけ、期間が変わったらグラフの選択を作り直す
+  const trendChartKey = trendLink ? period.kind : chartKey;
   const trendLabels = trendRanges.map(({ start }) => period.kind === "week" || (period.kind === "month" && paydayBoundary) ? shortDate(start) : period.kind === "year" ? `${Number(start.slice(0, 4))}年` : monthLabel(start));
   const trendDetails = period.kind === "month" && paydayBoundary
     ? trendRanges.map((span) => `${shortDate(span.start)}〜${shortDate(span.end)}`) : trendLabels;
   const trendUnit = period.kind === "week" ? "週" : period.kind === "year" ? "年" : "月";
   const kindPeriods = useMemo(() => txs ? trendRanges.map((span) => moneyKindBreakdown(txs, span, fixed).rows) : [], [txs, trendRanges, fixed]);
+  // 予算の月と集計の月が同じ区切りのときだけ、推移と同じ並びで連動させる（年・任意の月の棒は期間の中の内訳なので連動しない）
+  const budgetSameUnit = period.kind === "week" || (period.kind === "month" && (settings.budgetMonthBoundary === "calendar" || !!paydayBoundary));
+  const trendEndDay = trendRanges[trendRanges.length - 1]?.end ?? endDay;
+  const budgetEndDay = budgetSameUnit ? trendEndDay : endDay;
   const budgetBars = useMemo(() => {
     if (!txs || !data) return [];
     return period.kind === "week"
-      ? weekBudgetBars(data.budgetSnapshots, txs, endDay, spend, fixed, 12, weekStart)
-      : monthBudgetBars(data.budgetSnapshots, txs, endDay, spend, fixed, 12, settings);
-  }, [txs, data, period.kind, endDay, spend, fixed, weekStart, settings]);
+      ? weekBudgetBars(data.budgetSnapshots, txs, budgetEndDay, spend, fixed, 12, weekStart)
+      : monthBudgetBars(data.budgetSnapshots, txs, budgetEndDay, spend, fixed, 12, settings);
+  }, [txs, data, period.kind, budgetEndDay, spend, fixed, weekStart, settings]);
   const incomeExpense = useMemo(() => txs ? trendRanges.map((span) => summarize(txs, span, applied)) : [], [txs, trendRanges, applied]);
-  const paydayBars = useMemo(() => data && period.kind === "month" ? paydayUsableTrend(data, settings, today, 12, endDay) : [], [data, period.kind, settings, today, endDay]);
+  const budgetLink = budgetSameUnit ? linkTo(budgetBars) : undefined;
+  const paydayEndDay = paydayBoundary ? trendEndDay : endDay;
+  const paydayBars = useMemo(() => data && period.kind === "month" ? paydayUsableTrend(data, settings, today, 12, paydayEndDay) : [], [data, period.kind, settings, today, paydayEndDay]);
+  const paydayLink = paydayBoundary ? linkTo(paydayBars) : undefined;
   const assets = useMemo(() => txs && data ? assetTrendAt(data.accounts, txs, trendRanges.map((span) => span.end)) : null, [txs, data, trendRanges]);
   const targets = useMemo(() => new Map((categories ?? []).filter((c) => c.monthlyTarget).map((c) => [c.id, c.monthlyTarget!])), [categories]);
   const adjust = useMemo(() => (txs && data ? adjustmentStats(txs, data.accounts, range) : null), [txs, data, range.start, range.end]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const changeKind = (k: SummaryPeriodKind) => setPeriod((p) => periodAround(k, switchDay(p, today, weekStart, paydayBoundary), p, weekStart, paydayBoundary));
-  const shift = (n: number) => setPeriod((p) => shiftSummaryPeriod(p, n, paydayBoundary));
+  const shift = (n: number) => {
+    holdView();
+    setPeriod((p) => shiftSummaryPeriod(p, n, paydayBoundary));
+  };
   const sectionAvailable = (key: string) => (key !== "budget" || settings.budgetMode !== "none")
     && (key !== "tag" || settings.recordingFields?.tags !== false);
   const visible = (key: string) => sectionAvailable(key) && isSummarySectionVisible(settings, key);
@@ -264,12 +385,14 @@ export function SummaryView({ returnToList, tabBar, today, weekStart, settings, 
     if (period.kind === "week") return weekTitle(period.anchor);
     if (period.kind === "month") return paydayBoundary ? `${shortDate(range.start)}〜${shortDate(range.end)}` : monthTitle(period.anchor.slice(0, 7));
     if (period.kind === "year") return `${period.anchor.slice(0, 4)}年`;
-    return "任意の期間";
+    if (!range.start || !range.end) return "任意の期間";
+    const dateTitle = (date: string) => `${date.slice(0, 4) === today.slice(0, 4) ? "" : `${date.slice(0, 4)}/`}${shortDate(date)}`;
+    return range.start === range.end ? dateTitle(range.start) : `${dateTitle(range.start)}〜${dateTitle(range.end)}`;
   })();
 
-  const periodControls = (
-    <>
-      <div className="period-nav">
+  // 前・期間・次の1行だけを上に固定する（スクロールの外に置く）。週・月・年・任意の切り替えは一緒に流れる
+  const periodBar = (
+      <div className="period-nav period-bar">
         <button type="button" className="icon-btn" aria-label="前の期間" onClick={() => shift(-1)}>
           <Icon name="chevron-left" size={22} />
         </button>
@@ -278,6 +401,9 @@ export function SummaryView({ returnToList, tabBar, today, weekStart, settings, 
           <Icon name="chevron-right" size={22} />
         </button>
       </div>
+  );
+  const periodControls = (
+    <>
       <div className="segmented" role="group" aria-label="期間の種類">
         {(["week", "month", "year", "custom"] as const).map((k) => (
           <button key={k} type="button" className={`seg${period.kind === k ? " on" : ""}`} aria-pressed={period.kind === k} onClick={() => changeKind(k)}>
@@ -314,9 +440,7 @@ export function SummaryView({ returnToList, tabBar, today, weekStart, settings, 
       )}
       <h1 className="topbar-title">{selectedTag ? focusLabel(selectedTag, tagDefs) : path.length > 0 ? path[path.length - 1].name : "集計"}</h1>
       {path.length === 0 && selectedTag === null && (
-        <button type="button" className="icon-btn" aria-label="設定" onClick={onOpenSettings}>
-          <Icon name="settings" size={22} />
-        </button>
+        <TopActions top={top} range={range} />
       )}
       {path.length > 0 && selectedTag === null && path[path.length - 1].id !== null && (
         <KebabMenu items={[{ label: "分類を編集", onSelect: () => onOpenSettingsTo({ page: "categories", kind, leafId: path[path.length - 1].id ?? undefined }) }]} />
@@ -329,6 +453,26 @@ export function SummaryView({ returnToList, tabBar, today, weekStart, settings, 
     if (tx.type === "adjustment") setAdjusting(tx);
     else onEdit(tx);
   };
+
+  // 右下の＋（v4.8.0）。集計の本体と分類の詳細だけ。タグ・お金の種類からは分類が1つに決まらないので置かない（本人決定）
+  const openEntryOn = (date: string) => {
+    setPicking(false);
+    const at = path.length > 0 ? path[path.length - 1] : null;
+    const context = at && categories ? categoryContext(categories, at.id, kind) : {};
+    onOpenEntry({
+      kind: "new",
+      date,
+      type: at ? kind : "expense",
+      prefill: context.categoryId ? { categoryId: context.categoryId } : undefined,
+      from: { range, categoryParentId: context.categoryParentId },
+    });
+  };
+  const addEntry = () => {
+    const date = summaryEntryDate(range, today);
+    if (date) openEntryOn(date);
+    else setPicking(true);
+  };
+  const datePicker = picking && <DatePickSheet range={range} today={today} weekStart={weekStart} onPick={openEntryOn} onClose={() => setPicking(false)} />;
 
   // v3.6.0：押した先の3つの画面（分類・タグ・お金の種類）は同じ並び。合計と回数 → 前の期間との差 → 全期間 → 推移（棒）→ 中の内訳 → 明細
   // 差の言葉は集計の内訳の一覧と同じ（前月差／前の区切りとの差／前年差。v3.9.0で2026-12-07の決定にそろえた）
@@ -379,14 +523,15 @@ export function SummaryView({ returnToList, tabBar, today, weekStart, settings, 
     return (
       <>
         {header}
-        <main ref={mainRef} className="content entries-content summary-content">
+        {periodBar}
+        <main ref={mainRef} className="content entries-content summary-content" onScroll={trimSpace}>
           {periodControls}
           {summaryCard(`${label}の合計`, detail.total, detail.count, "expense", detail.transactions.map((tx) => countedExpense(tx)), previous,
             { total: tagHistory.total, dates: tagHistory.transactions.map((tx) => tx.date) })}
           {trendLabels.length > 0 && (
             <section className="card summary-section" aria-label={`${trendUnit}ごとの推移`}>
               <h2>{trendUnit}ごとの推移</h2>
-              <SelectableChart key={`${chartKey}:${trendKey}`} labels={trendDetails}
+              <SelectableChart key={`${trendChartKey}:${trendKey}`} link={trendLink} detail={!trendLink} labels={trendDetails}
                 rows={(i) => [{ key: "v", label, value: tagTrend[i] }]}>
                 {(selection) => <BarChart labels={trendLabels}
                   series={[{ key: "v", label, color: trendColor, values: tagTrend }]}
@@ -467,17 +612,20 @@ export function SummaryView({ returnToList, tabBar, today, weekStart, settings, 
     const amountOf = (tx: Transaction) => kind === "expense" ? countedExpense(tx) : countedIncome(tx, applied);
     const previousItems = previousRange ? categoryTransactions(txs, categories, step.id, kind, previousRange).filter((tx) => amountOf(tx) > 0) : null;
     const historyItems = categoryTransactions(txs, categories, step.id, kind, ALL_TIME).filter((tx) => amountOf(tx) > 0);
+    // 給料明細の控除だけの分類には＋を出さない（控除は給料明細から入れる）
+    const deductionOnly = kind === "expense" && historyItems.length > 0 && historyItems.every(isPayrollDeduction);
     return (
       <>
         {header}
-        <main ref={mainRef} className="content entries-content summary-content">
+        {periodBar}
+        <main ref={mainRef} className="content entries-content summary-content" onScroll={trimSpace}>
           {periodControls}
           {summaryCard("この分類の合計", sum, amounts.length, kind === "expense" ? "expense" : "income", amounts,
             previousItems ? { total: previousItems.reduce((s, tx) => s + amountOf(tx), 0), count: previousItems.length } : null,
             { total: historyItems.reduce((s, tx) => s + amountOf(tx), 0), dates: historyItems.map((tx) => tx.date) })}
           {trendLabels.length > 0 && <section className="card summary-section" aria-label={`${trendUnit}ごとの推移`}>
             <h2>{trendUnit}ごとの推移</h2>
-            <SelectableChart key={`${chartKey}:${step.id}`} labels={trendDetails}
+            <SelectableChart key={`${trendChartKey}:${step.id}`} link={trendLink} detail={!trendLink} labels={trendDetails}
               rows={(i) => [{ key: "v", label: step.name, value: trend[i] }]}>
               {(selection) => <BarChart labels={trendLabels}
                 series={[{ key: "v", label: step.name, color: kind === "expense" ? EXPENSE : INCOME, values: trend }]}
@@ -507,7 +655,9 @@ export function SummaryView({ returnToList, tabBar, today, weekStart, settings, 
           {groups.length === 0 && <p className="empty-note">この期間の明細はありません</p>}
           <div className="fab-space" aria-hidden="true" />
         </main>
+        {!deductionOnly && <Fab onClick={addEntry} />}
         {tabBar}
+        {datePicker}
         {toast}
       </>
     );
@@ -531,7 +681,8 @@ export function SummaryView({ returnToList, tabBar, today, weekStart, settings, 
   return (
     <>
       {header}
-      <main ref={mainRef} className="content entries-content summary-content">
+      {periodBar}
+      <main ref={mainRef} className="content entries-content summary-content" onScroll={trimSpace}>
         {error && (
           <p className="notice danger" role="alert">
             {error}
@@ -644,7 +795,7 @@ export function SummaryView({ returnToList, tabBar, today, weekStart, settings, 
             </ul>
             {trendLabels.length > 0 && <>
             <h3>{trendUnit}ごとの推移（お金の種類）</h3>
-            <SelectableChart key={chartKey} labels={trendDetails}
+            <SelectableChart key={trendChartKey} link={trendLink} labels={trendDetails}
               rows={(i) => series.map((item) => ({ ...item, value: item.values[i] }))}>
               {(selection) => <BarChart labels={trendLabels} series={series} stacked ariaLabel="お金の種類別の推移" {...selection} />}
             </SelectableChart>
@@ -678,7 +829,9 @@ export function SummaryView({ returnToList, tabBar, today, weekStart, settings, 
           <section className="card summary-section" aria-label="予算と実績" style={{ order: sectionOrder.indexOf("budget") + 1 }}>
             <h2>予算と実績</h2>
             <h3>{period.kind === "week" ? "週（直近12週）" : "月（直近12区切り）"}</h3>
-            <SelectableChart key={chartKey} labels={budgetBars.map((b) => b.label)} rows={(i) => {
+            <SelectableChart key={budgetLink ? period.kind : chartKey} link={budgetLink}
+              unmatched={`${shortDate(range.start)}〜${shortDate(range.end)}と同じ期間の予算はありません。棒を押すと、その棒の期間の金額を見られます。`}
+              labels={budgetBars.map((b) => b.irregular ? `${shortDate(b.start)}〜${shortDate(b.end)}` : b.label)} rows={(i) => {
               const b = budgetBars[i];
               return [
                 { key: "budget", label: "予算", value: b.budget, text: b.budget === null ? "未設定" : undefined },
@@ -698,7 +851,7 @@ export function SummaryView({ returnToList, tabBar, today, weekStart, settings, 
         {visible("income") && data && trendLabels.length > 0 && (
           <section className="card summary-section" aria-label={`${trendUnit}ごとの収入と支出`} style={{ order: sectionOrder.indexOf("income") + 1 }}>
             <h2>{trendUnit}ごとの収入と支出</h2>
-            <SelectableChart key={chartKey} labels={trendDetails} rows={(i) => {
+            <SelectableChart key={trendChartKey} link={trendLink} labels={trendDetails} rows={(i) => {
               const m = incomeExpense[i];
               const rate = savingsRate(m.income, m.expense);
               return [
@@ -721,7 +874,7 @@ export function SummaryView({ returnToList, tabBar, today, weekStart, settings, 
 
         {visible("payday") && paydayBars.length > 0 && <section className="card summary-section" aria-label="給料日区切りの使える額" style={{ order: sectionOrder.indexOf("payday") + 1 }}>
           <h2>給料日区切りの使える額（直近12区切り）</h2>
-          <SelectableChart key={chartKey} labels={paydayBars.map((b) => `${shortDate(b.start)}〜${shortDate(b.end)}`)}
+          <SelectableChart key={paydayLink ? period.kind : chartKey} link={paydayLink} labels={paydayBars.map((b) => `${shortDate(b.start)}〜${shortDate(b.end)}`)}
             rows={(i) => [{ key: "usable", label: paydayBars[i].current ? "今日の時点" : "区切りの末日時点", value: paydayBars[i].usable }]}>
             {(selection) => <BarChart labels={paydayBars.map((b) => shortDate(b.start))}
               series={[{ key: "usable", label: "使える額", color: PALETTE[0], values: paydayBars.map((b) => b.usable) }]}
@@ -732,7 +885,7 @@ export function SummaryView({ returnToList, tabBar, today, weekStart, settings, 
         {visible("asset") && assets && trendLabels.length > 0 && (
           <section className="card summary-section" aria-label="資産の残高の推移" style={{ order: sectionOrder.indexOf("asset") + 1 }}>
             <h2>資産の残高の推移</h2>
-            <SelectableChart key={chartKey} labels={trendDetails}
+            <SelectableChart key={trendChartKey} link={trendLink} labels={trendDetails}
               rows={(i) => assetSeries.map((item) => ({ ...item, value: item.values[i] }))}>
               {(selection) => <LineChart labels={trendLabels} series={assetSeries} ariaLabel="使える資産の合計と、選んだ資産の残高" {...selection} />}
             </SelectableChart>
@@ -827,7 +980,9 @@ export function SummaryView({ returnToList, tabBar, today, weekStart, settings, 
         </section>
         <div className="fab-space" style={{ order: 11 }} aria-hidden="true" />
       </main>
+      <Fab onClick={addEntry} />
       {tabBar}
+      {datePicker}
       {adjusting && data?.accounts.find((a) => a.id === adjusting.accountId) && (
         <AdjustSheet account={data.accounts.find((a) => a.id === adjusting.accountId)!} mode={{ kind: "edit", tx: adjusting }} today={today} showToast={showToast} onChanged={onChanged} onClose={() => setAdjusting(null)} />
       )}

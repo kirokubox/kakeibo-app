@@ -5,7 +5,8 @@ import type { ReactNode } from "react";
 import { calcUsable, isFirstUse, isManualBudget } from "./budgetLogic";
 import { useBudgetBundle } from "./budgetStore";
 import { Fab } from "./Fab";
-import { Icon } from "./Icon";
+import { TopActions } from "./TopActions";
+import type { TopHandlers } from "./TopActions";
 import { BottomSheet } from "./BottomSheet";
 import { formatYen } from "./money";
 import { outlookRow } from "./outlookRows";
@@ -29,7 +30,7 @@ interface Props {
   today: string;
   version: number;
   settings: Settings;
-  onOpenSettings: () => void;
+  top: TopHandlers;
   onAdd: (date: string) => void;
   /** 予定出費の「払った」から、内容を入れた入力画面を開く（v1.2.0） */
   onOpenEntry: (mode: EntryMode) => void;
@@ -47,7 +48,7 @@ function signed(n: number): string {
 }
 
 /** 見通しタブ：月の始まりごとの3か月〜1年の表（期首・収入・出費・期末）、予定出費、取り置き */
-export function OutlookView({ tabBar, today, version, settings, onOpenSettings, onAdd, onOpenEntry, onChanged }: Props) {
+export function OutlookView({ tabBar, today, version, settings, top, onAdd, onOpenEntry, onChanged }: Props) {
   const [months, setMonths] = useState<OutlookMonths>(readMonths);
   const [page, setPage] = useState<{ openId: Id | null; adding: boolean } | null>(null);
   const [addingReserve, setAddingReserve] = useState(false);
@@ -94,9 +95,7 @@ export function OutlookView({ tabBar, today, version, settings, onOpenSettings, 
     <>
       <header className="topbar">
         <h1 className="topbar-title">見通し</h1>
-        <button type="button" className="icon-btn" aria-label="設定" onClick={onOpenSettings}>
-          <Icon name="settings" size={22} />
-        </button>
+        <TopActions top={top} />
       </header>
       <main className="content outlook-content">
         {error && (
