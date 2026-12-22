@@ -10,7 +10,7 @@ import { budgetForRange, dayAmountOn, dayTypeOf, LEGACY_PLAN_FROM, ruleAt } from
 import type { DayBudgetEnv } from "./dayBudgetLogic.js";
 import { formatYen, isYen } from "./money.js";
 import { countedExpense, inRange, monthRange, weekRange, weekStartOf } from "./periodLogic.js";
-import { reserveBalances, reserveSpentIn, spendByTx, totalReserveBalance, YUTORI_ID } from "./reserveLogic.js";
+import { reserveBalances, reserveSpentIn, spendByTx, surplusReserve, totalReserveBalance } from "./reserveLogic.js";
 import { paydaysBetween, payrollIncomeBetween, recurringOccurrencesBetween } from "./scheduleLogic.js";
 import type { Account, Base, Payroll, PlannedIncome, BudgetBasis, BudgetMode, BudgetPlanEntry, BudgetRule, BudgetSnapshot, Category, DataSet, DayType, HolidayShift, Id, Recurring, Settings, Transaction, TransactionTemplate, WeekStart } from "./types.js";
 
@@ -26,6 +26,8 @@ export type BudgetSettings = Pick<Settings, "payday" | "paydayHolidayShift" | "d
   /** 予算の決め方（省略は自動）。manual は budgetPlans があるか、monthlyBudget が1円以上のときだけ効く */
   budgetMode?: BudgetMode;
   yutoriResumeFrom?: string;
+  /** 週の余りの行き先の履歴（v4.9.0） */
+  weekSurplus?: Settings["weekSurplus"];
   monthlyBudget?: number | null;
   /** 日ごとの予算（v1.5.0）。manual のとき、日の額のもとになる */
   budgetPlans?: BudgetPlanEntry[];
@@ -898,8 +900,8 @@ export interface HomeSummary {
   month: BudgetFigure & {
     weeks: Array<{ start: string; end: string; amount: number }>;
     topCategories: VariableCategoryTotal[];
-    /** この区切りの中で、ゆとりから払った額（予算の外。使った額には入らない。v1.5.0） */
-    yutoriSpent: number;
+    /** この区切りの中で、週の余りの行き先から使った額（予算の外。使った額には入らない）。行き先も旧「ゆとり」も無ければ null */
+    surplusSpent: { id: Id; name: string; amount: number } | null;
   };
   /** 分類の目安（今月の区切りの中。目安を入れた分類だけ） */
   targets: CategoryTargetRow[];
@@ -950,6 +952,7 @@ export function summarizeHome(data: BudgetData, snapshots: readonly BudgetSnapsh
   const monthSpent = variableSpent(txs, monthRangeNow, spentMap, fixed);
 
   const manual = isManualBudget(s);
+  const surplus = surplusReserve(s, data.reserves, today)?.reserve;
   const period = paydayPeriodOf(today, s);
   const limit = manual ? autoLimits(data, s, today, usable, monthSpan, monthSpent) : null;
   // 週の上限：今週もう使った額 ＋ 今日からの週の残りの日数ぶん（給料日までの1日あたり）
@@ -992,7 +995,7 @@ export function summarizeHome(data: BudgetData, snapshots: readonly BudgetSnapsh
       capped: monthFig?.capped ?? false,
       weeks: variableByWeek(txs, monthRangeNow, s.weekStart ?? "monday", spentMap, fixed),
       topCategories: variableCategoryTotals(txs, data.categories, monthRangeNow, spentMap).slice(0, 3),
-      yutoriSpent: reserveSpentIn(data.reserveMoves, YUTORI_ID, monthRangeNow),
+      surplusSpent: surplus ? { id: surplus.id, name: surplus.name, amount: reserveSpentIn(data.reserveMoves, txs, surplus.id, monthRangeNow) } : null,
     },
     targets: categoryTargetRows(txs, data.categories, monthRangeNow),
     reserveTotal: usable.reserveTotal,

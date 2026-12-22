@@ -2,7 +2,7 @@ import { useMemo, useState } from "react";
 import { AccountEditHost } from "./AccountEditHost";
 import type { EntryMode } from "./EntryView";
 import type { ReactNode } from "react";
-import { calcUsable, isFirstUse, isManualBudget } from "./budgetLogic";
+import { calcUsable, currentMonthSpan, isFirstUse, isManualBudget } from "./budgetLogic";
 import { useBudgetBundle } from "./budgetStore";
 import { Fab } from "./Fab";
 import { TopActions } from "./TopActions";
@@ -21,7 +21,7 @@ import { PREF_OUTLOOK_MONTHS, readPref, writePref } from "./localPrefs";
 import { RESERVE_INTRO, ReserveRows, ReservesView } from "./ReservesView";
 import { plannedNotesByReserve } from "./plannedLogic";
 import { ReserveEditor } from "./ReserveEditor";
-import { reserveBalances, splitReserves, totalReserveBalance } from "./reserveLogic";
+import { RESERVE_LABEL, reserveBalances, splitReserves, totalReserveBalance } from "./reserveLogic";
 import { useToast } from "./Toast";
 import type { Id, Settings } from "./types";
 
@@ -76,7 +76,7 @@ export function OutlookView({ tabBar, today, version, settings, top, onAdd, onOp
         bundle={bundle}
         today={today}
         usable={usableNow}
-        manualBudget={isManualBudget(settings)}
+        settings={settings}
         initialOpenId={page.openId}
         initialAdding={page.adding}
         onBack={() => setPage(null)}
@@ -151,7 +151,7 @@ export function OutlookView({ tabBar, today, version, settings, top, onAdd, onOp
           <section className="card outlook-card" aria-label="給料日ごとの見通し">
             {usableNow !== null && outlook.columns.length > 0 && (
               <p className="field-hint outlook-open-note">
-                今の期首 {formatYen(outlook.columns[0].openAssets)} のうち、取り置き {formatYen(outlook.reserveTotal)}・生活防衛資金 {formatYen(outlook.defenseFund)} → ホームの使える額 {formatYen(usableNow)}
+                今の期首 {formatYen(outlook.columns[0].openAssets)} のうち、{RESERVE_LABEL} {formatYen(outlook.reserveTotal)}・生活防衛資金 {formatYen(outlook.defenseFund)} → ホームの使える額 {formatYen(usableNow)}
               </p>
             )}
             <OutlookTable outlook={outlook} />
@@ -162,23 +162,23 @@ export function OutlookView({ tabBar, today, version, settings, top, onAdd, onOp
         {bundle && <PlannedIncomeView bundle={bundle} today={today} onChanged={changed} showToast={showToast} />}
 
         {bundle && (
-          <section className="card list-card outlook-section" aria-label="取り置き">
+          <section className="card list-card outlook-section" aria-label={RESERVE_LABEL}>
             <h2 className="list-head">
-              <span>取り置き（合計 <Yen value={totalReserveBalance(bundle.reserves, bundle.reserveMoves)} />）</span>
+              <span>{RESERVE_LABEL}（合計 <Yen value={totalReserveBalance(bundle.reserves, bundle.reserveMoves)} />）</span>
               <button type="button" className="text-btn" onClick={() => setAddingReserve(true)}>
                 追加
               </button>
             </h2>
             <p className="field-hint list-intro">{RESERVE_INTRO}</p>
             {reserveSplit.open.length === 0 ? (
-              <p className="empty-note small">取り置きはまだありません。先の出費のために、使える額から外しておくお金です。</p>
+              <p className="empty-note small">まだありません。趣味のお金や旅行の貯金など、分けておきたいお金があるときに作ります。</p>
             ) : (
-              <ReserveRows reserves={reserveSplit.open} balances={balances} plannedNotes={plannedNotes} today={today} onOpen={(id) => setPage({ openId: id, adding: false })} />
+              <ReserveRows reserves={reserveSplit.open} balances={balances} moves={bundle.reserveMoves} transactions={bundle.transactions} month={currentMonthSpan(settings, today)} plannedNotes={plannedNotes} today={today} onOpen={(id) => setPage({ openId: id, adding: false })} />
             )}
             {(reserveSplit.closed.length > 0 || reserveSplit.open.length > 0) && (
               <div className="more-row">
                 <button type="button" className="text-btn" onClick={() => setPage({ openId: null, adding: false })}>
-                  取り置きの一覧を開く
+                  一覧を開く
                 </button>
               </div>
             )}
@@ -293,7 +293,7 @@ function OutlookTable({ outlook }: { outlook: Outlook }) {
         return (
           <BottomSheet title={periodLabel(c.start, c.end)} onClose={() => setSelected(null)}>
             <ul className="outlook-src-list">
-              <SourceRow label="期首" value={c.openAssets} source={first ? "今日の使える資産（資産タブの一番上と同じ。取り置きの分も含む）" : "前の区切りの期末"} />
+              <SourceRow label="期首" value={c.openAssets} source={first ? "今日の使える資産（資産タブの一番上と同じ。目的別のお金の分も含む）" : "前の区切りの期末"} />
               <SourceRow sign="＋" label="収入" value={c.income} source={incomeParts.length > 0 ? incomeParts.join("・") : "この区切りに入る見込みの収入はありません"} items={incomeItems} />
               <SourceRow sign="−" label="固定費" value={c.fixed} source={[fixedRec > 0 ? `繰り返し${fixedRec}件` : "", fixedFut > 0 ? `先の日付の明細${fixedFut}件` : "", `見込み ${formatYen(c.fixedEstimate)}`].filter(Boolean).join("・")} items={[
                 ...items(c.fixedItems, "f"),
@@ -302,11 +302,11 @@ function OutlookTable({ outlook }: { outlook: Outlook }) {
               <SourceRow sign="−" label="変動費" value={c.variable} source={c.variableEstimate === null ? `見込みは1週たつと出ます${varRec + varFut > 0 ? `・繰り返しと先の日付の明細${varRec + varFut}件` : ""}` : `直近${v.weeks}週の中央値 ${formatYen(v.perWeek)}/週 ÷7 × ${c.days}日${varRec + varFut > 0 ? `・繰り返しと先の日付の明細${varRec + varFut}件` : ""}`} items={[
                 ...(c.variableEstimate === null ? [] : [
                   { key: "vd", label: "見込み：日々の支出", sub: `直近${v.weeks}週の中央値 ${formatYen(v.daily)}/週`, amount: scaleWeekly(v.daily, c.days) },
-                  { key: "vr", label: "見込み：取り置きから払った分", sub: `直近${v.weeks}週の中央値 ${formatYen(v.fromReserve)}/週`, amount: scaleWeekly(v.fromReserve, c.days) },
+                  { key: "vr", label: "見込み：目的別のお金から払った分", sub: `直近${v.weeks}週の中央値 ${formatYen(v.fromReserve)}/週`, amount: scaleWeekly(v.fromReserve, c.days) },
                 ]),
                 ...items(c.variableItems, "v"),
               ]} />
-              <SourceRow sign="−" label="特別費" value={c.special} source={c.specialItems.length > 0 ? `予定出費${c.specialItems.length}件（取り置きと結んでいても全額）` : "この区切りの予定出費はありません"} items={c.specialItems.map((p, n) => ({ key: `s${n}`, label: p.planned.name, sub: `予定出費（${formatMonthJa(p.planned.month)}）`, amount: p.planned.amount }))} />
+              <SourceRow sign="−" label="特別費" value={c.special} source={c.specialItems.length > 0 ? `予定出費${c.specialItems.length}件（目的別のお金と結んでいても全額）` : "この区切りの予定出費はありません"} items={c.specialItems.map((p, n) => ({ key: `s${n}`, label: p.planned.name, sub: `予定出費（${formatMonthJa(p.planned.month)}）`, amount: p.planned.amount }))} />
               <SourceRow sign="＝" label="期末" value={c.closing} source={c.belowFund ? `生活防衛資金 ${formatYen(outlook.defenseFund)} を下回る見込みです` : "期首＋収入−固定費−変動費−特別費"} />
             </ul>
             <div className="sheet-actions"><button type="button" className="primary-btn" onClick={() => setSelected(null)}>閉じる</button></div>

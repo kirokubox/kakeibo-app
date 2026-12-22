@@ -148,13 +148,13 @@ export function incomeDestination(data: DestinationData, range: DateRange, appli
     const reserveNames = new Map((data.reserves ?? []).map((r) => [r.id, r.name]));
     for (const move of data.reserveMoves) {
       if (move.deletedAt !== null || !inRange(move.date, range)) continue;
-      add(reserveAmounts, move.reserveId, reserveNames.get(move.reserveId) ?? "取り置き", moveDelta(move));
+      add(reserveAmounts, move.reserveId, reserveNames.get(move.reserveId) ?? "目的別のお金", moveDelta(move));
     }
     const reserveTotal = [...reserveAmounts.values()].reduce((sum, value) => sum + value.amount, 0);
     if (reserveTotal <= 0) reserveAmounts.clear();
     const transferAmount = savings - Math.max(0, reserveTotal);
     if (transferAmount > 0) add(reserveAmounts, "transfer", "含めない資産への振替", transferAmount);
-    parts.push({ key: "savings", label: "取り置き・貯金", amount: savings, details: detailRows(reserveAmounts, base) });
+    parts.push({ key: "savings", label: "目的別・ほかの資産", amount: savings, details: detailRows(reserveAmounts, base) });
   }
   const used = parts.reduce((s, p) => s + p.amount, 0);
   const over = Math.max(0, used - base);

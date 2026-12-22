@@ -5,7 +5,7 @@ import {
   closedReleases,
   assignWarning,
   lastSpend,
-  refillAmount,
+  assignCandidates,
   reserveTypeLabel,
   balanceOf,
   moveHistory,
@@ -15,7 +15,6 @@ import {
   reserveBalances,
   spendByTx,
   splitReserves,
-  targetNote,
   targetParts,
   needsAttention,
   reservePickerGroups,
@@ -171,23 +170,23 @@ test("閉じるときの戻し・一覧の並び・履歴・目標の言葉", ()
   // 履歴は新しい順
   const history = moveHistory("a", [move("x1", "a", "assign", 1, "2026-10-01"), move("x2", "a", "assign", 1, "2026-10-09"), move("x3", "z", "assign", 1)]);
   assert.deepEqual(history.map((m) => m.id), ["x2", "x1"]);
-  assert.equal(targetNote(reserve("t", { targetAmount: 50000 }), 20000), "目標 50,000円まであと30,000円");
-  assert.equal(targetNote(reserve("t", { targetAmount: 50000 }), 50000), "目標 50,000円に届いています");
-  assert.equal(targetNote(reserve("t"), 100), null);
+  assert.deepEqual(targetParts(reserve("t", { targetAmount: 50000 }), 20000), { label: "目標", target: 50000, left: 30000 });
+  assert.deepEqual(targetParts(reserve("t", { targetAmount: 50000 }), 50000), { label: "目標", target: 50000, left: 0 });
+  assert.equal(targetParts(reserve("t"), 100), null);
 });
 
 test("くり返し使う取り置き：種類の名前と、目標額を1回分として表示する", () => {
   assert.equal(reserveTypeLabel(reserve("a")), "1回きり");
   assert.equal(reserveTypeLabel(reserve("a", { repeat: true })), "くり返し使う");
-  assert.equal(targetNote(reserve("a", { repeat: true, targetAmount: 6000 }), 2000), "1回分 6,000円まであと4,000円");
-  assert.equal(targetNote(reserve("a", { targetAmount: 6000 }), 2000), "目標 6,000円まであと4,000円");
+  assert.equal(targetParts(reserve("a", { repeat: true, targetAmount: 6000 }), 2000)?.label, "1回分");
+  assert.equal(targetParts(reserve("a", { targetAmount: 6000 }), 2000)?.label, "目標");
 });
 
-test("くり返し使う取り置き：目標額まで補充する額。1回きり・目標なし・足りているときは0", () => {
-  assert.equal(refillAmount(reserve("a", { repeat: true, targetAmount: 6000 }), 500), 5500);
-  assert.equal(refillAmount(reserve("a", { repeat: true, targetAmount: 6000 }), 7000), 0);
-  assert.equal(refillAmount(reserve("a", { repeat: true }), 0), 0);
-  assert.equal(refillAmount(reserve("a", { targetAmount: 6000 }), 0), 0);
+test("くり返し使う取り置き：目標額まで足りない額が、入れる額の候補に出る。1回きり・目標なし・足りているときは出ない", () => {
+  assert.equal(assignCandidates(reserve("a", { repeat: true, targetAmount: 6000 }), 500, "saving")[0]?.amount ?? 0, 5500);
+  assert.equal(assignCandidates(reserve("a", { repeat: true, targetAmount: 6000 }), 7000, "saving")[0]?.amount ?? 0, 0);
+  assert.equal(assignCandidates(reserve("a", { repeat: true }), 0, "saving")[0]?.amount ?? 0, 0);
+  assert.equal(assignCandidates(reserve("a", { targetAmount: 6000 }), 0, "saving")[0]?.amount ?? 0, 0);
 });
 
 test("前回使った日と額：いちばん新しい日の「使った」の合計。削除済み・ほかの取り置きは除く", () => {

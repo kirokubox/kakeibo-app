@@ -107,7 +107,7 @@ export function AiExportCard({ weekStart }: { weekStart: WeekStart }) {
           {message.text}
         </p>
       )}
-      <p className="muted small">収入・支出のまとめ、予算と実績、分類別の合計、明細（メモ・立替・取り置きを含む）、未回収の立替を、AIに読ませやすい文書にして保存します。</p>
+      <p className="muted small">収入・支出のまとめ、予算と実績、分類別の合計、明細（メモ・立替・目的別のお金を含む）、未回収の立替を、AIに読ませやすい文書にして保存します。</p>
     </section>
   );
 }

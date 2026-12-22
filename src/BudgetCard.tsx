@@ -229,7 +229,7 @@ export function WeekCard({ week, bars, dayAmounts, dayTypeIds, onPickDay, topCat
           <DayBars bars={bars} today={today} dayAmounts={dayAmounts} dayTypeIds={dayTypeIds} onPickDay={onPickDay} />
           <TopCategories label="今週多かったもの" categories={topCategories} />
           <InfoNote label="数え方">
-            使った額は日々の支出です（取り置き（ゆとりを含む）から払った分と立替分は入りません）。明細の日付で数え、今週内の先の日付は今週に入り、来週以降は入りません。
+            使った額は日々の支出です（目的別のお金から払った分と立替分は入りません）。明細の日付で数え、今週内の先の日付は今週に入り、来週以降は入りません。
             {dayAmounts && (dayTypeIds ? "棒の横線は日の額、濃い棒は休日です。棒を押すと、その日の種類を切り替えられます。" : "棒の横線は日の額です。")}
           </InfoNote>
           {week.capped ? <span className="home-limit">{CAPPED_NOTE}</span> : limitText && <span className="home-limit">{limitText}</span>}
@@ -240,7 +240,7 @@ export function WeekCard({ week, bars, dayAmounts, dayTypeIds, onPickDay, topCat
 }
 
 /** 今月の予算のカード */
-export function MonthCard({ month, hasData, onRecalc, onOpenRule, onOpenPayroll, onOpenYutori, limitText, manual, switcher, changeNote, today, withoutBudget = false }: Common & { /** ゆとりの詳細を開く（「ゆとりから使った額」の行から） */ onOpenYutori?: () => void; month: BudgetFigure & { weeks?: Array<{ start: string; end: string; amount: number }>; topCategories?: Array<{ id: string | null; name: string; amount: number }>; yutoriSpent?: number }; hasData: boolean; today: string }) {
+export function MonthCard({ month, hasData, onRecalc, onOpenRule, onOpenPayroll, onOpenSurplus, limitText, manual, switcher, changeNote, today, withoutBudget = false }: Common & { /** 週の余りの行き先の詳細を開く（「◯◯から使った額」の行から） */ onOpenSurplus?: () => void; month: BudgetFigure & { weeks?: Array<{ start: string; end: string; amount: number }>; topCategories?: Array<{ id: string | null; name: string; amount: number }>; surplusSpent?: { name: string; amount: number } | null }; hasData: boolean; today: string }) {
   const budget = month.budget;
   return (
     <section className={`card home-card${switcher ? " main-card" : ""}`} aria-label={withoutBudget ? "今月" : "今月の予算"}>
@@ -279,14 +279,14 @@ export function MonthCard({ month, hasData, onRecalc, onOpenRule, onOpenPayroll,
             <span>予算 {formatYen(budget)}</span>
           </span>
           {changeNote && <span className="home-change">{changeNote}</span>}
-          {month.yutoriSpent !== undefined && month.yutoriSpent > 0 && (
+          {month.surplusSpent && month.surplusSpent.amount > 0 && (
             <span className="home-sub">
-              {onOpenYutori ? (
-                <button type="button" className="link-btn" onClick={onOpenYutori}>
-                  ゆとりから使った額 {formatYen(month.yutoriSpent)} ›
+              {onOpenSurplus ? (
+                <button type="button" className="link-btn" onClick={onOpenSurplus}>
+                  「{month.surplusSpent.name}」から使った額 {formatYen(month.surplusSpent.amount)} ›
                 </button>
               ) : (
-                <span>ゆとりから使った額 {formatYen(month.yutoriSpent)}</span>
+                <span>「{month.surplusSpent.name}」から使った額 {formatYen(month.surplusSpent.amount)}</span>
               )}
             </span>
           )}
@@ -333,7 +333,7 @@ export function TargetCard({ targets, start, end, onEdit }: { targets: CategoryT
         ))}
       </ul>
       <InfoNote label="目安とは">
-        予算は、日々のお金のペースを守るための目標です。目安は、分類ごとに「このくらい使っているな」を見るための目印で、上限ではありません。取り置き（ゆとりを含む）から払った分も、その分類に数えます。
+        予算は、日々のお金のペースを守るための目標です。目安は、分類ごとに「このくらい使っているな」を見るための目印で、上限ではありません。目的別のお金から払った分も、その分類に数えます。
       </InfoNote>
     </section>
   );

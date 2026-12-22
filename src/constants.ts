@@ -1,6 +1,6 @@
 import type { Settings } from "./types.js";
 
-export const APP_VERSION = "4.8.0";
+export const APP_VERSION = "4.9.0";
 /** 初期分類の作成・更新時刻（固定）。本人用の初期データの分類は、これより新しい updatedAt を持つので「更新する」で上書きできる。別の端末で初期分類を入れても同じ時刻になり、本人が変えたもの（これより後）が追加読み込みで「新しい方」になる */
 export const SEED_TIMESTAMP = "2026-10-25T00:00:00.000Z";
 export const APP_NAME = "家計簿";
@@ -21,8 +21,8 @@ export const STORE_LABELS = {
   recurrings: "繰り返し",
   favorites: "よく使う入力",
   payrolls: "給料明細",
-  reserves: "取り置き",
-  reserveMoves: "取り置きの出し入れ",
+  reserves: "目的別のお金",
+  reserveMoves: "目的別のお金の出し入れ",
   plannedExpenses: "予定出費",
   plannedIncomes: "予定収入",
   budgetSnapshots: "予算の記録",

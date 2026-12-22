@@ -16,7 +16,7 @@ import { APP_VERSION, STORE_LABELS } from "./constants";
 import { formatDateTimeJa, todayKey } from "./dateUtils";
 import { downloadTextFile } from "./fileUtils";
 import { Icon } from "./Icon";
-import { defaultImportSettings, indexExisting, planImport, recordsToWrite, settingsAfterImport, sourceNote, totalsOf } from "./importPreview";
+import { defaultImportSettings, indexExisting, missingSurplusReserves, planImport, recordsToWrite, settingsAfterImport, sourceNote, totalsOf } from "./importPreview";
 import type { ImportPlan } from "./importPreview";
 import { resetSuggestIndex } from "./suggestStore";
 import { formatYen } from "./money";
@@ -32,6 +32,7 @@ import { RecurringListView } from "./RecurringListView";
 import { validateDefenseFund, validatePayday, validateReminderDays } from "./settingsLogic";
 import { exportBackup, getAll, getAllData, requestPersistentStorage, writeImported } from "./storage";
 import type { PersistenceState } from "./storage";
+import { stampImportedWeeks } from "./weekSurplusLogic";
 import { DATA_STORE_NAMES } from "./types";
 import { useToast } from "./Toast";
 import type { BackupFile, BackupSource, BudgetMonthBoundary, HolidayShift, HomeMainFigure, Payroll, RecordingField, Settings, WeekStart } from "./types";
@@ -110,7 +111,7 @@ const PERSISTENCE_TEXT: Record<PersistenceState, string> = {
 export function SettingsView({ settings, initialTarget = null, notify, persistence, onPersistenceChange, onSettingsChange, onClose }: Props) {
   const fileInput = useRef<HTMLInputElement>(null);
   const [busy, setBusy] = useState(false);
-  const [message, setMessage] = useState<{ kind: "ok" | "error"; text: string } | null>(null);
+  const [message, setMessage] = useState<{ kind: "ok" | "error"; text: string; /** 「読み込む」のすぐ上に出す（画面の上のお知らせは、押した位置から見えないため） */ atImport?: true } | null>(null);
   const [preview, setPreview] = useState<Preview | null>(null);
   const [doAdd, setDoAdd] = useState(true);
   const [doUpdate, setDoUpdate] = useState(true);
@@ -251,10 +252,19 @@ export function SettingsView({ settings, initialTarget = null, notify, persisten
     setMessage(null);
     try {
       const records = recordsToWrite(preview.plan, { add: doAdd, update: doUpdate });
-      await writeImported(records);
-      resetSuggestIndex(); // 内容・メモの候補の集計は、次に使うとき作り直す
       // 「設定も読み込む」：ファイルの設定で置き換える（lastBackupAt は今の端末の値を残す）
       const nextSettings = settingsAfterImport(settings, preview.backup, doSettings);
+      // 行き先が無いまま設定だけ入れると、次のバックアップが読み込めなくなる。何も書く前に止める（v4.9.0）
+      const missing = missingSurplusReserves(nextSettings, await getAll("reserves"), records.reserves);
+      if (missing.length > 0) {
+        const names = missing.map((id) => `「${preview.backup.reserves.find((r) => r.id === id)?.name ?? id}」`).join("");
+        setMessage({ kind: "error", atImport: true, text: `読み込んでいません：設定にある週の余りの行き先${names}が、この端末にありません。「新しく足す」もオンにして読み込んでください。` });
+        return;
+      }
+      // 設定を含めない取り込み：週の余りの記録に、元の端末での決め方を書き添える（この端末の設定は変えない。v4.9.0）
+      if (!doSettings) records.reserveMoves = stampImportedWeeks(records.reserveMoves, preview.backup, { settings, budgetSnapshots: [...records.budgetSnapshots, ...(await getAll("budgetSnapshots"))] });
+      await writeImported(records);
+      resetSuggestIndex(); // 内容・メモの候補の集計は、次に使うとき作り直す
       if (nextSettings) await onSettingsChange(nextSettings);
       const t = totalsOf(preview.plan);
       const added = doAdd ? t.add : 0;
@@ -262,7 +272,7 @@ export function SettingsView({ settings, initialTarget = null, notify, persisten
       setMessage({ kind: "ok", text: `読み込みました：新しく足した ${added} 件、更新した ${updated} 件。${nextSettings ? "設定も読み込みました。" : ""}` });
       setPreview(null);
     } catch (error) {
-      setMessage({ kind: "error", text: `保存できなかったため、何も書き込んでいません：${error instanceof Error ? error.message : "不明なエラー"}` });
+      setMessage({ kind: "error", atImport: true, text: `保存できなかったため、何も書き込んでいません：${error instanceof Error ? error.message : "不明なエラー"}` });
     } finally {
       setBusy(false);
     }
@@ -392,7 +402,7 @@ export function SettingsView({ settings, initialTarget = null, notify, persisten
         <h1 className="topbar-title">設定</h1>
       </header>
       <main className="content">
-        {message && (
+        {message && !(message.atImport && preview) && (
           <p className={`notice ${message.kind === "error" ? "danger" : "ok"}`} role={message.kind === "error" ? "alert" : "status"}>
             {message.text}
           </p>
@@ -534,6 +544,7 @@ export function SettingsView({ settings, initialTarget = null, notify, persisten
                 <input type="checkbox" checked={doSettings} onChange={(e) => setDoSettings(e.target.checked)} />
                 設定も読み込む（今の設定を、ファイルの設定で置き換えます）
               </label>
+              {message?.atImport && <p className="notice danger" role="alert">{message.text}</p>}
               <div className="actions">
                 <button type="button" className="primary-btn" disabled={busy || nothingToWrite} onClick={handleApply}>
                   読み込む

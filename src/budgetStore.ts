@@ -4,7 +4,7 @@ import { planBudgets, planRecalcMonth, planRecalcWeek } from "./budgetLogic";
 import type { BudgetContext } from "./budgetLogic";
 import type { OutlookData } from "./outlookLogic";
 import { getAll, newBase, saveStores } from "./storage";
-import { planYutori } from "./yutoriLogic";
+import { planWeekSurplus } from "./weekSurplusLogic";
 import { closedReleases } from "./reserveLogic";
 import { syncRefundStore } from "./refundStore";
 import type { BudgetSnapshot, CardStatement, PlannedIncome, Settings, SubscriptionReview } from "./types";
@@ -55,10 +55,10 @@ export function ensureBudgets(settings: Settings, today: string): Promise<number
     const refunds = await syncRefundStore();
     const ctx = await contextOf(settings, today);
     const written = planBudgets(ctx);
-    // ゆとり：作成と週の余りの同期（予算を決めたあとの記録を見て数える。後から入れた明細にも追いつく）
+    // 週の余りの同期（予算を決めたあとの記録を見て数える。後から入れた明細にも追いつく）
     const known = new Map(ctx.snapshots.map((b) => [b.id, b]));
     for (const b of written) known.set(b.id, b);
-    const yutori = planYutori({
+    const surplus = planWeekSurplus({
       reserves: ctx.data.reserves,
       reserveMoves: ctx.data.reserveMoves,
       transactions: ctx.data.transactions,
@@ -71,8 +71,8 @@ export function ensureBudgets(settings: Settings, today: string): Promise<number
     });
     // 閉じた取り置きに残っているお金は、使える額へ戻す（v3.7.0）
     const released = closedReleases(ctx.data.reserves, ctx.data.reserveMoves, today, ctx.makeBase);
-    const count = refunds + written.length + yutori.reserves.length + yutori.reserveMoves.length + released.length;
-    if (count - refunds > 0) await saveStores({ budgetSnapshots: written, reserves: yutori.reserves, reserveMoves: [...yutori.reserveMoves, ...released] });
+    const count = refunds + written.length + surplus.reserves.length + surplus.reserveMoves.length + released.length;
+    if (count - refunds > 0) await saveStores({ budgetSnapshots: written, reserves: surplus.reserves, reserveMoves: [...surplus.reserveMoves, ...released] });
     return count;
   });
 }

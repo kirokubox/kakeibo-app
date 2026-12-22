@@ -1,6 +1,7 @@
 import { RecordingFieldsContext } from "./recordingFields";
 import { useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
-import { savePlannedPaid } from "./plannedStore";
+import { applyPlannedChoice, undoPlannedChange } from "./plannedStore";
+import type { PlannedChange, PlannedChoice } from "./plannedStore";
 import { AccountPanel } from "./AccountPanel";
 import { AmountPad } from "./AmountPad";
 import { evaluate, formatExpr, pressKey, startPad } from "./calculator";
@@ -46,7 +47,9 @@ import { applyReimbFields, checkReimbWithin, isSettleCategory, outstandingGroups
 import type { OutstandingItem, Reimb } from "./reimburseLogic";
 import { getReimburseSet } from "./reimburseStore";
 import { ReservePicker } from "./ReservePicker";
-import { afterSpendOffer, balanceOf, newMove, overflowOf, planSpendSync } from "./reserveLogic";
+import { afterSpendOffer, balanceOf, newMove, overflowOf, planSpendRestore, planSpendSync, RESERVE_LABEL } from "./reserveLogic";
+import { linkedOpenPlanned, plannedAfterPayment } from "./plannedLogic";
+import { PlannedPaySheet } from "./PlannedPaySheet";
 import {
   applyRepeatEdit,
   buildRecurring,
@@ -61,7 +64,7 @@ import {
 } from "./recurrence";
 import type { RepeatDraft } from "./recurrence";
 import { generateDueRecurrings } from "./recurringStore";
-import { getAll, newBase, saveRecord, saveRecords, saveStores, softDelete } from "./storage";
+import { getAll, newBase, saveRecord, saveStores, softDelete } from "./storage";
 import { getSuggestIndex, noteTransactionChanged } from "./suggestStore";
 import { currentWord, lastUsageOf, replaceCurrentWord, suggestContents, suggestMemoWords } from "./suggestLogic";
 import type { SuggestIndex } from "./suggestLogic";
@@ -87,7 +90,7 @@ import {
 import type { TransferDraft, TransferFocus, TransferMissing } from "./transferLogic";
 import { inRange } from "./periodLogic";
 import type { DateRange } from "./periodLogic";
-import type { Account, Category, Favorite, Id, Recurring, Reserve, ReserveMove, TagDef, Transaction, TransactionTemplate } from "./types";
+import type { Account, Category, Favorite, Id, PlannedExpense, Recurring, Reserve, ReserveMove, TagDef, Transaction, TransactionTemplate } from "./types";
 import { activeTags, canTag, newTagDef } from "./tagLogic";
 import { TagNameSheet } from "./TagNameSheet";
 import { TEXT_MAX } from "./textLimits";
@@ -223,6 +226,15 @@ function initialState(mode: EntryMode, today: string): FormState {
   };
 }
 
+/** 「元に戻す」：明細と、目的別のお金の配分を、直す（消す）前のまま戻す（v4.9.0。今の残高から配分し直さない） */
+async function restoreTransaction(tx: Transaction, movesBefore: readonly ReserveMove[]): Promise<Transaction> {
+  const [current, reserves] = await Promise.all([getAll("reserveMoves"), getAll("reserves")]);
+  const closed = new Set(reserves.filter((r) => r.closedAt).map((r) => r.id));
+  const now = nowIso();
+  await saveStores({ transactions: [tx], reserveMoves: planSpendRestore(tx, movesBefore, current, now, closed) });
+  return { ...tx, updatedAt: now };
+}
+
 /** 入力画面（収入・支出・振替）。新規・編集・コピー */
 export function EntryView({ mode, today, simpleMode = false, showToast, onChanged, onClose, onOpenPayroll, onOpenSettings, version = 0 }: Props) {
   const from = mode.kind === "new" ? mode.from : undefined;
@@ -283,6 +295,10 @@ export function EntryView({ mode, today, simpleMode = false, showToast, onChange
   /** 資産の編集：選ぶ（どの資産か）／編集中（id が null なら追加）。取り置きの追加 */
   const [accountEdit, setAccountEdit] = useState<null | "pick" | { id: Id | null }>(null);
   const [reserveAdd, setReserveAdd] = useState(false);
+  /** 払ったあと、予定出費をどうするか聞いているところ（v4.9.0）。答えるまで保存の続きを待つ */
+  const [plannedAsk, setPlannedAsk] = useState<{ candidates: PlannedExpense[]; paid: number; answer: (a: { planned: PlannedExpense; choice: PlannedChoice } | null) => void } | null>(null);
+  /** 「払った」で開いた予定は、1件目の保存だけに効く（「続ける」の2件目を同じ予定の支払いにしない） */
+  const plannedUsed = useRef(false);
 
   const contentRef = useRef<HTMLInputElement>(null);
   const memoRef = useRef<HTMLTextAreaElement>(null);
@@ -700,6 +716,7 @@ export function EntryView({ mode, today, simpleMode = false, showToast, onChange
   /**
    * 1回きりの取り置きから払ったときの案内（トーストのボタン）。残りがあれば「戻して閉じる」、使い切ったら自動で閉じて「元に戻す」（v1.4.0）。
    * 前から同じ取り置きで払っていた明細を直しただけのときは出さない。
+   * 自動で閉じない貯金は、使い切ったら「閉じる」を案内するだけ（v4.9.0）。まだ払う予定が結んであるときは、閉じる案内を出さない
    */
   const reserveOfferToast = async (record: Transaction): Promise<{ text: string; action: ToastAction } | null> => {
     if (record.type !== "expense" || !record.reserveId || record.reserveId === initialReserveId) return null;
@@ -712,6 +729,14 @@ export function EntryView({ mode, today, simpleMode = false, showToast, onChange
       showToast(message);
     };
     const fail = (e: unknown) => showToast(e instanceof Error ? e.message : "保存できませんでした");
+    // 閉じるかどうかは、結んだ予定を全部払ってから（使い切った旧「1回きり」が自動で閉じるのは、今まで通り）
+    if (offer.kind !== "close" && linkedOpenPlanned(reserve.id, await getAll("plannedExpenses")).length > 0) return null;
+    if (offer.kind === "suggestClose") {
+      return {
+        text: `保存しました。「${reserve.name}」を使い切りました`,
+        action: { label: "閉じる", onClick: () => { saveRecord("reserves", { ...reserve, closedAt: nowIso() }).then(() => done(`「${reserve.name}」を閉じました`)).catch(fail); } },
+      };
+    }
     if (offer.kind === "releaseClose") {
       return {
         text: `保存しました。「${reserve.name}」の残りは${formatYen(offer.balance)}`,
@@ -748,6 +773,34 @@ export function EntryView({ mode, today, simpleMode = false, showToast, onChange
         },
       },
     };
+  };
+
+  /** 払ったあとの予定出費の扱い（v4.9.0）。書いた変更と、お知らせに足す文を返す */
+  const settlePlanned = async (saved: Transaction): Promise<{ change: PlannedChange | null; toast: string }> => {
+    const none = { change: null, toast: "" };
+    const plannedId = mode.kind === "new" && !plannedUsed.current ? mode.plannedId : undefined;
+    plannedUsed.current = true;
+    try {
+      const all = await getAll("plannedExpenses");
+      const plan = plannedAfterPayment(saved, all, { plannedId, prevReserveId: initialReserveId });
+      if (!plan) return none;
+      let target: { planned: PlannedExpense; choice: PlannedChoice } | null = null;
+      if (plan.kind === "done") target = { planned: plan.planned, choice: "done" }; // 予定からの全額払いは、今まで通りそのまま済みにする
+      else {
+        target = await new Promise((resolve) => setPlannedAsk({ candidates: plan.candidates, paid: saved.amount, answer: resolve }));
+        setPlannedAsk(null);
+      }
+      if (!target) return none;
+      const change = await applyPlannedChoice(target.planned.id, target.choice, saved, await getAll("reserves"));
+      if (!change) return { change: null, toast: "・予定出費は、ほかで変わっていたのでそのままです" };
+      if (target.choice === "partial") return { change, toast: `。予定は残り${formatYen(change.after.amount)}です` };
+      // 目的別のお金と同じ名前（まとめて作ったもの）なら、名前をくり返さない（トーストが長くなりすぎるため。v1.4.0）
+      const sameName = saved.type === "expense" && saved.reserveId !== undefined && reserves.some((r) => r.id === saved.reserveId && r.name === change.before.name);
+      return { change, toast: (sameName ? "。予定出費も済みにしました" : `・「${change.before.name}」を済みにしました`) + (change.next ? `。次は${formatMonthJa(change.next.month)}の予定出費` : "") };
+    } catch {
+      setPlannedAsk(null);
+      return { change: null, toast: "・予定出費は変えられませんでした（見通しで直してください）" };
+    }
   };
 
   const save = async (andContinue: boolean) => {
@@ -844,7 +897,8 @@ export function EntryView({ mode, today, simpleMode = false, showToast, onChange
       let saved: Transaction | null = null;
       let repeatToast = "";
       // 取り置きから払うなら、その支出に合わせて取り置きの「使った」を作り直す(外した・種類を変えたときは消す)
-      const spendMoves = planSpendSync(record, await getAll("reserveMoves"), nowIso(), () => newBase());
+      const movesBefore = await getAll("reserveMoves");
+      const spendMoves = planSpendSync(record, movesBefore, nowIso(), () => newBase(), existing);
       if (repeat) {
         // 繰り返しを作る：入力中の明細を1回目として保存する（日付が未来なら保存せず、その日が来たら自動で入る）
         const firstSaved = record.date <= today;
@@ -865,21 +919,8 @@ export function EntryView({ mode, today, simpleMode = false, showToast, onChange
       if (saved) noteTransactionChanged(saved);
       // 返金の結びをそろえる（返金を入れた・直した・支出を直したとき。v3.9.0）
       await syncRefundStore();
-      // 予定出費の「払った」から入れた明細なら、その予定出費を済みにする（v1.2.0。明細を選び直す手間をなくす）
-      let plannedDoneToast = "";
-      if (saved && mode.kind === "new" && mode.plannedId) {
-        try {
-          const p = (await getAll("plannedExpenses")).find((x) => x.id === mode.plannedId && x.deletedAt === null);
-          if (p && p.doneAt === undefined) {
-            const nextPlanned = await savePlannedPaid(p, saved, reserves);
-            // 取り置きと同じ名前（まとめて作ったもの）なら、名前をくり返さない（トーストが長くなりすぎるため。v1.4.0）
-            const sameName = saved.type === "expense" && saved.reserveId !== undefined && reserves.some((r) => r.id === saved!.reserveId && r.name === p.name);
-            plannedDoneToast = (sameName ? "。予定出費も済みにしました" : `・「${p.name}」を済みにしました`) + (nextPlanned ? `。次は${formatMonthJa(nextPlanned.month)}の予定出費` : "");
-          }
-        } catch {
-          plannedDoneToast = "・予定出費は済みにできませんでした（見通しで済みにしてください）";
-        }
-      }
+      // 予定出費に結んだ支払いなら、予定の扱いを先に決める（全部払ったら済み、一部なら聞く）。閉じる案内はそのあと
+      const { change: plannedChange, toast: plannedDoneToast } = saved ? await settlePlanned(saved) : { change: null, toast: "" };
       const offer = saved ? await reserveOfferToast(saved).catch(() => null) : null;
       // 見ていた期間の外に入ったときは、元の画面の数字が変わらない。保存できたことが分かるよう、日付を出す
       const where = saved && from?.range?.start && !inRange(saved.date, from.range) ? `${formatDateJa(saved.date)}に` : "";
@@ -892,13 +933,13 @@ export function EntryView({ mode, today, simpleMode = false, showToast, onChange
           // 既存の明細・振替を直したとき（v0.15.0）：5秒のあいだ「元に戻す」で直す前の内容に戻せる（削除の元に戻すと同じ形）。
           // 戻した内容も新しい変更として書く（updatedAt は保存のたびに今になる）
           const before = existing;
-          showToast("保存しました", 5000, {
+          showToast(`保存しました${plannedDoneToast}`, 5000, {
             label: "元に戻す",
             onClick: () => {
-              saveRecord("transactions", before)
+              restoreTransaction(before, movesBefore)
                 .then(async (restored) => {
                   noteTransactionChanged(restored);
-                  await saveRecords("reserveMoves", planSpendSync(restored, await getAll("reserveMoves"), nowIso(), () => newBase()));
+                  if (plannedChange) await undoPlannedChange(plannedChange);
                   await syncRefundStore();
                   onChanged();
                   showToast("直す前に戻しました");
@@ -906,12 +947,13 @@ export function EntryView({ mode, today, simpleMode = false, showToast, onChange
                 .catch((e) => showToast(e instanceof Error ? e.message : "元に戻せませんでした"));
             },
           });
-        } else showToast(repeatToast && !saved ? repeatToast : `${where}保存しました${repeatToast}${plannedDoneToast}`, where ? 5000 : undefined);
+        } else showToast(repeatToast && !saved ? repeatToast : `${where}保存しました${repeatToast}${plannedDoneToast}`, where || plannedDoneToast ? 5000 : undefined);
         onClose();
         return;
       }
       // 「続ける」では繰り返しを引き継がない（1件ごとに作る）
       typed.current = false;
+      plannedUsed.current = true; // 予定から開いた分は1件目だけ。明細を作らなかったとき（先の日付の繰り返し）も持ち越さない
       setRepeat(null);
       setInitialRepeatJson("null");
       setActual(false);
@@ -939,8 +981,8 @@ export function EntryView({ mode, today, simpleMode = false, showToast, onChange
       }
       setDecided(null);
       setError(null);
-      if (offer) showToast(`${where}${offer.text}（続けて入力）`, 8000, offer.action);
-      else showToast(`${where}保存しました（続けて入力）`, where ? 5000 : undefined);
+      if (offer) showToast(`${where}${offer.text}${plannedDoneToast}（続けて入力）`, 8000, offer.action);
+      else showToast(`${where}保存しました${plannedDoneToast}（続けて入力）`, where || plannedDoneToast ? 5000 : undefined);
       void getReimburseSet().then(setReimburseSet);
       void getAll("reserveMoves").then(setReserveMoves);
     } catch (e) {
@@ -959,21 +1001,21 @@ export function EntryView({ mode, today, simpleMode = false, showToast, onChange
     if (!existing) return;
     setSaving(true);
     try {
-      await softDelete("transactions", existing.id);
       const now = nowIso();
-      noteTransactionChanged({ ...existing, deletedAt: now, updatedAt: now });
-      // 取り置きから払っていた支出なら、取り置きの「使った」も消す
-      await saveRecords("reserveMoves", planSpendSync({ ...existing, deletedAt: now }, await getAll("reserveMoves"), now, () => newBase()));
+      const movesBefore = await getAll("reserveMoves");
+      // 目的別のお金から払っていた支出なら、その「使った」も一緒に消す（1回で書き、片方だけ残らないようにする）
+      const removed: Transaction = { ...existing, deletedAt: now, updatedAt: now };
+      await saveStores({ transactions: [removed], reserveMoves: planSpendSync(removed, movesBefore, now, () => newBase()) });
+      noteTransactionChanged(removed);
       await syncRefundStore();
       onChanged();
       const original = existing;
       showToast("削除しました", 5000, {
         label: "元に戻す",
         onClick: () => {
-          saveRecord("transactions", { ...original, deletedAt: null })
+          restoreTransaction({ ...original, deletedAt: null }, movesBefore)
             .then(async (restored) => {
               noteTransactionChanged(restored);
-              await saveRecords("reserveMoves", planSpendSync(restored, await getAll("reserveMoves"), nowIso(), () => newBase()));
               await syncRefundStore();
               onChanged();
               showToast("元に戻しました");
@@ -1065,7 +1107,7 @@ export function EntryView({ mode, today, simpleMode = false, showToast, onChange
       ]
     : [
         ...(simpleMode && showReimbursement && !isTransfer && draft.type === "expense" ? [{ label: "立替", onSelect: () => setSheet("reimb") }] : []),
-        ...(simpleMode && reserveRow ? [{ label: "取り置きから払う", onSelect: () => setSheet("reserve") }] : []),
+        ...(simpleMode && reserveRow ? [{ label: RESERVE_LABEL, onSelect: () => setSheet("reserve") }] : []),
         ...(simpleMode && showReimbursement && settleRow ? [{ label: "返金した立替", onSelect: () => setSheet("settle") }] : []),
         ...(onOpenPayroll && !isEdit ? [{ label: "給料明細から入力", onSelect: () => onOpenPayroll({}) }] : []),
         { label: "よく使う入力に登録", onSelect: () => void registerFavorite() },
@@ -1485,7 +1527,7 @@ export function EntryView({ mode, today, simpleMode = false, showToast, onChange
               {!simpleMode && reserveRow && (
                 <>
                   <button type="button" ref={setRowRef("reserve")} className="entry-row tap" onClick={() => setSheet("reserve")}>
-                    <span className="entry-label settle-label">取り置きから払う</span>
+                    <span className="entry-label settle-label">{RESERVE_LABEL}</span>
                     <span className="entry-value">
                       {selectedReserve ? (
                         <>
@@ -1626,9 +1668,18 @@ export function EntryView({ mode, today, simpleMode = false, showToast, onChange
       {sheet === "reserve" && (
         <ReservePicker reserves={reserveChoices} moves={reserveMoves} selected={reserveId} excludeTxId={existing?.id} onPick={setReserveId} onClose={() => setSheet(null)} onAdd={() => { setSheet(null); setReserveAdd(true); }} />
       )}
+      {plannedAsk && (
+        <PlannedPaySheet
+          candidates={plannedAsk.candidates}
+          paid={plannedAsk.paid}
+          onChoose={(planned, choice) => plannedAsk.answer({ planned, choice })}
+          onKeep={() => plannedAsk.answer(null)}
+        />
+      )}
       {reserveAdd && (
         <ReserveEditor
           reserve={null}
+          initialPurpose="spend"
           reserves={reserves}
           showToast={showToast}
           onDone={() => {

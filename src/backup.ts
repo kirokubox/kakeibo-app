@@ -49,6 +49,9 @@ const isNonEmptyStr = (v: unknown): v is string => typeof v === "string" && v !=
 const isBool = (v: unknown): v is boolean => typeof v === "boolean";
 const isYutoriSetting = (v: unknown): boolean =>
   typeof v === "object" && v !== null && !Array.isArray(v) && isBool((v as Rec).autoWeekSurplus) && isBool((v as Rec).subtractOverspend) && isLocalDate((v as Rec).since);
+const isPartials = (v: unknown): boolean =>
+  Array.isArray(v) && v.every((x) => isRecord(x) && isNonEmptyStr(x.txId) && isYen(x.amount) && (x.amount as number) > 0) && new Set(v.map((x) => (x as Rec).txId)).size === v.length;
+const isPositiveYen = (v: unknown): boolean => isYen(v) && (v as number) > 0;
 const isBalanceCheck = (v: unknown): boolean =>
   v === null || (typeof v === "object" && !Array.isArray(v) && isLocalDate((v as Rec).date) && isYen((v as Rec).balance));
 
@@ -316,6 +319,10 @@ const checkReserve: Check = (v, at) =>
     opt(v, "targetMonth", at, isMonthKey, "YYYY-MM 形式"),
     opt(v, "closedAt", at, isIsoDateTime, "時刻つきの日時"),
     opt(v, "repeat", at, isBool, "true/false"),
+    opt(v, "purpose", at, (x) => oneOf(x, ["spend", "save"]), "spend か save"),
+    opt(v, "monthlyGuide", at, isPositiveYen, "1円以上の整数の金額"),
+    opt(v, "oldGuide", at, isYen, "整数の金額"),
+    opt(v, "weekFixedBefore", at, isLocalDate, "YYYY-MM-DD 形式"),
     opt(v, "yutori", at, isYutoriSetting, "ゆとりの設定（autoWeekSurplus・subtractOverspend・since）"),
   );
 
@@ -327,6 +334,8 @@ const checkReserveMove: Check = (v, at) =>
     reqEnum(v, "kind", ["assign", "release", "spend"], at),
     opt(v, "txId", at, isNonEmptyStr, "文字列"),
     opt(v, "weekStart", at, isLocalDate, "YYYY-MM-DD 形式"),
+    opt(v, "weekSubtract", at, isBool, "true/false"),
+    opt(v, "weekBudget", at, isYen, "整数の金額"),
     opt(v, "transferId", at, isNonEmptyStr, "文字列"),
     opt(v, "counterpartReserveId", at, isNonEmptyStr, "文字列"),
   );
@@ -341,6 +350,7 @@ const checkPlanned: Check = (v, at) =>
     opt(v, "doneAt", at, isIsoDateTime, "時刻つきの日時"),
     opt(v, "repeatMonths", at, (x): x is number => Number.isSafeInteger(x) && (x as number) >= 1 && (x as number) <= 120, "1〜120 の整数（月の数）"),
     opt(v, "nextId", at, isNonEmptyStr, "文字列"),
+    opt(v, "partials", at, isPartials, "支払い（txId・1円以上の amount）の配列（重なりなし）"),
   );
 
 const checkPlannedIncome: Check = (v, at) =>
@@ -493,6 +503,25 @@ function checkDayTypeOverrides(v: unknown, at: string): string | null {
   return null;
 }
 
+/** 週の余りの行き先の履歴（任意。v4.9.0）。from の古い順・重なりなしで、行き先はこのファイルの目的別のお金にあるもの */
+function checkWeekSurplus(v: unknown, reserveIds: ReadonlySet<unknown>): string | null {
+  if (v === undefined) return null;
+  const at = "settings.weekSurplus";
+  if (!Array.isArray(v)) return `${at} が配列ではありません`;
+  let last = "";
+  for (let i = 0; i < v.length; i++) {
+    const e: unknown = v[i];
+    if (!isRecord(e)) return `${at}[${i}] がオブジェクトではありません`;
+    if (!isLocalDate(e.from)) return `${at}[${i}].from が YYYY-MM-DD 形式の実在する日付ではありません`;
+    if ((e.from as string) <= last) return `${at}[${i}].from が古い順に並んでいません`;
+    if (!isBool(e.subtractOverspend)) return `${at}[${i}].subtractOverspend が true/false ではありません`;
+    if (e.reserveId !== null && !isNonEmptyStr(e.reserveId)) return `${at}[${i}].reserveId が null または空でない文字列ではありません`;
+    if (e.reserveId !== null && !reserveIds.has(e.reserveId)) return `${at}[${i}].reserveId「${String(e.reserveId)}」が目的別のお金（reserves）にありません`;
+    last = e.from as string;
+  }
+  return null;
+}
+
 function checkSubscriptionTarget(value: unknown): string | null {
   if (value === undefined) return null;
   if (isRecord(value) && (value.kind === "tag" && typeof value.id === "string"
@@ -575,6 +604,8 @@ export function validateBackup(input: unknown): ValidationResult {
   }
   const settingsProblem = checkSettings(data.settings);
   if (settingsProblem !== null) return fail(settingsProblem);
+  const surplusProblem = checkWeekSurplus((data.settings as Rec).weekSurplus, new Set((data.reserves as Rec[]).map((r) => r.id)));
+  if (surplusProblem !== null) return fail(surplusProblem);
 
   // 版0.9.0 までのファイルの設定には予算の決め方が無い。自動・金額なしとして読む
   const rawSettings = data.settings as Rec;

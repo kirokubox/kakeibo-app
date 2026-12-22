@@ -24,15 +24,21 @@ import type { SettingsTarget } from "./settingsTarget";
 import { SummaryView } from "./SummaryView";
 import { TabBar } from "./TabBar";
 import type { TabId } from "./TabBar";
-import { getSettings, requestPersistentStorage, saveSettings, seedCategoriesIfEmpty, seedTagsIfEmpty } from "./storage";
+import { getAll, getSettings, requestPersistentStorage, saveSettings, seedCategoriesIfEmpty, seedTagsIfEmpty } from "./storage";
 import type { PersistenceState } from "./storage";
 import type { TopHandlers } from "./TopActions";
 import type { Id, Settings, Transaction } from "./types";
+import { migrateWeekSurplus } from "./weekSurplusLogic";
 
 /** 給料明細の入力画面を開く指定（payrollId が null ならひな形を選ぶ。batchId があれば1枚まるごと直す） */
 interface PayrollTarget {
   payrollId: Id | null;
   batchId: Id | null;
+}
+
+/** 週の余りの行き先の履歴が無ければ、旧「ゆとり」の設定から作る。あれば同じものを返す */
+async function withWeekSurplus(s: Settings): Promise<Settings> {
+  return s.weekSurplus ? s : migrateWeekSurplus(s, await getAll("reserves"));
 }
 
 export default function App() {
@@ -99,7 +105,11 @@ export default function App() {
         await seedTagsIfEmpty();
         // 内容・メモの候補の集計を、開いたときに1回だけ作っておく
         void getSuggestIndex().catch(() => undefined);
-        const loaded = await getSettings();
+        // 週の余りの行き先の履歴が無い設定（v4.8.0 まで）は、旧「ゆとり」の設定から一度だけ作って保存する。
+        // 保存しておくと、あとで設定を含めずに別のデータを取り込んでも、この端末の行き先は変わらない（v4.9.0）
+        const stored = await getSettings();
+        const loaded = await withWeekSurplus(stored);
+        if (loaded !== stored) await saveSettings(loaded);
         if (!cancelled) setSettings(loaded);
       } catch (error) {
         if (!cancelled) setLoadError(error instanceof Error ? error.message : "データを開けませんでした");
@@ -181,7 +191,8 @@ export default function App() {
     };
   }, [ready, dataVersion, showSettings]);
 
-  const updateSettings = async (next: Settings) => {
+  const updateSettings = async (input: Settings) => {
+    const next = await withWeekSurplus(input);
     await saveSettings(next);
     setSettings(next);
     if (next.simpleMode) setTab((current) => current === "outlook" ? "home" : current);

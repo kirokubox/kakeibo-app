@@ -2,7 +2,7 @@
 // 予定出費 = 月が決まっている先の出費（旅行・車検など）。取り置きと結ぶと、取り置き済みの額を引いた「足りない額」だけが決まった出費になる。
 import { addMonths, isMonthKey } from "./dateUtils.js";
 import { isYen } from "./money.js";
-import type { Base, Id, PlannedExpense, PlannedIncome, Reserve, Transaction } from "./types.js";
+import type { Base, Id, PlannedExpense, PlannedIncome, PlannedPartial, Reserve, Transaction } from "./types.js";
 
 /** 済みか（済みの判定は doneAt） */
 export function isPlannedDone(p: Pick<PlannedExpense, "doneAt">): boolean {
@@ -79,9 +79,25 @@ export function plannedCommitted(planned: readonly PlannedExpense[], statuses: R
   return sum;
 }
 
+/** もう予定出費の支払いに使った明細（済みにした明細と、「残り◯円にする」で引いた明細）。1つの支払いで2つの予定を減らさないために見る（v4.9.0） */
+export function settledTxIds(planned: readonly PlannedExpense[]): Set<Id> {
+  const used = new Set<Id>();
+  for (const p of planned) {
+    if (p.deletedAt !== null) continue;
+    if (p.doneTxId) used.add(p.doneTxId);
+    for (const part of p.partials ?? []) used.add(part.txId);
+  }
+  return used;
+}
+
+/** 予定出費の支払いにできる明細か：消していない支出で、どの予定にもまだ使っていないもの（収入・振替は予定を減らさない） */
+export function canSettle(tx: Pick<Transaction, "id" | "type" | "deletedAt">, planned: readonly PlannedExpense[]): boolean {
+  return tx.type === "expense" && tx.deletedAt === null && !settledTxIds(planned).has(tx.id);
+}
+
 /** 済みにするときの候補：その月の支出。結んだ取り置きで払ったものを先頭に、あとは日付の順。ほかの予定出費で使い済みのものは除く */
 export function doneCandidates(p: PlannedExpense, txs: readonly Transaction[], planned: readonly PlannedExpense[]): Transaction[] {
-  const used = new Set(planned.filter((x) => x.deletedAt === null && x.id !== p.id && x.doneTxId).map((x) => x.doneTxId as Id));
+  const used = settledTxIds(planned);
   const list = txs.filter((t) => t.deletedAt === null && t.type === "expense" && t.date.slice(0, 7) === p.month && !used.has(t.id));
   const rank = (t: Transaction) => (p.reserveId && t.reserveId === p.reserveId ? 0 : 1);
   return list.sort((a, b) => rank(a) - rank(b) || a.date.localeCompare(b.date) || a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id));
@@ -141,14 +157,14 @@ export function plannedNotesByReserve(planned: readonly PlannedExpense[]): Map<I
 export type SetAsidePlan =
   /** 結んだ取り置きがある：その取り置きの「入れる」を開くだけ */
   | { kind: "existing"; reserve: Reserve }
-  /** 結んだ取り置きがない：名前＝予定の名前・目標額＝予定の金額・使う月＝予定の月で作って結ぶ（そのあと「入れる」を開く） */
+  /** 結んだものがない：貯金として、名前＝予定の名前・目標額＝予定の金額・使う月＝予定の月で作って結ぶ（そのあと「入れる」を開く） */
   | { kind: "create"; reserve: Reserve; planned: PlannedExpense };
 
 /** 「この予定のために取っておく」の計画 */
 export function planSetAside(p: PlannedExpense, reserves: readonly Reserve[], base: Base): SetAsidePlan {
   const linked = linkedOpenReserve(p, reserves);
   if (linked) return { kind: "existing", reserve: linked };
-  const reserve: Reserve = { ...base, name: reserveNameForPlanned(p, reserves), targetAmount: p.amount, targetMonth: p.month };
+  const reserve: Reserve = { ...base, name: reserveNameForPlanned(p, reserves), repeat: true, purpose: "save", targetAmount: p.amount, targetMonth: p.month };
   return { kind: "create", reserve, planned: { ...p, reserveId: reserve.id } };
 }
 
@@ -256,6 +272,69 @@ export function reopenWithNext(p: PlannedExpense, all: readonly PlannedExpense[]
   const next = p.nextId ? all.find((x) => x.id === p.nextId) : undefined;
   if (next && next.deletedAt === null && !isPlannedDone(next)) out.push({ ...next, deletedAt: now, updatedAt: now });
   return out;
+}
+
+// ---- 予定出費の一部を払ったとき（v4.9.0） ----
+
+/** その目的に結んだ、済んでいない予定（月の順） */
+export function linkedOpenPlanned(reserveId: Id, planned: readonly PlannedExpense[]): PlannedExpense[] {
+  return sortPlanned(planned.filter((p) => p.deletedAt === null && !isPlannedDone(p) && p.reserveId === reserveId));
+}
+
+/**
+ * 明細を保存したあと、予定出費をどうするか：
+ *  ・done＝聞かずに済みにする（予定から開いて、全額以上を払った）／ask＝候補を出して聞く／null＝予定は関係ない
+ *  ・収入・振替と、もう予定に使った明細は null。予定から開いた入力で種類を変えたときも、予定は変えない
+ */
+export function plannedAfterPayment(
+  tx: Transaction,
+  planned: readonly PlannedExpense[],
+  /** plannedId＝「支払い（明細を入力）」で開いた予定。prevReserveId＝直す前の支払い元 */
+  from: { plannedId?: Id; prevReserveId?: Id | null },
+): { kind: "done"; planned: PlannedExpense } | { kind: "ask"; candidates: PlannedExpense[] } | null {
+  if (!canSettle(tx, planned)) return null;
+  if (from.plannedId) {
+    const own = planned.find((p) => p.id === from.plannedId && p.deletedAt === null && !isPlannedDone(p));
+    if (!own) return null;
+    return tx.amount >= own.amount ? { kind: "done", planned: own } : { kind: "ask", candidates: [own] };
+  }
+  if (!tx.reserveId || tx.reserveId === from.prevReserveId) return null;
+  const candidates = linkedOpenPlanned(tx.reserveId, planned);
+  return candidates.length > 0 ? { kind: "ask", candidates } : null;
+}
+
+/** 「残り◯円にする」の残り。今回の支払い額で決める。全額以上・繰り返しのある予定（次回の金額が変わるため）では null */
+export function plannedRemaining(p: PlannedExpense, paid: number): number | null {
+  return !p.repeatMonths && paid > 0 && paid < p.amount ? p.amount - paid : null;
+}
+
+/** 残りの額にする。支払いにできない明細（canSettle）・済みの予定では変えない（そのときは null）。planned＝予定出費の全部 */
+export function applyPartial(p: PlannedExpense, tx: Transaction, planned: readonly PlannedExpense[]): PlannedExpense | null {
+  const remaining = plannedRemaining(p, tx.amount);
+  if (remaining === null || p.deletedAt !== null || isPlannedDone(p) || !canSettle(tx, planned)) return null;
+  return { ...p, amount: remaining, partials: [...(p.partials ?? []), { txId: tx.id, amount: tx.amount }] };
+}
+
+/** 引いた支払いが、あとで直された・消されたか（残りは自動では変えないので、予定を確かめてもらう） */
+export function partialsChanged(p: PlannedExpense, txById: ReadonlyMap<Id, Transaction>): boolean {
+  if (isPlannedDone(p)) return false;
+  return (p.partials ?? []).some((x) => {
+    const t = txById.get(x.txId);
+    return !t || t.deletedAt !== null || t.type !== "expense" || t.amount !== x.amount;
+  });
+}
+
+/** 予定を直して保存したとき：引いた支払いの控えを今の明細に合わせる（確かめ済みにする）。無くなった支払いは外す */
+export function refreshPartials(p: PlannedExpense, txById: ReadonlyMap<Id, Transaction>): PlannedExpense {
+  if (!p.partials) return p;
+  const partials: PlannedPartial[] = [];
+  for (const x of p.partials) {
+    const t = txById.get(x.txId);
+    if (t && t.deletedAt === null && t.type === "expense") partials.push({ txId: x.txId, amount: t.amount });
+  }
+  const next = { ...p, partials };
+  if (partials.length === 0) delete (next as PlannedExpense).partials;
+  return next;
 }
 
 /** 見送り：明細は作らず、次の分へ進む（月を繰り返しの間隔だけ進める）。取り置きの結びはそのまま。繰り返しがなければ null */

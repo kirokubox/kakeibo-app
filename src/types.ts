@@ -157,9 +157,17 @@ export interface Reserve extends Base {
   targetAmount?: number;
   targetMonth?: string; // YYYY-MM
   closedAt?: string;
-  /** くり返し使う取り置き（美容院・洋服など）。払っても閉じず、目標額は「1回分の目安」。無ければ1回きり（v0.12.0〜） */
+  /** 使い切っても自動で閉じない印。無い＝旧「1回きり」（使い切ると自動で閉じる）。v4.9.0 から新しく作るものは用途に関係なく true。用途（purpose）とは別に持つ */
   repeat?: boolean;
-  /** ゆとり（v1.5.0）：週の予算の余りが自動で貯まる取り置き。id は固定の "yutori"（端末をまたいでも1つ）。削除・閉じるはできない */
+  /** 用途（v4.9.0）：spend＝やりくり、save＝貯金。無い＝未選択（v4.8.0 までに作ったもの。推測して入れない） */
+  purpose?: ReservePurpose;
+  /** やりくりの「月の目安」（v4.9.0）。目標額・旧目安とは別に持ち、互いに上書きしない */
+  monthlyGuide?: number;
+  /** 旧「1回分の目安」（v4.9.0）：旧「くり返し」に用途を付けたとき、targetAmount から移して残す。本人が選んだときだけ新しい欄へ使う */
+  oldGuide?: number;
+  /** この日より前に始まった週の「週の余り」は動かさない（v4.9.0）。閉じたものをまた使うとき・旧設定がオフのときに入れる */
+  weekFixedBefore?: string;
+  /** 旧「ゆとり」の設定（v1.5.0〜v4.8.0）。id は固定の "yutori"。v4.9.0 からは Settings.weekSurplus が無いときに読み替えるだけで、書き換えない */
   yutori?: {
     /** 週の余りを自動で入れる */
     autoWeekSurplus: boolean;
@@ -170,6 +178,8 @@ export interface Reserve extends Base {
   };
 }
 
+export type ReservePurpose = "spend" | "save";
+
 export type ReserveMoveKind = "assign" | "release" | "spend";
 export interface ReserveMove extends Base {
   reserveId: Id;
@@ -179,6 +189,10 @@ export interface ReserveMove extends Base {
   txId?: Id;
   /** ゆとりの週の余りの出し入れの印：その週の初日（id は yutori-week-<初日> に固定。v1.5.0） */
   weekStart?: string;
+  /** 週の余り：予算を超えた週は引く設定だったか（v4.9.0。設定を含めない取り込みでも、あとから直せるように記録にも持つ） */
+  weekSubtract?: boolean;
+  /** 週の余り：その週の予算（v4.9.0）。設定を含めずに取り込み、この端末の予算と違うときだけ入れる */
+  weekBudget?: number;
   /** 取り置きから取り置きへ移したときの2件に付ける共通のid（v1.5.0） */
   transferId?: Id;
   /** 移した相手の取り置きのid（v1.5.0） */
@@ -198,6 +212,14 @@ export interface PlannedExpense extends Base {
   repeatMonths?: number;
   /** 払ったときに作った次の1件（支払いを取り消すとき、手つかずならいっしょに消す） */
   nextId?: Id;
+  /** 一部を払って「残り◯円にする」を選んだ支払い（v4.9.0）。amount からはもう引いてある。同じ支払いで二度減らさないためと、あとで支払いが変わったことに気づくために持つ */
+  partials?: PlannedPartial[];
+}
+
+export interface PlannedPartial {
+  txId: Id;
+  /** 引いた額（そのときの支払い額） */
+  amount: number;
 }
 
 /** 予定収入（予定出費の逆）。賞与など、入る月は分かるが額が決まっていない収入。見通しにだけ入り、使える額・予算には入れない */
@@ -291,6 +313,8 @@ export interface Settings {
   /** 予算の決め方。auto＝使える額から自動／manual＝月の予算を自分で決める（週はそこから自動で割る）。初期値 'auto' */
   budgetMode: BudgetMode;
   yutoriResumeFrom?: string;
+  /** 週の余りの行き先の履歴（v4.9.0。from の古い順）。無い＝まだ読み替えていない（旧「ゆとり」の設定から決める）。空＝使える額に残す */
+  weekSurplus?: WeekSurplusEntry[];
   /** 自分で決める月の予算（manual のとき。1円以上）。初期値 null */
   monthlyBudget: number | null;
   homeMainFigure: HomeMainFigure; // 初期値 'remaining'
@@ -312,6 +336,15 @@ export interface Settings {
   recordingFields?: RecordingFields;
   /** 集計項目の表示順。古い設定には無い */
   summarySectionOrder?: string[];
+}
+
+/** 週の余りの行き先（v4.9.0）。from 以降に始まる週に効く */
+export interface WeekSurplusEntry {
+  from: string;
+  /** 移す先（目的別のお金）。null＝使える額に残す */
+  reserveId: Id | null;
+  /** 予算を超えた週は、超えた分を移す先から引く */
+  subtractOverspend: boolean;
 }
 
 /** データストア名ごとのレコード型 */

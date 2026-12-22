@@ -8,6 +8,7 @@ import { weekStartOf } from "./periodLogic";
 import { Icon } from "./Icon";
 import { formatYen } from "./money";
 import { YenInput } from "./YenInput";
+import { WeekSurplusCard } from "./WeekSurplusCard";
 import type { BudgetPlanEntry, BudgetRule, DayType, Settings } from "./types";
 
 type Method = "none" | "auto" | "monthTotal" | "perDay" | "dayTypes";
@@ -82,7 +83,7 @@ export function BudgetRuleView({ settings, today, onSave, onBack, showToast, onO
   const [cycleStart, setCycleStart] = useState(init.cycleStart);
   const [when, setWhen] = useState<BudgetChangeStart>("month");
   const [busy, setBusy] = useState(false);
-  const { bundle } = useBudgetBundle(0);
+  const { bundle, reload } = useBudgetBundle(0);
 
   // すでに自分で決めているか。はじめて（自動から切り替える・まだ決めていない）なら、今の区切りの始まりから効かせる
   const already = isManualBudget(settings);
@@ -198,7 +199,7 @@ export function BudgetRuleView({ settings, today, onSave, onBack, showToast, onO
             <div className="field">
               <span className="field-label">区切りの合計</span>
               <YenInput value={total} onChange={setTotal} ariaLabel="区切りの合計" />
-              <p className="field-hint">使った額は日々の支出（変動費の分類の支出のうち、取り置き（ゆとりを含む）から払った分と立替分を除いたもの）を数えます。固定費の分類（家賃・税金・保険など）と給料明細の控除は入りません。</p>
+              <p className="field-hint">使った額は日々の支出（変動費の分類の支出のうち、目的別のお金から払った分と立替分を除いたもの）を数えます。固定費の分類（家賃・税金・保険など）と給料明細の控除は入りません。</p>
             </div>
           </section>
         )}
@@ -207,7 +208,7 @@ export function BudgetRuleView({ settings, today, onSave, onBack, showToast, onO
             <div className="field">
               <span className="field-label">1日の額</span>
               <YenInput value={perDay} onChange={setPerDay} ariaLabel="1日の額" />
-              <p className="field-hint">週の予算は、この額×日数になります。使った額は日々の支出（取り置きから払った分を除いた変動費）を数えます。</p>
+              <p className="field-hint">週の予算は、この額×日数になります。使った額は日々の支出（目的別のお金から払った分を除いた変動費）を数えます。</p>
             </div>
           </section>
         )}
@@ -294,6 +295,10 @@ export function BudgetRuleView({ settings, today, onSave, onBack, showToast, onO
           </p>
         )}
         {method === "auto" && !unchangedAuto && <p className="settings-foot">自動に戻すと、今の区切りの予算を自動の計算に入れ替えます。これまでの日の額の記録は残ります。</p>}
+
+        {bundle && settings.budgetMode !== "none" && method !== "none" && (
+          <WeekSurplusCard settings={settings} reserves={bundle.reserves} today={today} onSave={onSave} onAdded={reload} showToast={showToast} />
+        )}
 
         {onOpenTargets && (
           <button type="button" className="link-row" onClick={onOpenTargets}>

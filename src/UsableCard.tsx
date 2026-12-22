@@ -102,7 +102,7 @@ function UsableBreakdown({ summary, paydayStart, onClose, onOpenSettingsTo, onAd
           <dd>{formatYen(u.defenseFund)}</dd>
         </div>
         <div className="row">
-          <dt>− 取り置き</dt>
+          <dt>− 目的別のお金</dt>
           <dd>{formatYen(u.reserveTotal)}</dd>
         </div>
         <div className="row">
@@ -167,7 +167,7 @@ function UsableBreakdown({ summary, paydayStart, onClose, onOpenSettingsTo, onAd
       )}
       <p className="muted small breakdown-note">
         {paydayStart
-          ? <>使える額は、次の給料日の前日までのお金です。残り{u.days}日（今日から給料日の前日まで）。出ていく予定＝その日までの繰り返しの支払い・先の日付の支出・予定出費（取り置きで足りない分）。先の日付の収入は、その日が来るまで足しません。</>
+          ? <>使える額は、次の給料日の前日までのお金です。残り{u.days}日（今日から給料日の前日まで）。出ていく予定＝その日までの繰り返しの支払い・先の日付の支出・予定出費（目的別のお金で足りない分）。先の日付の収入は、その日が来るまで足しません。</>
           : <>使える額は、月末までのお金です（設定の月の始まりが1日）。残り{u.days}日。月の途中に入る給料・予定収入も足します。{u.perDayCapped ? "ただし1日あたりは、収入の日までのお金で足りる額にしています（先に使いすぎないため）。" : ""}</>}
       </p>
       <div className="sheet-actions">

@@ -7,7 +7,7 @@ import { categoryNames } from "./entryLogic.js";
 import { computeAllocation, outstandingGroups, reimbAmountOf } from "./reimburseLogic.js";
 import { inRange, summarize } from "./periodLogic.js";
 import type { DateRange } from "./periodLogic.js";
-import { reserveBalances, spendByTx } from "./reserveLogic.js";
+import { PURPOSE_LABELS, reserveBalances, spendByTx } from "./reserveLogic.js";
 import { fixedCategoryIds } from "./categoryLogic.js";
 import { categoryBreakdown, moneyKindBreakdown, tagSpendBreakdown } from "./summaryLogic.js";
 import { activeTags, tagsOfTx } from "./tagLogic.js";
@@ -79,9 +79,9 @@ function notesOf(t: Transaction, byId: ReadonlyMap<Id, Transaction>, reserveName
     notes.push(target ? `返品・キャンセルの返金（${formatMonthDayWeekday(target.date)} ${target.content || "内容なし"}。${counted}）` : "返品・キャンセルの返金（元の明細は見つからない）");
   }
   if (t.reserveId) {
-    const name = reserveNames.get(t.reserveId) ?? "不明な取り置き";
+    const name = reserveNames.get(t.reserveId) ?? "不明な目的";
     const spent = reserveSpend.get(t.id);
-    notes.push(spent !== undefined ? `取り置き「${name}」から ${yen(spent)}` : `取り置き「${name}」`);
+    notes.push(spent !== undefined ? `目的別のお金「${name}」から ${yen(spent)}` : `目的別のお金「${name}」`);
   }
   if (t.estimated) notes.push("見込み額");
   if (t.recurringId) notes.push("繰り返し");
@@ -152,7 +152,7 @@ export function buildAiMarkdown(input: AiMarkdownInput): string {
       return [s.period === "week" ? "週" : "月", `${s.start} 〜 ${s.end}`, yen(s.amount), yen(spent), s.amount - spent >= 0 ? yen(s.amount - spent) : `${yen(s.amount - spent).replace("-", "−")}（こえている）`];
     });
     out.push(table(["種類", "期間", "予算", "使った額", "あと"], rows));
-    out.push("", "> 使った額 = 日々の支出 = お金の種類が変動費の分類の支出（給料明細の控除・立替分と、取り置きから払った分を除く）。予算の期間は期間の外にはみ出すことがある。", "");
+    out.push("", "> 使った額 = 日々の支出 = お金の種類が変動費の分類の支出（給料明細の控除・立替分と、目的別のお金から払った分を除く）。予算の期間は期間の外にはみ出すことがある。", "");
   }
 
   // 4. 分類別の合計
@@ -198,13 +198,14 @@ export function buildAiMarkdown(input: AiMarkdownInput): string {
     out.push(table(["相手", "日付", "内容", "立替の額", "返ってきた額", "残り"], rows), "");
   }
 
-  out.push("## 取り置き（書き出した時点）", "");
+  out.push("## 目的別のお金（書き出した時点）", "");
   const balances = reserveBalances(input.reserveMoves.filter((m) => m.deletedAt === null));
   const reserves = input.reserves.filter((r) => r.deletedAt === null && !r.closedAt);
-  if (reserves.length === 0) out.push("取り置きはありません。", "");
+  if (reserves.length === 0) out.push("目的別のお金はありません。", "");
   else {
-    const rows = reserves.map((r) => [r.name, yen(balances.get(r.id) ?? 0), r.targetAmount !== undefined ? yen(r.targetAmount) : "", r.targetMonth ?? ""]);
-    out.push(table(["名前", "残高", "目標額", "目標の月"], rows), "");
+    // 今の種類で見えていない金額（種類を変える前の目標など）は渡さない
+    const rows = reserves.map((r) => [r.name, r.purpose ? PURPOSE_LABELS[r.purpose] : "", yen(balances.get(r.id) ?? 0), r.purpose === "spend" && r.monthlyGuide !== undefined ? yen(r.monthlyGuide) : "", r.purpose !== "spend" && r.targetAmount !== undefined ? yen(r.targetAmount) : "", r.purpose !== "spend" ? r.targetMonth ?? "" : ""]);
+    out.push(table(["名前", "種類", "残高", "月の目安", "目標額", "使う月"], rows), "");
   }
 
   out.push("## 予定出費（この期間以降）", "");
@@ -212,8 +213,8 @@ export function buildAiMarkdown(input: AiMarkdownInput): string {
   const planned = input.plannedExpenses.filter((p) => p.deletedAt === null && !p.doneAt && p.month >= startMonth).sort((a, b) => (a.month < b.month ? -1 : a.month > b.month ? 1 : a.name < b.name ? -1 : 1));
   if (planned.length === 0) out.push("予定出費はありません。", "");
   else {
-    const rows = planned.map((p) => [p.month, p.name, yen(p.amount), p.reserveId ? `取り置き「${reserveNames.get(p.reserveId) ?? "不明"}」` : ""]);
-    out.push(table(["月", "名前", "金額", "取り置き"], rows), "");
+    const rows = planned.map((p) => [p.month, p.name, yen(p.amount), p.reserveId ? `目的別のお金「${reserveNames.get(p.reserveId) ?? "不明"}」` : ""]);
+    out.push(table(["月", "名前", "金額", "目的別のお金"], rows), "");
   }
 
   return out.join("\n");

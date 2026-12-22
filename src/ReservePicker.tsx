@@ -3,7 +3,7 @@ import { Icon } from "./Icon";
 import { Yen } from "./Yen";
 import type { ReserveMove } from "./types";
 import type { Id, Reserve } from "./types";
-import { balanceOf, reservePickerGroups } from "./reserveLogic";
+import { balanceOf, RESERVE_LABEL, reservePickerGroups } from "./reserveLogic";
 
 interface Props {
   reserves: Reserve[];
@@ -13,11 +13,11 @@ interface Props {
   excludeTxId?: Id;
   onPick: (id: Id | null) => void;
   onClose: () => void;
-  /** 「＋ 取り置きを追加」（選ぶ場所から作れるようにする）。渡さなければ出さない */
+  /** 「＋ 目的別のお金を追加」（選ぶ場所から作れるようにする）。渡さなければ出さない */
   onAdd?: () => void;
 }
 
-/** 支出の入力で「取り置きから払う」取り置きを選ぶシート */
+/** 支出の入力で、どの目的別のお金から払うかを選ぶシート */
 export function ReservePicker({ reserves, moves, selected, excludeTxId, onPick, onClose, onAdd }: Props) {
   const groups = reservePickerGroups(reserves, moves, selected, excludeTxId);
   const choice = (r: Reserve, empty: boolean) => <li key={r.id}>
@@ -30,7 +30,7 @@ export function ReservePicker({ reserves, moves, selected, excludeTxId, onPick, 
     </button>
   </li>;
   return (
-    <BottomSheet title="取り置きから払う" onClose={onClose}>
+    <BottomSheet title={RESERVE_LABEL} onClose={onClose}>
       <ul className="choice-list">
         {groups.available.map((r) => choice(r, false))}
         {groups.empty.length > 0 && <li className="list-group-title">残高なし</li>}
@@ -50,7 +50,7 @@ export function ReservePicker({ reserves, moves, selected, excludeTxId, onPick, 
         {onAdd && (
           <li>
             <button type="button" className="choice" onClick={onAdd}>
-              <span className="choice-label">＋ 取り置きを追加</span>
+              <span className="choice-label">＋ {RESERVE_LABEL}を追加</span>
             </button>
           </li>
         )}

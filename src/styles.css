@@ -263,6 +263,9 @@ button.list-row:active { background: var(--kb-surface-2); }
 .chip.on { background: var(--kb-accent-soft); color: var(--kb-accent-strong); font-weight: 700; }
 .toggle-row { display: flex; align-items: center; justify-content: space-between; gap: var(--kb-space-3); min-height: var(--kb-tap); font-size: var(--kb-fs-m); }
 .toggle-row input { flex: none; width: 22px; height: 22px; accent-color: var(--kb-accent); }
+.earlier-amount { display: flex; align-items: center; justify-content: space-between; gap: var(--kb-space-2); }
+.assign-candidates { margin-top: var(--kb-space-2); }
+.assign-candidates .chip { min-height: var(--kb-tap); white-space: nowrap; }
 .select-btn {
   display: flex; align-items: center; justify-content: space-between; min-height: var(--kb-tap); padding: 0 var(--kb-space-3);
   border: 1px solid var(--kb-line-strong); border-radius: var(--kb-radius-m); background: var(--kb-surface); font-size: var(--kb-fs-m); text-align: left;

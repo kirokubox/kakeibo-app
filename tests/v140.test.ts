@@ -12,14 +12,15 @@ const base = (id: string): Base => ({ id, createdAt: T0, updatedAt: T0, deletedA
 const reserve = (id: string, extra: Partial<Reserve> = {}): Reserve => ({ ...base(id), name: `取り置き${id}`, ...extra });
 const planned = (id: string, extra: Partial<PlannedExpense> = {}): PlannedExpense => ({ ...base(id), name: "架空のセミナー代", month: "2026-12", amount: 20000, ...extra });
 
-test("予定出費から取り置きもまとめて作る：同じ名前・金額・月の1回きりの取り置きを作って結ぶ", () => {
+test("予定出費から目的別のお金もまとめて作る：同じ名前・金額・月の貯金を作って結ぶ（自動では閉じない。v4.9.0）", () => {
   const plan = planSetAside(planned("p1"), [], base("r-new"));
   assert.equal(plan.kind, "create");
   if (plan.kind !== "create") return;
   assert.equal(plan.reserve.name, "架空のセミナー代");
   assert.equal(plan.reserve.targetAmount, 20000);
   assert.equal(plan.reserve.targetMonth, "2026-12");
-  assert.equal(plan.reserve.repeat, undefined);
+  assert.equal(plan.reserve.purpose, "save");
+  assert.equal(plan.reserve.repeat, true);
   assert.equal(plan.planned.reserveId, "r-new");
 });
 

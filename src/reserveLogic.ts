@@ -1,13 +1,22 @@
-// 取り置きのロジック（画面から切り離した純粋なロジック）。
-// 取り置き = 先の出費のために、使える額から先に外しておくお金。残高 = 入れた − 戻した − 使った。
+// 目的別のお金（旧「取り置き」。コードの中の名前は Reserve のまま）のロジック（画面から切り離した純粋なロジック）。
+// 目的別のお金 = 使える額から、目的ごとに分けておくお金。残高 = 入れた − 戻した − 使った。
 import { addDays, isMonthKey } from "./dateUtils.js";
-import { addMonths } from "./periodLogic.js";
+import { addMonths, countedExpense, weekStartOf } from "./periodLogic.js";
 import { formatYen, isYen } from "./money.js";
 import { plannedStatuses } from "./plannedLogic.js";
-import type { Base, Id, PlannedExpense, Reserve, ReserveMove, ReserveMoveKind, Transaction } from "./types.js";
+import type { Base, Id, PlannedExpense, Reserve, ReserveMove, ReserveMoveKind, ReservePurpose, Settings, Transaction, WeekSurplusEntry } from "./types.js";
 
-/** ゆとりの id（端末をまたいでも1つ。追加インポートで二重にならない）。v1.5.0 */
+/** 旧「ゆとり」の id（v1.5.0〜v4.8.0 で自動で作ったもの。v4.9.0 からは作らない） */
 export const YUTORI_ID = "yutori";
+
+/** 全体の名前（v4.9.0。それまでは「取り置き」） */
+export const RESERVE_LABEL = "目的別のお金";
+
+export const PURPOSE_LABELS: Record<ReservePurpose, string> = { spend: "やりくり", save: "貯金" };
+export const PURPOSE_DESCRIPTIONS: Record<ReservePurpose, string> = {
+  spend: "趣味や日用品など、使いながら残りを見る",
+  save: "旅行や買い替えなど、使うときまで貯める",
+};
 
 export const RESERVE_KIND_LABELS: Record<ReserveMoveKind, string> = { assign: "入れた", release: "戻した", spend: "使った" };
 
@@ -86,16 +95,18 @@ export function netPayAmount(amount: number, reimb?: { amount: number } | null):
 
 export interface ReserveDraft {
   name: string;
-  repeat?: boolean;
   targetAmount: number | null;
+  /** やりくりの月の目安 */
+  monthlyGuide?: number | null;
   targetMonth: string; // 空なら使う月なし
 }
 
 /** 保存前のチェック。エラーの文章（なければ null） */
 export function validateReserveDraft(d: ReserveDraft, reserves: readonly Reserve[], editingId?: Id): string | null {
   if (d.name.trim() === "") return "名前を入れてください";
-  if (reserves.some((r) => r.deletedAt === null && r.id !== editingId && r.name.trim() === d.name.trim())) return "同じ名前の取り置きがあります";
+  if (reserves.some((r) => r.deletedAt === null && r.id !== editingId && r.name.trim() === d.name.trim())) return "同じ名前の目的別のお金があります";
   if (d.targetAmount !== null && (!isYen(d.targetAmount) || d.targetAmount <= 0)) return "目標額は1円以上で入れてください";
+  if (d.monthlyGuide !== undefined && d.monthlyGuide !== null && (!isYen(d.monthlyGuide) || d.monthlyGuide <= 0)) return "月の目安は1円以上で入れてください";
   if (d.targetMonth !== "" && !isMonthKey(d.targetMonth)) return "使う月は 2027-03 の形で入れてください";
   return null;
 }
@@ -131,8 +142,12 @@ export function newMove(base: Base, reserveId: Id, kind: ReserveMoveKind, amount
  *    以前は 支出 − 立替 だったため、全額を立て替えると取り置きが減らなかった（本人 2026-12-01）。
  *    立替分は「未回収の立替」として残り、返金は使える額へ戻る（取り置きには戻さない）
  *  - 取り置きを外した・支出でなくなった・削除した：その支出の「使った」を消す
+ *  - before（直す前の明細）と、金額・日付・目的・種類が同じなら何も書かない（v4.9.0。メモや分類だけを直したときに、
+ *    あとから入れたお金で配分を計算し直さない。払ったときの負担が0円だったときも0円のまま）
  */
-export function planSpendSync(tx: Transaction, moves: readonly ReserveMove[], now: string, makeBase: () => Base): ReserveMove[] {
+export function planSpendSync(tx: Transaction, moves: readonly ReserveMove[], now: string, makeBase: () => Base, before?: Transaction): ReserveMove[] {
+  if (before && before.id === tx.id && before.deletedAt === null && tx.deletedAt === null && before.type === tx.type
+    && before.amount === tx.amount && before.date === tx.date && before.reserveId === tx.reserveId) return [];
   const existing = moves.filter((m) => m.deletedAt === null && m.kind === "spend" && m.txId === tx.id);
   const out: ReserveMove[] = [];
   let rest = existing;
@@ -143,7 +158,8 @@ export function planSpendSync(tx: Transaction, moves: readonly ReserveMove[], no
       if (keep) {
         rest = existing.slice(1);
         if (keep.reserveId !== tx.reserveId || keep.date !== tx.date || keep.amount !== amount) {
-          out.push({ ...keep, reserveId: tx.reserveId, date: tx.date, amount });
+          // 別の目的に付け替えたら、その目的での記録は今から（貯金の「使い始めたか」を記録した順で見るため）
+          out.push({ ...keep, ...(keep.reserveId !== tx.reserveId ? { createdAt: now } : {}), reserveId: tx.reserveId, date: tx.date, amount });
         }
       } else {
         out.push(newMove(makeBase(), tx.reserveId, "spend", amount, tx.date, tx.id));
@@ -154,26 +170,88 @@ export function planSpendSync(tx: Transaction, moves: readonly ReserveMove[], no
   return out;
 }
 
-/** 「目標 ◯円まであと◯円」。目標がなければ null。くり返し使う取り置きでは目標額＝1回分の目安 */
-export function targetNote(reserve: Reserve, balance: number): string | null {
-  const parts = targetParts(reserve, balance);
-  if (!parts) return null;
-  const yen = (n: number) => `${n.toLocaleString("ja-JP")}円`;
-  return `${parts.label} ${yen(parts.target)}${parts.left === null ? "" : parts.left > 0 ? `まであと${yen(parts.left)}` : "に届いています"}`;
+/**
+ * 削除・編集の「元に戻す」で、その支出の「使った」を直す前の配分に戻す計画（v4.9.0）。今の残高から計算し直さない。
+ * before は直す（消す）前の出し入れ、current は今の出し入れ。その間に残高が減っていたら、残高までにする。
+ * 閉じたもの（closed）は、支払いを消した直後に残りが使える額へ自動で戻る（closedReleases）ので、その分も取り消す
+ */
+export function planSpendRestore(tx: Transaction, before: readonly ReserveMove[], current: readonly ReserveMove[], now: string, closed: ReadonlySet<Id> = new Set()): ReserveMove[] {
+  const isMine = (m: ReserveMove) => m.deletedAt === null && m.kind === "spend" && m.txId === tx.id;
+  const old = before.filter(isMine);
+  const known = new Set(before.map((m) => m.id));
+  const mine = new Set(old.map((m) => m.reserveId));
+  const released = current.filter((m) => m.deletedAt === null && m.kind === "release" && !m.transferId && !m.weekStart && !known.has(m.id) && closed.has(m.reserveId) && mine.has(m.reserveId));
+  const rest = current.filter((m) => !released.includes(m));
+  const out: ReserveMove[] = released.map((m) => ({ ...m, deletedAt: now }));
+  for (const m of old) {
+    const amount = Math.min(m.amount, balanceOf(m.reserveId, rest, tx.id));
+    if (amount > 0) out.push({ ...m, amount });
+  }
+  const kept = new Set(out.map((m) => m.id));
+  for (const m of current) if (isMine(m) && !kept.has(m.id)) out.push({ ...m, deletedAt: now });
+  return out;
 }
 
-export function targetParts(reserve: Reserve, balance: number): { label: string; target: number; left: number | null } | null {
-  if (reserve.targetAmount === undefined) return null;
+/**
+ * 貯金が今どの段階か（v4.9.0）。残高が最後に0円になってからの支払いで決める。
+ *  saving＝貯めている（まだ払っていない）／spending＝使い始めた／usedUp＝支払いで使い切った
+ * 残高を0円にした支払いは、次の貯蓄の支払いには数えない。残高を残したまま貯め直したときは spending のまま（制約）。
+ * 順番は記録した順（あとから前の日付の支払いを入れても、入れたお金より前に払ったことにしない）
+ */
+export type SavingPhase = "saving" | "spending" | "usedUp";
+export function savingPhase(reserveId: Id, moves: readonly ReserveMove[]): SavingPhase {
+  const list = moves
+    .filter((m) => m.deletedAt === null && m.reserveId === reserveId)
+    .sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.date.localeCompare(b.date) || Number(b.kind === "assign") - Number(a.kind === "assign") || a.id.localeCompare(b.id));
+  let balance = 0;
+  let phase: SavingPhase = "saving";
+  for (const m of list) {
+    balance += moveDelta(m);
+    if (balance <= 0) phase = m.kind === "spend" ? "usedUp" : phase === "usedUp" ? "usedUp" : "saving";
+    else if (m.kind === "spend") phase = "spending";
+    else if (phase === "usedUp") phase = "saving";
+  }
+  return phase;
+}
+
+/** 目標・目安の表示。やりくりは目標を出さない（月の目安は別）。未選択は今まで通り */
+export function targetParts(reserve: Reserve, balance: number, phase: SavingPhase = "saving"): { label: string; target: number; left: number | null } | null {
+  if (reserve.purpose === "spend" || reserve.targetAmount === undefined) return null;
   const left = reserve.targetAmount - balance;
   return {
-    label: reserve.repeat ? "1回分" : "目標",
+    label: reserve.repeat && !reserve.purpose ? "1回分" : "目標",
     target: reserve.targetAmount,
-    left: balance === 0 || reserve.closedAt ? null : left,
+    left: balance === 0 || reserve.closedAt || (reserve.purpose === "save" && phase !== "saving") ? null : left,
   };
 }
 
-export function needsAttention(reserve: Reserve, balance: number, today: string): boolean {
-  return reserve.deletedAt === null && !reserve.closedAt && balance <= 0 && !!reserve.targetMonth && reserve.targetMonth === today.slice(0, 7);
+/** 今月使うのに残高がない（「足りません」）。支払いで使い切ったもの・やりくりには出さない */
+export function needsAttention(reserve: Reserve, balance: number, today: string, phase: SavingPhase = "saving"): boolean {
+  return reserve.deletedAt === null && !reserve.closedAt && reserve.purpose !== "spend" && phase === "saving" && balance <= 0 && !!reserve.targetMonth && reserve.targetMonth === today.slice(0, 7);
+}
+
+export interface AssignCandidate {
+  label: string;
+  /** 入力欄に入る額 */
+  amount: number;
+}
+
+/** 「入れる」の金額の候補（v4.9.0）。押すと入力欄に入るだけで、保存で決まる */
+export function assignCandidates(reserve: Reserve, balance: number, phase: SavingPhase): AssignCandidate[] {
+  if (reserve.closedAt) return [];
+  if (reserve.purpose === "spend") {
+    const guide = reserve.monthlyGuide;
+    if (guide === undefined) return [];
+    const out: AssignCandidate[] = [{ label: `${formatYen(guide)}を追加`, amount: guide }];
+    // 残高0円のときは「追加」と同じ額になるので、1つだけ出す
+    if (balance > 0 && balance < guide) out.push({ label: `残高を${formatYen(guide)}にする（＋${formatYen(guide - balance)}）`, amount: guide - balance });
+    return out;
+  }
+  const target = reserve.targetAmount;
+  if (target === undefined || balance >= target) return [];
+  if (reserve.purpose === "save") return phase === "saving" ? [{ label: `目標まで（＋${formatYen(target - balance)}）`, amount: target - balance }] : [];
+  // 未選択：旧「くり返し」の「目標額まで補充」と同じ額
+  return reserve.repeat ? [{ label: `残高を${formatYen(target)}にする（＋${formatYen(target - balance)}）`, amount: target - balance }] : [];
 }
 
 export function reservePickerGroups(reserves: readonly Reserve[], moves: readonly ReserveMove[], selected: Id | null, excludeTxId?: Id) {
@@ -185,8 +263,9 @@ export function reservePickerGroups(reserves: readonly Reserve[], moves: readonl
   return { available, empty };
 }
 
-/** 種類の表示名 */
-export function reserveTypeLabel(reserve: Pick<Reserve, "repeat">): string {
+/** 種類の表示名。未選択は旧の種類 */
+export function reserveTypeLabel(reserve: Pick<Reserve, "repeat" | "purpose">): string {
+  if (reserve.purpose) return PURPOSE_LABELS[reserve.purpose];
   return reserve.repeat ? "くり返し使う" : "1回きり";
 }
 
@@ -201,20 +280,15 @@ export function lastSpend(reserveId: Id, moves: readonly ReserveMove[]): { date:
   return { date, amount };
 }
 
-/** 目標額まで補充する額（くり返し使う取り置きで、目標額があり残高が足りないとき）。補充しないなら 0 */
-export function refillAmount(reserve: Reserve, balance: number): number {
-  if (!reserve.repeat || reserve.targetAmount === undefined) return 0;
-  return Math.max(0, reserve.targetAmount - balance);
-}
-
-export type AfterSpendOffer = { kind: "releaseClose"; balance: number } | { kind: "close" };
+export type AfterSpendOffer = { kind: "releaseClose"; balance: number } | { kind: "close" } | { kind: "suggestClose" };
 
 /**
- * 1回きりの取り置きから払ったあとに出す案内。残りがあれば「戻して閉じる」、使い切ったら「閉じる」。
- * くり返し使う・閉じている取り置きには出さない。
+ * 払ったあとに出す案内。旧「1回きり」は、残りがあれば「戻して閉じる」、使い切ったら自動で閉じる（close）。
+ * 自動で閉じない貯金（v4.9.0）は、使い切ったときに「閉じる」を案内するだけ（suggestClose）。ほかは出さない。
  */
 export function afterSpendOffer(reserve: Reserve, balanceAfter: number): AfterSpendOffer | null {
-  if (reserve.repeat || reserve.closedAt || reserve.deletedAt !== null) return null;
+  if (reserve.closedAt || reserve.deletedAt !== null) return null;
+  if (reserve.repeat) return reserve.purpose === "save" && balanceAfter <= 0 ? { kind: "suggestClose" } : null;
   return balanceAfter > 0 ? { kind: "releaseClose", balance: balanceAfter } : { kind: "close" };
 }
 
@@ -244,12 +318,12 @@ export function shouldAutoClose(reserve: Reserve, balanceAfter: number): boolean
   return afterSpendOffer(reserve, balanceAfter)?.kind === "close";
 }
 
-/** 使う月を過ぎて残高がある1回きりの取り置き（ホームのお知らせ。使う月の古い順） */
+/** 使う月を過ぎて残高がある、旧「1回きり」か貯金（ホームのお知らせ。使う月の古い順）。やりくりにした枠に残っている使う月では知らせない */
 export function overdueReserves(reserves: readonly Reserve[], moves: readonly ReserveMove[], today: string): Array<{ reserve: Reserve; balance: number }> {
   const month = today.slice(0, 7);
   const balances = reserveBalances(moves);
   return reserves
-    .filter((r) => r.deletedAt === null && !r.closedAt && !r.repeat && r.targetMonth !== undefined && r.targetMonth < month && (balances.get(r.id) ?? 0) > 0)
+    .filter((r) => r.deletedAt === null && !r.closedAt && r.purpose !== "spend" && (!r.repeat || r.purpose === "save") && r.targetMonth !== undefined && r.targetMonth < month && (balances.get(r.id) ?? 0) > 0)
     .sort((a, b) => (a.targetMonth ?? "").localeCompare(b.targetMonth ?? "") || a.createdAt.localeCompare(b.createdAt))
     .map((reserve) => ({ reserve, balance: balances.get(reserve.id) ?? 0 }));
 }
@@ -315,7 +389,7 @@ export function transferShortfalls(fromId: Id, amount: number, moves: readonly R
 
 /** 1回きりの取り置きから移して残高が0になったら、閉じるか聞く（自動では閉じない）。くり返し使う・閉じている・ゆとりは聞かない */
 export function shouldOfferCloseAfterTransfer(reserve: Reserve, balanceAfter: number): boolean {
-  return balanceAfter === 0 && !reserve.yutori && afterSpendOffer(reserve, balanceAfter)?.kind === "close";
+  return balanceAfter === 0 && afterSpendOffer(reserve, balanceAfter)?.kind === "close";
 }
 
 const md = (date: string) => `${Number(date.slice(5, 7))}/${Number(date.slice(8, 10))}`;
@@ -332,13 +406,55 @@ export function moveTitle(m: ReserveMove, nameOf: (reserveId: Id) => string): st
   return RESERVE_KIND_LABELS[m.kind];
 }
 
-/** 期間の中で、その取り置きから払った額（ホームの予算のカードの「ゆとりから使った額」） */
-export function reserveSpentIn(moves: readonly ReserveMove[], reserveId: Id, span: { start: string; end: string }): number {
+/**
+ * 期間の中で、その目的から使った額（「今月使った額」）。買った日で数え、明細ごとに
+ * 「その目的で払った額」と「立替・返金を除いた支出の額」の小さいほうを足す。戻す・移す・週の余りの出し入れは入らない
+ */
+export function reserveSpentIn(moves: readonly ReserveMove[], txs: readonly Transaction[], reserveId: Id, span: { start: string; end: string }): number {
+  const paid = spendByTx(moves.filter((m) => m.reserveId === reserveId));
+  if (paid.size === 0) return 0;
   let sum = 0;
-  for (const m of moves) {
-    if (m.deletedAt === null && m.reserveId === reserveId && m.kind === "spend" && m.date >= span.start && m.date <= span.end) sum += m.amount;
+  for (const t of txs) {
+    const amount = paid.get(t.id);
+    if (amount === undefined || t.deletedAt !== null || t.type !== "expense" || t.date < span.start || t.date > span.end) continue;
+    sum += Math.max(0, Math.min(amount, countedExpense(t)));
   }
   return sum;
+}
+
+// ---- 週の余りの行き先の履歴（v4.9.0。計算は weekSurplusLogic.ts） ----
+
+type SurplusSettings = Pick<Settings, "weekSurplus" | "yutoriResumeFrom"> & { weekStart?: Settings["weekStart"] };
+
+/** 行き先の履歴。まだ無い設定（v4.8.0 まで）は、旧「ゆとり」の設定から読み替える（オン＝既存のゆとりへ、オフ・無し＝残す） */
+export function weekSurplusHistory(s: SurplusSettings, reserves: readonly Reserve[]): WeekSurplusEntry[] {
+  if (s.weekSurplus) return s.weekSurplus;
+  const old = reserves.find((r) => r.id === YUTORI_ID && r.deletedAt === null)?.yutori;
+  if (!old?.autoWeekSurplus) return [];
+  const from = s.yutoriResumeFrom && s.yutoriResumeFrom > old.since ? s.yutoriResumeFrom : old.since;
+  return [{ from, reserveId: YUTORI_ID, subtractOverspend: old.subtractOverspend }];
+}
+
+/** その日に始まる週に効く行き先（履歴より前は undefined） */
+export function weekSurplusAt(history: readonly WeekSurplusEntry[], weekStart: string): WeekSurplusEntry | undefined {
+  let best: WeekSurplusEntry | undefined;
+  for (const e of history) if (e.from <= weekStart && (!best || e.from >= best.from)) best = e;
+  return best;
+}
+
+/** 次の週の初日 */
+export function nextWeekStart(today: string, weekStart: Settings["weekStart"] = "monday"): string {
+  return addDays(weekStartOf(today, weekStart), 7);
+}
+
+/** 今週の余りの行き先（開いているものだけ）。行き先が無ければ、旧「ゆとり」があればそれ（ホームの「使った額」とお知らせ用） */
+export function surplusReserve(s: SurplusSettings, reserves: readonly Reserve[], today: string): { reserve: Reserve; subtractOverspend: boolean } | null {
+  const open = (id: Id) => reserves.find((r) => r.id === id && r.deletedAt === null && !r.closedAt);
+  const entry = weekSurplusAt(weekSurplusHistory(s, reserves), weekStartOf(today, s.weekStart ?? "monday"));
+  const dest = entry?.reserveId ? open(entry.reserveId) : undefined;
+  if (dest) return { reserve: dest, subtractOverspend: entry!.subtractOverspend };
+  const old = open(YUTORI_ID);
+  return old?.yutori ? { reserve: old, subtractOverspend: old.yutori.subtractOverspend } : null;
 }
 
 // ---- かんたん表示の取り置き（v1.9.0） ----

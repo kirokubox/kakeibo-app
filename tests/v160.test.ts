@@ -105,7 +105,7 @@ test("ホームの数字に分類の目安が入る（今月の区切りの中�
   assert.deepEqual(none.targets, []);
 });
 
-test("収入の行き先：額面＝100%。控除｜固定費｜変動費（目安の分類ごと）｜その他の変動費｜取り置き・貯金｜残り。手取りの位置", () => {
+test("収入の行き先：額面＝100%。控除｜固定費｜変動費（目安の分類ごと）｜その他の変動費｜目的別・ほかの資産｜残り。手取りの位置", () => {
   const txs = [
     tx("i1", { type: "income", categoryId: "cPay", amount: 100000, date: "2026-10-25", payrollId: "p1" }),
     tx("d1", { categoryId: "cTax", amount: 10000, date: "2026-10-25", payrollId: "p1" }), // 控除 10%
@@ -124,7 +124,7 @@ test("収入の行き先：額面＝100%。控除｜固定費｜変動費（目�
   assert.equal(dest.baseLine, 1);
   assert.deepEqual(
     dest.segments.map((s) => [s.key, s.label, s.amount]),
-    [["deduction", "控除", 10000], ["fixed", "固定費", 30000], ["variable", "食費", 12000], ["variable", "趣味", 5000], ["other", "その他の変動費", 3000], ["savings", "取り置き・貯金", 10000], ["remaining", "残り", 30000]],
+    [["deduction", "控除", 10000], ["fixed", "固定費", 30000], ["variable", "食費", 12000], ["variable", "趣味", 5000], ["other", "その他の変動費", 3000], ["savings", "目的別・ほかの資産", 10000], ["remaining", "残り", 30000]],
   );
   assert.equal(dest.segments.reduce((s, g) => s + g.ratio, 0), 1);
   assert.equal(dest.over, 0);

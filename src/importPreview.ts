@@ -1,5 +1,5 @@
 import { DATA_STORE_NAMES } from "./types.js";
-import type { BackupFile, BackupSource, Base, DataSet, DataStoreName, DataStoreRecords, Settings } from "./types.js";
+import type { BackupFile, BackupSource, Base, DataSet, DataStoreName, DataStoreRecords, Id, Reserve, Settings } from "./types.js";
 
 // 追加インポートの差分計算（データ管理方針どおり：既存データを消さない）。
 // 同じIDの比較は updatedAt（後のほうが新しい）。論理削除は updatedAt が更新されるので、
@@ -122,4 +122,14 @@ export function defaultImportSettings(backup: Pick<BackupFile, "profile">): bool
 export function settingsAfterImport(current: Settings, backup: Pick<BackupFile, "settings">, includeSettings: boolean): Settings | null {
   if (!includeSettings) return null;
   return { ...backup.settings, lastBackupAt: current.lastBackupAt };
+}
+
+/**
+ * 設定も読み込むとき、週の余りの行き先（履歴の全部）のうち、取り込んだあとの端末に無いもの（v4.9.0）。
+ * あるまま書くと、次に保存するバックアップが読み込めなくなるので、書く前に確かめて止める。
+ * reserves＝今の端末の全部（削除したものも書き出しに入るので数える）、writing＝今回書くもの
+ */
+export function missingSurplusReserves(next: Pick<Settings, "weekSurplus"> | null, reserves: readonly Reserve[], writing: readonly Reserve[]): Id[] {
+  const ids = new Set([...reserves, ...writing].map((r) => r.id));
+  return [...new Set((next?.weekSurplus ?? []).flatMap((e) => (e.reserveId !== null && !ids.has(e.reserveId) ? [e.reserveId] : [])))];
 }

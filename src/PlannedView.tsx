@@ -5,14 +5,15 @@ import { formatMonthJa, nowIso } from "./dateUtils";
 import { formatYen } from "./money";
 import { Yen } from "./Yen";
 import { shortDate } from "./periodLogic";
-import { doneCandidates, isPlannedDone, visiblePlanned, planSetAside, plannedStatuses, reopenWithNext, repeatText, similarReservesForPlanned, skipPlanned, sortPlanned, validatePlannedDraft } from "./plannedLogic";
-import { savePlannedPaid } from "./plannedStore";
+import { doneCandidates, isPlannedDone, partialsChanged, plannedRemaining, refreshPartials, visiblePlanned, planSetAside, plannedStatuses, reopenWithNext, repeatText, similarReservesForPlanned, skipPlanned, sortPlanned, validatePlannedDraft } from "./plannedLogic";
+import { applyPlannedChoice, savePlannedPaid } from "./plannedStore";
+import { PlannedPaySheet } from "./PlannedPaySheet";
 import { NumberSheet } from "./NumberSheet";
 import { ReserveMoveSheet } from "./ReserveDetailView";
-import { balanceOf, newMove, reserveBalances, splitReserves } from "./reserveLogic";
+import { assignCandidates, balanceOf, newMove, RESERVE_LABEL, reserveBalances, savingPhase, splitReserves } from "./reserveLogic";
 import { newBase, saveRecord, saveStores } from "./storage";
 import type { ShowToast } from "./Toast";
-import type { PlannedExpense, Reserve } from "./types";
+import type { PlannedExpense, Reserve, Transaction } from "./types";
 import { YenInput } from "./YenInput";
 import { TEXT_MAX } from "./textLimits";
 
@@ -31,9 +32,12 @@ interface Props {
 const NEW_RESERVE = "__new__";
 
 /** 予定出費の一覧の上の説明 */
-export const PLANNED_INTRO = "先の月に出ていくと分かっている出費。「取っておく」で、今のうちから使える額から外しておけます";
+export const PLANNED_INTRO = "先の月に出ていくと分かっている出費。「目的別のお金」で、今のうちから使える額から分けておけます";
 
-type Sheet = { kind: "assign"; planned: PlannedExpense; reserve: Reserve; created?: boolean } | { kind: "menu"; planned: PlannedExpense } | { kind: "edit"; planned: PlannedExpense | null } | { kind: "done"; planned: PlannedExpense } | { kind: "delete"; planned: PlannedExpense } | null;
+/** 選んでいる間に、予定か明細が変わっていて書かなかったとき */
+const PLANNED_STALE = "予定か明細が変わっていたので、記録していません。もう一度選んでください";
+
+type Sheet = { kind: "assign"; planned: PlannedExpense; reserve: Reserve; created?: boolean } | { kind: "menu"; planned: PlannedExpense } | { kind: "edit"; planned: PlannedExpense | null } | { kind: "done"; planned: PlannedExpense } | { kind: "partial"; planned: PlannedExpense; tx: Transaction } | { kind: "delete"; planned: PlannedExpense } | null;
 
 /** 見通しタブの「予定出費」：一覧・追加・直す・済みにする・削除 */
 export function PlannedView({ bundle, today, usable, onChanged, showToast, onPay }: Props) {
@@ -60,6 +64,7 @@ export function PlannedView({ bundle, today, usable, onChanged, showToast, onPay
     () => plannedStatuses(active, reserveBalances(bundle.reserveMoves)),
     [active, bundle.reserveMoves],
   );
+  const txById = useMemo(() => new Map(bundle.transactions.map((t) => [t.id, t])), [bundle.transactions]);
   const reserveName = useMemo(() => new Map(bundle.reserves.map((r) => [r.id, r.name])), [bundle.reserves]);
   const open = active.filter((p) => !isPlannedDone(p));
   const done = active.filter(isPlannedDone);
@@ -69,7 +74,8 @@ export function PlannedView({ bundle, today, usable, onChanged, showToast, onPay
     const sub: string[] = [formatMonthJa(p.month)];
     if (p.repeatMonths) sub.push(repeatText(p));
     if (isPlannedDone(p)) sub.push("支払い");
-    else if (p.reserveId && st) sub.push(`取り置き ${formatYen(st.covered)}`);
+    else if (p.reserveId && st) sub.push(`準備済み ${formatYen(st.covered)}`);
+    const paid = isPlannedDone(p) ? 0 : (p.partials ?? []).reduce((sum, x) => sum + x.amount, 0);
     return (
       <li key={p.id}>
         <button type="button" className={`list-row${isPlannedDone(p) ? " dim" : ""}`} onClick={() => setSheet({ kind: "menu", planned: p })}>
@@ -77,7 +83,9 @@ export function PlannedView({ bundle, today, usable, onChanged, showToast, onPay
             <span className="list-name">{p.name}</span>
             <span className="list-sub">{sub.join("・")}</span>
             {p.reserveId && st && st.shortfall > 0 && !isPlannedDone(p) && <span className="list-sub caution planned-shortfall">足りない <Yen value={st.shortfall} /></span>}
-            {p.reserveId && <span className="list-sub">取り置き：{reserveName.get(p.reserveId) ?? "（なし）"}</span>}
+            {paid > 0 && <span className="list-sub">支払った <Yen value={paid} />・右は残り</span>}
+            {partialsChanged(p, txById) && <span className="list-sub caution">支払った明細が変わりました。残りの金額を確かめてください</span>}
+            {p.reserveId && <span className="list-sub">{RESERVE_LABEL}：{reserveName.get(p.reserveId) ?? "（なし）"}</span>}
           </span>
           <span className="list-amount"><Yen value={p.amount} /></span>
         </button>
@@ -154,6 +162,7 @@ export function PlannedView({ bundle, today, usable, onChanged, showToast, onPay
           reserveName={sheet.reserve.name}
           created={sheet.created ? { name: sheet.reserve.name, amount: sheet.planned.amount } : undefined}
           balance={balanceOf(sheet.reserve.id, bundle.reserveMoves)}
+          candidates={sheet.created ? undefined : assignCandidates(sheet.reserve, balanceOf(sheet.reserve.id, bundle.reserveMoves), savingPhase(sheet.reserve.id, bundle.reserveMoves))}
           usable={usable}
           onSave={async (amount) => {
             await saveRecord("reserveMoves", newMove(newBase(), sheet.reserve.id, "assign", amount, today));
@@ -183,15 +192,40 @@ export function PlannedView({ bundle, today, usable, onChanged, showToast, onPay
           planned={sheet.planned}
           bundle={bundle}
           onPick={(txId) => {
-            savePlannedPaid(sheet.planned, txId ? (bundle.transactions.find((t) => t.id === txId) ?? null) : null, bundle.reserves)
-              .then((next) => {
-                showToast(next ? `支払いを記録しました。次は${formatMonthJa(next.month)}` : "支払いを記録しました");
-                setSheet(null);
+            const tx = txId ? (txById.get(txId) ?? null) : null;
+            // 予定より少ない支払いは、残りをどうするか聞く（黙って済みにすると、残りが見通しから消えるため。v4.9.0）
+            if (tx && tx.amount < sheet.planned.amount) {
+              setSheet({ kind: "partial", planned: sheet.planned, tx });
+              return;
+            }
+            const { planned } = sheet;
+            setSheet(null); // 先に閉じて、二度押しで二度書かない
+            (tx ? applyPlannedChoice(planned.id, "done", tx, bundle.reserves) : savePlannedPaid(planned, bundle.reserves).then((next) => ({ next })))
+              .then((change) => {
+                showToast(!change ? PLANNED_STALE : change.next ? `支払いを記録しました。次は${formatMonthJa(change.next.month)}` : "支払いを記録しました");
                 onChanged();
               })
               .catch((e) => showToast(e instanceof Error ? e.message : "保存できませんでした"));
           }}
           onClose={() => setSheet(null)}
+        />
+      )}
+      {sheet?.kind === "partial" && (
+        <PlannedPaySheet
+          candidates={[sheet.planned]}
+          paid={sheet.tx.amount}
+          onChoose={(planned, choice) => {
+            const { tx } = sheet;
+            setSheet(null); // 先に閉じて、二度押しで二度書かない
+            applyPlannedChoice(planned.id, choice, tx, bundle.reserves)
+              .then((change) => {
+                if (!change) showToast(PLANNED_STALE);
+                else showToast(choice === "partial" ? `「${planned.name}」を残り${formatYen(plannedRemaining(planned, tx.amount) ?? change.after.amount)}にしました` : change.next ? `支払いを記録しました。次は${formatMonthJa(change.next.month)}` : "支払いを記録しました");
+                onChanged();
+              })
+              .catch((e) => showToast(e instanceof Error ? e.message : "保存できませんでした"));
+          }}
+          onKeep={() => setSheet(null)}
         />
       )}
       {sheet?.kind === "delete" && (
@@ -243,7 +277,7 @@ function PlannedMenu({
         {!isPlannedDone(planned) && (
           <li>
             <button type="button" className="choice" onClick={onSetAside}>
-              <span className="choice-label">取り置き</span>
+              <span className="choice-label">{RESERVE_LABEL}</span>
             </button>
           </li>
         )}
@@ -323,7 +357,7 @@ function PlannedEditor({
     if (error || busy || amount === null) return;
     setBusy(true);
     try {
-      const next: PlannedExpense = { ...(planned ?? { ...newBase(), name: "", month: "", amount: 0 }), name: name.trim(), month, amount };
+      const next: PlannedExpense = { ...((planned && refreshPartials(planned, new Map(bundle.transactions.map((t) => [t.id, t])))) ?? { ...newBase(), name: "", month: "", amount: 0 }), name: name.trim(), month, amount };
       if (repeatMonths) next.repeatMonths = repeatMonths;
       else delete next.repeatMonths;
       if (reserveId === NEW_RESERVE) {
@@ -391,18 +425,18 @@ function PlannedEditor({
         </div>
         <div className="field">
           <label className="field-label" htmlFor="planned-reserve">
-            取り置き（なくてもよい）
+            {RESERVE_LABEL}（なくてもよい）
           </label>
           <button type="button" id="planned-reserve" className="select-btn" onClick={() => setReserveSheet(true)}>
-            <span>{reserveId === "" ? "なし" : reserveId === NEW_RESERVE ? "新しく作る（同じ名前・金額で取り置く）" : choices.find((r) => r.id === reserveId)?.name ?? "なし"}</span>
+            <span>{reserveId === "" ? "なし" : reserveId === NEW_RESERVE ? "新しく作る（同じ名前・金額の貯金）" : choices.find((r) => r.id === reserveId)?.name ?? "なし"}</span>
           </button>
           {reserveSheet && (
             <ChoiceSheet
-              title="取り置き"
+              title={RESERVE_LABEL}
               value={reserveId}
               options={[
                 { value: "", label: "なし" },
-                ...(!planned?.reserveId ? [{ value: NEW_RESERVE, label: "新しく作る", description: "同じ名前・金額で取り置く" }] : []),
+                ...(!planned?.reserveId ? [{ value: NEW_RESERVE, label: "新しく作る", description: "同じ名前・金額の貯金" }] : []),
                 ...choices.map((r) => ({ value: r.id, label: r.name })),
               ]}
               onSelect={setReserveId}
@@ -411,8 +445,8 @@ function PlannedEditor({
           )}
           <p className="field-hint">
             {reserveId === NEW_RESERVE
-              ? "保存すると、同じ名前・金額・月の取り置きを作って結び、入れる額を聞きます。「払った」で使い切ると、予定出費は済み・取り置きは閉じます。"
-              : "結ぶと、取り置きの残高ぶんは足りない額から引かれます。"}
+              ? "保存すると、同じ名前・金額・月の貯金を作って結び、入れる額を聞きます。"
+              : "結ぶと、その残高ぶんは足りない額から引かれます。"}
           </p>
         </div>
         {touched && error && (
@@ -422,11 +456,11 @@ function PlannedEditor({
         )}
         {similar && similar.length > 0 && (
           <div className="notice warning" role="status">
-            <p>似た取り置きがあります。</p>
+            <p>似た目的別のお金があります。</p>
             <ul className="info-list">
               {similar.map((r) => <li key={r.id}>{r.name}{r.targetMonth ? `（${formatMonthJa(r.targetMonth)}` : ""}{r.targetAmount !== undefined ? `${r.targetMonth ? "・" : "（"}${formatYen(r.targetAmount)}` : ""}{r.targetMonth || r.targetAmount !== undefined ? "）" : ""}</li>)}
             </ul>
-            <p>同じ出費なら、上の「取り置き」でその取り置きを選ぶと結べて、二重になりません。別のものなら、このまま追加できます。</p>
+            <p>同じ出費なら、上の「目的別のお金」でそれを選ぶと結べて、二重になりません。別のものなら、このまま追加できます。</p>
           </div>
         )}
         <button type="button" className="text-btn" onClick={onClose}>キャンセル</button>
@@ -467,7 +501,7 @@ function DoneSheet({ planned, bundle, onPick, onClose }: { planned: PlannedExpen
                   <span className="list-name">{t.content || "（内容なし）"}</span>
                   <span className="list-sub">
                     {shortDate(t.date)}
-                    {planned.reserveId && t.reserveId === planned.reserveId ? "・結んだ取り置きで払った分" : ""}
+                    {planned.reserveId && t.reserveId === planned.reserveId ? "・結んだお金で払った分" : ""}
                   </span>
                 </span>
                 <span className="list-amount">{formatYen(t.amount)}</span>

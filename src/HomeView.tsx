@@ -21,8 +21,8 @@ import { formatYen } from "./money";
 import { OutstandingView } from "./OutstandingView";
 import { ReservesView } from "./ReservesView";
 import { BottomSheet } from "./BottomSheet";
-import { newMove, overdueReserves, postponeReserve, usesReserves, YUTORI_ID } from "./reserveLogic";
-import { yutoriNotices } from "./yutoriLogic";
+import { newMove, overdueReserves, postponeReserve, RESERVE_LABEL, usesReserves } from "./reserveLogic";
+import { surplusNotices } from "./weekSurplusLogic";
 import { exportBackup, newBase, saveRecord, saveStores } from "./storage";
 import { TopActions } from "./TopActions";
 import type { TopHandlers } from "./TopActions";
@@ -124,15 +124,15 @@ export function HomeView({ tabBar, today, version, settings, top, onOpenSettings
     }
   };
 
-  /** ゆとりの詳細へ */
-  const openYutori = () => {
-    setReserveOpenId(YUTORI_ID);
+  /** 目的別のお金の詳細へ */
+  const openReserve = (id: Id) => {
+    setReserveOpenId(id);
     setPage("reserves");
   };
 
-  /** ゆとりのお知らせの操作：今日の日付で入れる／戻す */
-  const moveYutori = (kind: "assign" | "release", amount: number, message: string) => {
-    saveRecord("reserveMoves", newMove(newBase(), YUTORI_ID, kind, amount, today))
+  /** お知らせの操作：今日の日付で入れる／戻す */
+  const moveReserve = (id: Id, kind: "assign" | "release", amount: number, message: string) => {
+    saveRecord("reserveMoves", newMove(newBase(), id, kind, amount, today))
       .then(() => { showToast(message); onChanged(); })
       .catch((e) => showToast(e instanceof Error ? e.message : "保存できませんでした"));
   };
@@ -143,7 +143,7 @@ export function HomeView({ tabBar, today, version, settings, top, onOpenSettings
   };
 
   if (page === "reserves" && bundle && summary) {
-    return <ReservesView bundle={bundle} today={today} usable={summary.usable.usable} manualBudget={summary.manual} initialOpenId={reserveOpenId} onBack={() => { setReserveOpenId(null); setPage("home"); }} onChanged={onChanged} showToast={showToast} />;
+    return <ReservesView bundle={bundle} today={today} usable={summary.usable.usable} settings={settings} initialOpenId={reserveOpenId} onBack={() => { setReserveOpenId(null); setPage("home"); }} onChanged={onChanged} showToast={showToast} />;
   }
   if (page === "outstanding") {
     return (
@@ -180,25 +180,25 @@ export function HomeView({ tabBar, today, version, settings, top, onOpenSettings
     for (const o of overdueList) {
       notices.push({
         key: `reserve-${o.reserve.id}`,
-        text: `取り置き「${o.reserve.name}」の使う月（${formatMonthJa(o.reserve.targetMonth ?? "")}）を過ぎました。残り${formatYen(o.balance)}`,
+        text: `「${o.reserve.name}」の使う月（${formatMonthJa(o.reserve.targetMonth ?? "")}）を過ぎました。残り${formatYen(o.balance)}`,
         action: { label: "戻す・延期", run: () => setOverdue(o) },
       });
     }
     if (bundle) {
-      for (const n of settings.budgetMode === "none" ? [] : yutoriNotices(bundle.reserves, bundle.reserveMoves, summary.usable.usable)) {
+      for (const n of settings.budgetMode === "none" ? [] : surplusNotices(settings, bundle.reserves, bundle.reserveMoves, summary.usable.usable, today)) {
         if (n.kind === "fill") {
           notices.push({
-            key: "yutori-fill",
-            text: `ゆとりが${formatYen(n.amount)}マイナスです。後から入れた明細で、週の余りが減りました`,
-            action: { label: "使える額で補う", run: () => moveYutori("assign", n.amount, `${formatYen(n.amount)}を使える額から埋めました`) },
-            more: { label: "詳細", run: openYutori },
+            key: `surplus-fill-${n.reserveId}`,
+            text: `「${n.name}」が${formatYen(n.amount)}マイナスです。後から直した明細で、週の余りが減りました`,
+            action: { label: "使える額で補う", run: () => moveReserve(n.reserveId, "assign", n.amount, `${formatYen(n.amount)}を使える額から埋めました`) },
+            more: { label: "詳細", run: () => openReserve(n.reserveId) },
           });
         } else {
           notices.push({
-            key: "yutori-return",
-            text: "使える額がマイナスです。ゆとりから戻しますか？",
-            action: { label: "戻す", run: () => moveYutori("release", n.amount, `ゆとりから${formatYen(n.amount)}を戻しました`) },
-            more: { label: "詳細", run: openYutori },
+            key: "surplus-return",
+            text: `使える額がマイナスです。「${n.name}」から戻しますか？`,
+            action: { label: "戻す", run: () => moveReserve(n.reserveId, "release", n.amount, `「${n.name}」から${formatYen(n.amount)}を戻しました`) },
+            more: { label: "詳細", run: () => openReserve(n.reserveId) },
           });
         }
       }
@@ -261,7 +261,7 @@ export function HomeView({ tabBar, today, version, settings, top, onOpenSettings
                       manual: summary.manual,
                       today,
                       onOpenRule: () => onOpenSettingsTo({ page: "budgetRule" }),
-                      onOpenYutori: openYutori,
+                      onOpenSurplus: () => summary.month.surplusSpent && openReserve(summary.month.surplusSpent.id),
                       changeNote: budgetChangedTodayText(settings, today),
                       limitText: summary.limit && summary.limit.month !== null ? `使い切れる上限：月 ${formatYen(summary.limit.month)}` : null,
                     }
@@ -298,7 +298,7 @@ export function HomeView({ tabBar, today, version, settings, top, onOpenSettings
             )}
 
             {(!settings.simpleMode || usesReserves(bundle?.reserves ?? [], bundle?.reserveMoves ?? [])) && <button type="button" className="link-row" onClick={() => setPage("reserves")}>
-              <span>取り置き</span>
+              <span>{RESERVE_LABEL}</span>
               <span className="link-row-value">
                 {formatYen(summary.reserveTotal)}
                 <Icon name="chevron-right" size={18} />
@@ -387,7 +387,7 @@ export function HomeView({ tabBar, today, version, settings, top, onOpenSettings
         />
       )}
       {overdue && (
-        <BottomSheet title={`取り置き「${overdue.reserve.name}」`} onClose={() => setOverdue(null)}>
+        <BottomSheet title={`「${overdue.reserve.name}」`} onClose={() => setOverdue(null)}>
           <p className="sheet-message">使う月（{formatMonthJa(overdue.reserve.targetMonth ?? "")}）を過ぎています。残りは{formatYen(overdue.balance)}です。</p>
           <ul className="choice-list">
             <li>
@@ -413,7 +413,7 @@ export function HomeView({ tabBar, today, version, settings, top, onOpenSettings
             </li>
             <li>
               <button type="button" className="choice" onClick={() => { setReserveOpenId(overdue.reserve.id); setOverdue(null); setPage("reserves"); }}>
-                <span className="choice-label">取り置きを開く（月を選び直す・一部だけ戻す）</span>
+                <span className="choice-label">詳細を開く（月を選び直す・一部だけ戻す）</span>
               </button>
             </li>
           </ul>

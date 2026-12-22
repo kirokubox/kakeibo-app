@@ -154,9 +154,12 @@ test("取り置き（名前・残高・目標）・予定出費・未回収の�
   ];
   const txs = [...sample, tx("t9", { categoryId: "c2", amount: 2500, tag: "satisfied", content: "旅行の本", date: "2026-10-06", reserveId: "rs1" })];
   const md = buildAiMarkdown(input(txs, { reserves, reserveMoves: moves, plannedExpenses: planned, budgetSnapshots: d.budgetSnapshots }));
-  assert.match(md, /取り置き「テスト旅行」から 2,500円/);
-  assert.match(md, /\| テスト旅行 \| 7,500円 \| 50,000円 \| 2027-03 \|/);
-  assert.match(md, /\| 2026-12 \| テスト車検 \| 80,000円 \| 取り置き「テスト旅行」 \|/);
+  assert.match(md, /目的別のお金「テスト旅行」から 2,500円/);
+  assert.match(md, /\| テスト旅行 \|  \| 7,500円 \|  \| 50,000円 \| 2027-03 \|/); // 種類は未選択
+  // やりくりにすると、残してある前の目標額・使う月は渡さない（v4.9.0）
+  const spend = buildAiMarkdown(input(txs, { reserves: [{ ...reserves[0], purpose: "spend" as const, monthlyGuide: 20000 }], reserveMoves: moves, plannedExpenses: planned, budgetSnapshots: d.budgetSnapshots }));
+  assert.match(spend, /\| テスト旅行 \| やりくり \| 7,500円 \| 20,000円 \|  \|  \|/);
+  assert.match(md, /\| 2026-12 \| テスト車検 \| 80,000円 \| 目的別のお金「テスト旅行」 \|/);
   assert.doesNotMatch(md, /済んだ予定/);
   assert.doesNotMatch(md, /昔の予定/);
   // 立替の返金で全額戻っていない分（t4は1,500のうち1,000返金）が未回収に出る
